@@ -2,4 +2,4 @@
 # Format: <md5>  <filename>
 # Consumers: install.sh (--md5sum), include/upgrade_script.sh
 # Maintained by .github/workflows/release.yml (md5 + sha256sum.txt); do not hand-edit
-eb934654ba16b91459470b2c7264543f  lnmp.tar.gz
+193072fb9195f63deeae2c7da7b2fcb7  lnmp.tar.gz
