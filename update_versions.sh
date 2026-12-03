@@ -8,15 +8,25 @@
 #   - Dry-run by default, use --apply to write changes
 #
 # Usage:
-#   ./update_versions.sh           # Check only (dry-run)
-#   ./update_versions.sh --apply   # Apply minor updates
+#   ./update_versions.sh                          # Check only (dry-run)
+#   ./update_versions.sh --apply                  # Apply minor updates
+#   ./update_versions.sh --apply --checksums      # ...and re-pin checksums
+#       (runs update_checksums.sh after; version pins and component checksum
+#        pins must move together or verification silently drops to
+#        upstream-only for the bumped component)
 
 export PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 current_dir=$(dirname "$(readlink -f "$0")")
 cd "${current_dir}"
 
 apply_changes="n"
-[[ "$1" == "--apply" ]] && apply_changes="y"
+with_checksums="n"
+for arg in "$@"; do
+  case "$arg" in
+    --apply) apply_changes="y";;
+    --checksums) with_checksums="y";;
+  esac
+done
 
 . ./include/color.sh 2>/dev/null || true
 . ./versions.txt
@@ -407,7 +417,10 @@ if [ -n "$memcached_latest" ]; then
   elif version_lt "$memcached_ver" "$memcached_latest"; then
     results="${results}🔄 memcached: ${memcached_ver} → ${memcached_latest} (小版本更新)\n"
     minor_updated=$((minor_updated + 1))
-    [[ "$apply_changes" == "y" ]] && sed -i "s/^memcached_ver=.*/memcached_ver=${memcached_latest}/" versions.txt
+    if [[ "$apply_changes" == "y" ]]; then
+      sed -i "s/^memcached_ver=.*/memcached_ver=${memcached_latest}/" versions.txt
+      results="${results}   ✏️  已更新 memcached_ver=${memcached_latest}\n"
+    fi
   else
     results="${results}✅ memcached: ${memcached_ver} (最新: ${memcached_latest})\n"
     up_to_date=$((up_to_date + 1))
@@ -858,5 +871,19 @@ echo ""
 if [[ "$apply_changes" == "n" ]] && [ "$minor_updated" -gt 0 ]; then
   echo "${CYELLOW}提示: 使用 --apply 参数应用小版本更新${CEND}"
   echo "  ./update_versions.sh --apply"
+fi
+
+if [[ "$apply_changes" == "y" ]] && [ "$minor_updated" -gt 0 ]; then
+  if [[ "$with_checksums" == "y" ]]; then
+    echo "${CCYAN}同步组件校验和 pin（update_checksums.sh）...${CEND}"
+    if "${current_dir}/update_checksums.sh"; then
+      echo "${CGREEN}校验和 pin 已刷新：component_checksums.txt${CEND}"
+    else
+      echo "${CWARNING}update_checksums.sh 失败；请手动重跑 ./update_checksums.sh（或 ./update_checksums.sh --check 核对）${CEND}" >&2
+    fi
+  else
+    echo "${CYELLOW}提示: ${minor_updated} 项版本已更新；组件校验和 pin 未同步，建议运行${CEND}"
+    echo "  ./update_checksums.sh           # 或重跑 ./update_versions.sh --apply --checksums"
+  fi
 fi
 exit 0

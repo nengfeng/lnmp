@@ -117,13 +117,13 @@ Upgrade_Nginx() {
     echo "${CWARNING}警告: 当前 Nginx 未编译 Lua 模块！${CEND}"
     echo "${CWARNING}升级后将自动添加 Lua 模块（lua-nginx-module + LuaJIT）。${CEND}"
     if [ "${nginx_flag}" != 'y' ]; then
-      read -e -p "是否继续? [y/N]: " confirm
+      read -r -e -p "是否继续? [y/N]: " confirm
       [[ "${confirm}" != [yY] ]] && echo "已取消升级。" && popd > /dev/null && return 1
     fi
   fi
 
   while :; do echo
-    [ "${nginx_flag}" != 'y' ] && read -e -p "Please input upgrade Nginx Version(default: ${Latest_nginx_ver}): " NEW_nginx_ver
+    [ "${nginx_flag}" != 'y' ] && read -r -e -p "Please input upgrade Nginx Version(default: ${Latest_nginx_ver}): " NEW_nginx_ver
     NEW_nginx_ver=${NEW_nginx_ver:-${Latest_nginx_ver}}
     # Same Nginx version does NOT mean nothing changed: a bumped
     # openssl_ver / pcre_ver / lua_* source (e.g. update_versions.sh --apply
@@ -136,12 +136,12 @@ Upgrade_Nginx() {
     else
       echo "${CWARNING}Nginx version is the same as installed (${OLD_nginx_ver}).${CEND}"
       echo "    Same Nginx version does NOT mean nothing changed: ${CMSG}openssl_ver=${openssl_ver}${CEND}, pcre_ver=${pcre_ver}, lua_* sources may have been bumped; rebuilding recompiles Nginx against current sources."
-      read -e -p "Recompile Nginx anyway? [y/N]: " rebuild_same
+      read -r -e -p "Recompile Nginx anyway? [y/N]: " rebuild_same
       if [[ "${rebuild_same}" == [yY] ]]; then
         build_now=y
       else
         echo "${CMSG}Keeping installed Nginx; nothing rebuilt.${CEND}"
-        exit
+        exit 1
       fi
     fi
     if [ "${build_now}" = 'y' ]; then
@@ -158,7 +158,16 @@ Upgrade_Nginx() {
           echo "${CWARNING}nginx-${NEW_nginx_ver}.tar.gz is still corrupt, please try again! ${CEND}"
           continue
         fi
-        src_url="https://github.com/openssl/openssl/releases/download/openssl-${openssl_ver}/openssl-${openssl_ver}.tar.gz" && Download_src
+        # PGP integrity (same as install checkDownload): repo-pinned nginx key.
+        # VERIFY_CHECKSUM=no skips; gpg-missing skips inside verify_pgp_signature.
+        if [ "${VERIFY_CHECKSUM:-yes}" = "yes" ] && command -v gpg >/dev/null 2>&1; then
+          for _key in "${current_dir}/keys/"*.asc; do
+            [ -e "$_key" ] && { gpg --import "$_key" >/dev/null 2>&1 || true; }
+          done
+          verify_pgp_signature "nginx-${NEW_nginx_ver}.tar.gz" "https://nginx.org/download/nginx-${NEW_nginx_ver}.tar.gz.asc" "Nginx" \
+            || die_hard "PGP signature verification failed for nginx-${NEW_nginx_ver}.tar.gz"
+        fi
+        download_openssl
         src_url="https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${pcre_ver}/pcre2-${pcre_ver}.tar.gz" && Download_src
         src_url="https://github.com/vision5/ngx_devel_kit/archive/refs/tags/v${ngx_devel_kit_ver}.tar.gz" && Download_src "ngx_devel_kit-${ngx_devel_kit_ver}.tar.gz"
         src_url="https://github.com/openresty/lua-nginx-module/archive/refs/tags/v${lua_nginx_module_ver}.tar.gz" && Download_src "lua-nginx-module-${lua_nginx_module_ver}.tar.gz"
@@ -348,20 +357,36 @@ Upgrade_Tengine() {
     echo "${CWARNING}警告: 当前 Tengine 未编译 Lua 模块！${CEND}"
     echo "${CWARNING}升级后将自动添加 Lua 模块（lua-nginx-module + LuaJIT）。${CEND}"
     if [ "${tengine_flag}" != 'y' ]; then
-      read -e -p "是否继续? [y/N]: " confirm
+      read -r -e -p "是否继续? [y/N]: " confirm
       [[ "${confirm}" != [yY] ]] && echo "已取消升级。" && popd > /dev/null && return 1
     fi
   fi
 
   while :; do echo
-    [ "${tengine_flag}" != 'y' ] && read -e -p "Please input upgrade Tengine Version(default: ${Latest_tengine_ver}): " NEW_tengine_ver
+    [ "${tengine_flag}" != 'y' ] && read -r -e -p "Please input upgrade Tengine Version(default: ${Latest_tengine_ver}): " NEW_tengine_ver
     NEW_tengine_ver=${NEW_tengine_ver:-${Latest_tengine_ver}}
+    # Same Tengine version does NOT mean nothing changed (bumped openssl_ver /
+    # pcre_ver / lua_* sources still need a rebuild). Symmetric with Nginx.
+    local build_now=n
     if [ "${NEW_tengine_ver}" != "${OLD_tengine_ver}" ] || [ "${tengine_flag}" = 'y' ]; then
+      build_now=y
+    else
+      echo "${CWARNING}Tengine version is the same as installed (${OLD_tengine_ver}).${CEND}"
+      echo "    Same Tengine version does NOT mean nothing changed: ${CMSG}openssl_ver=${openssl_ver}${CEND}, pcre_ver=${pcre_ver}, lua_* sources may have been bumped; rebuilding recompiles Tengine against current sources."
+      read -r -e -p "Recompile Tengine anyway? [y/N]: " rebuild_same
+      if [[ "${rebuild_same}" == [yY] ]]; then
+        build_now=y
+      else
+        echo "${CMSG}Keeping installed Tengine; nothing rebuilt.${CEND}"
+        exit 1
+      fi
+    fi
+    if [ "${build_now}" = 'y' ]; then
       [ ! -s "tengine-${NEW_tengine_ver}.tar.gz" ] && { wget -c https://tengine.taobao.org/download/tengine-${NEW_tengine_ver}.tar.gz > /dev/null 2>&1 || rm -f "tengine-${NEW_tengine_ver}.tar.gz"; }
       if [ -s "tengine-${NEW_tengine_ver}.tar.gz" ]; then
         gzip -t "tengine-${NEW_tengine_ver}.tar.gz" 2>/dev/null || \
           { echo "${CFAILURE}tengine-${NEW_tengine_ver}.tar.gz is corrupted, re-downloading...${CEND}"; rm -f "tengine-${NEW_tengine_ver}.tar.gz"; wget -c https://tengine.taobao.org/download/tengine-${NEW_tengine_ver}.tar.gz > /dev/null 2>&1; }
-        src_url="https://github.com/openssl/openssl/releases/download/openssl-${openssl_ver}/openssl-${openssl_ver}.tar.gz" && Download_src
+        download_openssl
         src_url="https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${pcre_ver}/pcre2-${pcre_ver}.tar.gz" && Download_src
         src_url="https://github.com/openresty/lua-nginx-module/archive/refs/tags/v${lua_nginx_module_ver}.tar.gz" && Download_src "lua-nginx-module-${lua_nginx_module_ver}.tar.gz"
         src_url="https://github.com/openresty/luajit2/archive/refs/tags/v${luajit2_ver}.tar.gz" && Download_src "luajit2-${luajit2_ver}.tar.gz"
@@ -388,9 +413,6 @@ Upgrade_Tengine() {
       else
         echo "${CWARNING}Tengine version does not exist! ${CEND}"
       fi
-    else
-      echo "${CWARNING}input error! Upgrade Tengine version is the same as the old version${CEND}"
-      exit
     fi
   done
 
@@ -541,14 +563,30 @@ Upgrade_OpenResty() {
   echo
   echo "Current OpenResty Version: ${CMSG}${OLD_openresty_ver}${CEND}"
   while :; do echo
-    [ "${openresty_flag}" != 'y' ] && read -e -p "Please input upgrade OpenResty Version(default: ${Latest_openresty_ver}): " NEW_openresty_ver
+    [ "${openresty_flag}" != 'y' ] && read -r -e -p "Please input upgrade OpenResty Version(default: ${Latest_openresty_ver}): " NEW_openresty_ver
     NEW_openresty_ver=${NEW_openresty_ver:-${Latest_openresty_ver}}
+    # Same OpenResty version does NOT mean nothing changed (bumped openssl_ver /
+    # pcre_ver / lua_* sources still need a rebuild). Symmetric with Nginx.
+    local build_now=n
     if [ "${NEW_openresty_ver}" != "${OLD_openresty_ver}" ] || [ "${openresty_flag}" = 'y' ]; then
+      build_now=y
+    else
+      echo "${CWARNING}OpenResty version is the same as installed (${OLD_openresty_ver}).${CEND}"
+      echo "    Same OpenResty version does NOT mean nothing changed: ${CMSG}openssl_ver=${openssl_ver}${CEND}, pcre_ver=${pcre_ver}, lua_* sources may have been bumped; rebuilding recompiles OpenResty against current sources."
+      read -r -e -p "Recompile OpenResty anyway? [y/N]: " rebuild_same
+      if [[ "${rebuild_same}" == [yY] ]]; then
+        build_now=y
+      else
+        echo "${CMSG}Keeping installed OpenResty; nothing rebuilt.${CEND}"
+        exit 1
+      fi
+    fi
+    if [ "${build_now}" = 'y' ]; then
       [ ! -s "openresty-${NEW_openresty_ver}.tar.gz" ] && { wget -c https://openresty.org/download/openresty-${NEW_openresty_ver}.tar.gz > /dev/null 2>&1 || rm -f "openresty-${NEW_openresty_ver}.tar.gz"; }
       if [ -s "openresty-${NEW_openresty_ver}.tar.gz" ]; then
         gzip -t "openresty-${NEW_openresty_ver}.tar.gz" 2>/dev/null || \
           { echo "${CFAILURE}openresty-${NEW_openresty_ver}.tar.gz is corrupted, re-downloading...${CEND}"; rm -f "openresty-${NEW_openresty_ver}.tar.gz"; wget -c https://openresty.org/download/openresty-${NEW_openresty_ver}.tar.gz > /dev/null 2>&1; }
-        src_url="https://github.com/openssl/openssl/releases/download/openssl-${openssl_ver}/openssl-${openssl_ver}.tar.gz" && Download_src
+        download_openssl
         src_url="https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${pcre_ver}/pcre2-${pcre_ver}.tar.gz" && Download_src
         src_url="https://github.com/openresty/lua-cjson/archive/refs/tags/${lua_cjson_ver}.tar.gz" && Download_src "lua-cjson-${lua_cjson_ver}.tar.gz"
         src_url="https://github.com/google/ngx_brotli/archive/refs/heads/master.tar.gz" && Download_src "ngx_brotli-master.tar.gz"
@@ -572,9 +610,6 @@ Upgrade_OpenResty() {
       else
         echo "${CWARNING}OpenResty version does not exist! ${CEND}"
       fi
-    else
-      echo "${CWARNING}input error! Upgrade OpenResty version is the same as the old version${CEND}"
-      exit
     fi
   done
 
