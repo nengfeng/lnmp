@@ -125,7 +125,26 @@ Upgrade_Nginx() {
   while :; do echo
     [ "${nginx_flag}" != 'y' ] && read -e -p "Please input upgrade Nginx Version(default: ${Latest_nginx_ver}): " NEW_nginx_ver
     NEW_nginx_ver=${NEW_nginx_ver:-${Latest_nginx_ver}}
+    # Same Nginx version does NOT mean nothing changed: a bumped
+    # openssl_ver / pcre_ver / lua_* source (e.g. update_versions.sh --apply
+    # applied an openssl security patch) still needs a rebuild. `build_now`
+    # replaces the old "same version -> exit" with an explicit offer to
+    # recompile anyway. Non-interactive (nginx_flag=y) already rebuilds.
+    local build_now=n
     if [ "${NEW_nginx_ver}" != "${OLD_nginx_ver}" ] || [ "${nginx_flag}" = 'y' ]; then
+      build_now=y
+    else
+      echo "${CWARNING}Nginx version is the same as installed (${OLD_nginx_ver}).${CEND}"
+      echo "    Same Nginx version does NOT mean nothing changed: ${CMSG}openssl_ver=${openssl_ver}${CEND}, pcre_ver=${pcre_ver}, lua_* sources may have been bumped; rebuilding recompiles Nginx against current sources."
+      read -e -p "Recompile Nginx anyway? [y/N]: " rebuild_same
+      if [[ "${rebuild_same}" == [yY] ]]; then
+        build_now=y
+      else
+        echo "${CMSG}Keeping installed Nginx; nothing rebuilt.${CEND}"
+        exit
+      fi
+    fi
+    if [ "${build_now}" = 'y' ]; then
       [ ! -s "nginx-${NEW_nginx_ver}.tar.gz" ] && { wget -c https://nginx.org/download/nginx-${NEW_nginx_ver}.tar.gz > /dev/null 2>&1 || rm -f "nginx-${NEW_nginx_ver}.tar.gz"; }
       if [ -s "nginx-${NEW_nginx_ver}.tar.gz" ]; then
         # Integrity check: reject truncated/corrupted archives before tar
@@ -176,9 +195,6 @@ Upgrade_Nginx() {
       else
         echo "${CWARNING}Nginx version does not exist! ${CEND}"
       fi
-    else
-      echo "${CWARNING}input error! Upgrade Nginx version is the same as the old version${CEND}"
-      exit
     fi
   done
 
