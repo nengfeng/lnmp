@@ -341,6 +341,9 @@ verify_pgp_signature() {
 
 download_openssl() {
   echo "Download openSSL..."
+  # Self-contained default: verify unless VERIFY_CHECKSUM=no. The
+  # checkDownload caller sets =yes, but don't rely on it (e.g. Upgrade_*).
+  local VERIFY_CHECKSUM="${VERIFY_CHECKSUM:-yes}"
   local file_name="openssl-${openssl_ver}.tar.gz"
   local official_url="https://github.com/openssl/openssl/releases/download/openssl-${openssl_ver}/${file_name}"
   # Official-only: do not consult China mirrors for OpenSSL. The release archive
