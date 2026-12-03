@@ -2,8 +2,8 @@
 # Web
 nginx_ver=1.30.8
 tengine_ver=3.1.0
-openresty_ver=1.31.8.1
-openssl_ver=3.5.9
+openresty_ver=1.31.9.1
+openssl_ver=3.5.10
 
 pcre_ver=10.49
 nghttp2_ver=1.71.0
@@ -49,10 +49,10 @@ imagemagick_ver=7.1.2-13
 imagick_ver=3.8.1
 zendopcache_ver=7.0.5
 apcu_ver=5.1.28
-phalcon_ver=5.23.0
+phalcon_ver=5.24.1
 yaf_ver=3.3.6
 yar_ver=2.3.4
-swoole_ver=6.2.6
+swoole_ver=6.3.0
 xdebug_ver=3.5.3
 
 # Ftp
@@ -63,13 +63,13 @@ redis_ver=8.12.0
 pecl_redis_ver=6.3.0
 
 # Memcached
-memcached_ver=1.6.45
+memcached_ver=1.6.46
 libmemcached_ver=1.0.18
 pecl_memcached_ver=3.4.0
 pecl_memcache_ver=8.2
 
 # MongoDB
-pecl_mongodb_ver=2.5.8
+pecl_mongodb_ver=2.5.10
 
 # phpMyadmin
 phpmyadmin_ver=5.2.3
