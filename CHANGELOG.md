@@ -10,6 +10,45 @@ user or a contributor, and leave pure release-housekeeping (`chore(release):`,
 checksum records, version bumps) out. Where a release carried a large volume of
 fixes, they are grouped by area rather than listed one by one.
 
+## [1.7.10] - 2026-12-03
+
+本版汇总 v1.7.9 之后的全部改动。纯 release housekeeping（`chore(release):`、校验和记录、**组件版本 bump**——nginx 1.30.8 / OpenResty 1.31.9.1 / OpenSSL 3.5.10 / Redis 8.12.0 / memcached 1.6.46 / PECL MongoDB 2.5.10 / phalcon 5.24.1 / swoole 6.3.0 等 `versions.txt` 调整）不在此列。
+
+### 新增
+
+- **独立反向代理管理**（`reverse_proxy.sh` + `include/reverse_proxy.sh` + `docs/reverse_proxy.md`）：standalone reverse proxy manager；server/header rewriting；probe；保留 update fields；加固运行时路径；文档。（8806082/6e51769/335cabe/4dfb928）
+
+- **版本 bump 与校验和 pin 联动**：`update_versions.sh --apply --checksums` 在应用小版本更新后跑 `update_checksums.sh` 重新 pin `component_checksums.txt`（`COMPONENTS` 从 `versions.txt` 派生；`update_checksums.sh --check` 可只核漂移；**未联动会让 repo-pinned 校验静默退回上游**）；否则输出提示。（e6f06f5）
+
+- **同版本重编**：`upgrade.sh --nginx/--tengine/--openresty` 同版本时 `[y/N] Recompile … anyway?`（`build_now`；**同版本 ≠ 无变化**，bump 的 `openssl_ver`/`pcre_ver`/`lua_*` 也要重编；非交互 `*_flag=y` 保留；`build_now` 对称三者）。（71c8b74/e6f06f5）
+
+- **重建完整性加固**：rebuild 用 `download_openssl`（官方源 + `verify_sha256` pinned→上游 `.sha256`→`die_hard`；`VERIFY_CHECKSUM=no`；自带 `local VERIFY_CHECKSUM=…yes` 不依赖 caller）；**nginx `.asc` PGP**（repo `keys/*.asc` 含 `nginx.skandaurov.asc`；gpg-missing skip；`VERIFY_CHECKSUM=no`）；`pcre`/`lua` 重建源仍 `Download_src`（见"未覆盖"）。（e6f06f5/31d8c4c）
+
+- **China 模式下载**：GitHub 归档走 codeload；跳过不提供该包的 China mirror。（f23ec10/494fe80）
+
+### 修复
+
+- **校验和**：`update_checksums.sh` nginx 从 nginx.org 取 + **拒绝错误页下载**（867a63c）；`nginx-1.30.8.tar.gz` 命名对齐；`component_checksums.txt` 重新 pin（含 `openssl-3.5.10` 等）；**`download_openssl` 默认 `VERIFY_CHECKSUM=yes`**（此前 `verify_sha256` 读未设 `VERIFY_CHECKSUM`→静默不验证）（31d8c4c）。
+- **`memcached` 输出对齐**：`update_versions.sh` memcached 应用 `sed` 却不打印 `✏️ 已更新 memcached_ver=`；已补齐。（e6f06f5）
+- **反向代理** 系列修复（header rewriting / probe / preserve update fields / hardening）。
+- **tarball 完整性** `gzip -t` + 损坏重下 + 解压/挪动 guard。
+
+### 安全
+
+- **`VERIFY_CHECKSUM`**：`check_download` 校验和 `VERIFY_CHECKSUM=yes` + `die_hard` + **pinned-first→上游→`die_hard`→拒绝加速器+加速器自比**；`download_openssl` 自包含默认 + `VERIFY_CHECKSUM=no` 唯一逃生；nginx PGP；`update_checksums.sh` repo 锚定不与加速器同源 + `--check`。
+
+### 变更
+
+- **`nothing rebuilt`/same-version-stop `exit`→`exit 1`**（原裸 `exit`→`echo`→码 0，对 `&&`/CI 不可见）。（e6f06f5）
+- **`read`→`read -r`**（`include/upgrade_web.sh`；仓库 `.shellcheckrc` 已 triage SC2162）。（e6f06f5）
+- `update_versions.sh` 参数改**全参扫描**（`--apply`+`--checksums`；原 `$1`→超集）。（e6f06f5）
+
+### 诚实边界 / 未覆盖
+
+- **未**真实 `upgrade.sh` rebuild（联网下载+编译+reload+FPM/lua/openssl）；**未**真实 `update_checksums.sh` 全 re-pin（联网下每个组件）；**未**live gpg keyring。
+- **`pcre2_ver`/`lua_*`/`luajit2`/`brotli` 等重建源尚未 `verify_sha256`**（openssl+nginx 已；各上游 `.sha256` 可用性不一）；**`Upgrade_Tengine`/`Upgrade_OpenResty` 尚未 PGP**；**通用 `VERIFY_CHECKSUM` not-pinned→allowed**；`Upgrade_*` 三份重复未抽 shared helper。
+- `md5sum.txt`/`sha256sum.txt` 是 **release-time `lnmp.tar.gz` 包校验**（非 per-component，由 `release.yml` 维护，不手改）。
+
 ## [1.7.9] - 2026-11-20
 
 ### Fixed
