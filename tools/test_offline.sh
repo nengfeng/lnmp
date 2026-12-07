@@ -426,6 +426,27 @@ popd > /dev/null
 die_hard(){ echo "STUB die_hard: $*" >&2; exit 43; }
 fail_msg(){ echo "STUB fail_msg: $*" >&2; }
 
+
+echo "== upgrade_build_now (same-version recompile; shared Nginx/Tengine/OpenResty) =="
+CMSG=""; CEND=""; CWARNING=""
+openssl_ver=3.5.10; pcre_ver=10.49
+
+if printf '' | upgrade_build_now 1.0.1 1.0.0 n Nginx >/dev/null 2>&1; then ok "version differs -> rebuild"; else ko "version differs -> rebuild"; fi
+if printf '' | upgrade_build_now 1.0.0 1.0.0 y Nginx >/dev/null 2>&1; then ok "non-interactive flag=y -> rebuild same version"; else ko "non-interactive flag=y"; fi
+if printf 'y\n' | upgrade_build_now 1.0.0 1.0.0 n Nginx >/dev/null 2>&1; then ok "interactive same + 'y' -> rebuild"; else ko "interactive same + y"; fi
+if printf 'Y\n' | upgrade_build_now 1.0.0 1.0.0 n Nginx >/dev/null 2>&1; then ok "interactive same + 'Y' -> rebuild"; else ko "interactive same + Y"; fi
+if printf 'n\n' | upgrade_build_now 1.0.0 1.0.0 n Nginx >/dev/null 2>&1; then ko "interactive same + n -> rebuild anyway"; else ok "interactive same + 'n' -> keep installed + stop"; fi
+if printf '\n' | upgrade_build_now 1.0.0 1.0.0 n Nginx >/dev/null 2>&1; then ko "interactive same + empty -> rebuild"; else ok "interactive same + empty -> keep installed + stop (default No)"; fi
+
+_out=$(printf 'n\n' | upgrade_build_now 1.0.0 1.0.0 n Tengine 2>&1)
+# `read -p` prompt prints only on a real terminal; verify source + emitted lines.
+if grep -qF 'read -r -e -p "Recompile ${comp} anyway? [y/N]: " rebuild_same' "${ROOT}/include/upgrade_web.sh"; then ok "prompt names component + [y/N] (read -r -e -p)"; else ko "prompt source"; fi
+case "$_out" in *"Tengine version is the same as installed (1.0.0)."*) ok "same-version message names component + old version";; *) ko "same message: $_out";; esac
+case "$_out" in *openssl_ver=3.5.10*pcre_ver=10.49*) ok "reason lists openssl_ver/pcre_ver";; *) ko "reason fields: $_out";; esac
+case "$_out" in *lua_**sources*) ok "reason lists lua_* sources";; *) ko "lua phrase: $_out";; esac
+case "$_out" in *"rebuilding recompiles Tengine against current sources."*) ok "reason names component rebuild";; *) ko "component rebuild phrase: $_out";; esac
+case "$_out" in *"Keeping installed Tengine; nothing rebuilt."*) ok "decline message";; *) ko "decline message: $_out";; esac
+
 echo "== set_ld_opt (include/upgrade_web.sh) =="
 # The bug class this function exists for: rewriting --with-ld-opt with
 # `sed s@--with-ld-opt=[^ ]*@...@` stops at the first space, so an ld-opt whose

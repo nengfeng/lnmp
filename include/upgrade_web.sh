@@ -102,6 +102,31 @@ _nginx_hot_swap() {
   return 1
 }
 
+
+# upgrade_build_now <new_ver> <old_ver> <noninteractive_flag> <component>
+# Shared rebuild decision for Upgrade_Nginx / Upgrade_Tengine / Upgrade_OpenResty.
+# return 0 => proceed to rebuild; return 1 => keep installed + stop.
+#   - version differs                -> rebuild
+#   - non-interactive flag = y       -> rebuild (same version too)
+#   - interactive same version       -> ask 'Recompile <comp> anyway? [y/N]'
+# Same version does NOT mean nothing changed: bumped openssl_ver / pcre_ver /
+# lua_* sources still need a rebuild. (Was per-component 'same version -> exit';
+# now an explicit offer to recompile anyway + symmetric across web servers.)
+upgrade_build_now() {
+    local new_ver="$1" old_ver="$2" flag="$3" comp="$4"
+    if [ "${new_ver}" != "${old_ver}" ] || [ "${flag}" = 'y' ]; then
+        return 0
+    fi
+    echo "${CWARNING}${comp} version is the same as installed (${old_ver}).${CEND}"
+    echo "    Same ${comp} version does NOT mean nothing changed: ${CMSG}openssl_ver=${openssl_ver}${CEND}, pcre_ver=${pcre_ver}, lua_* sources may have been bumped; rebuilding recompiles ${comp} against current sources."
+    read -r -e -p "Recompile ${comp} anyway? [y/N]: " rebuild_same
+    if [[ "${rebuild_same}" == [yY] ]]; then
+        return 0
+    fi
+    echo "${CMSG}Keeping installed ${comp}; nothing rebuilt.${CEND}"
+    return 1
+}
+
 Upgrade_Nginx() {
   pushd ${current_dir}/src > /dev/null
   [ ! -e "${nginx_install_dir}/sbin/nginx" ] && echo "${CWARNING}Nginx is not installed on your system! ${CEND}" && exit 1
@@ -125,26 +150,10 @@ Upgrade_Nginx() {
   while :; do echo
     [ "${nginx_flag}" != 'y' ] && read -r -e -p "Please input upgrade Nginx Version(default: ${Latest_nginx_ver}): " NEW_nginx_ver
     NEW_nginx_ver=${NEW_nginx_ver:-${Latest_nginx_ver}}
-    # Same Nginx version does NOT mean nothing changed: a bumped
-    # openssl_ver / pcre_ver / lua_* source (e.g. update_versions.sh --apply
-    # applied an openssl security patch) still needs a rebuild. `build_now`
-    # replaces the old "same version -> exit" with an explicit offer to
-    # recompile anyway. Non-interactive (nginx_flag=y) already rebuilds.
-    local build_now=n
-    if [ "${NEW_nginx_ver}" != "${OLD_nginx_ver}" ] || [ "${nginx_flag}" = 'y' ]; then
-      build_now=y
-    else
-      echo "${CWARNING}Nginx version is the same as installed (${OLD_nginx_ver}).${CEND}"
-      echo "    Same Nginx version does NOT mean nothing changed: ${CMSG}openssl_ver=${openssl_ver}${CEND}, pcre_ver=${pcre_ver}, lua_* sources may have been bumped; rebuilding recompiles Nginx against current sources."
-      read -r -e -p "Recompile Nginx anyway? [y/N]: " rebuild_same
-      if [[ "${rebuild_same}" == [yY] ]]; then
-        build_now=y
-      else
-        echo "${CMSG}Keeping installed Nginx; nothing rebuilt.${CEND}"
-        exit 1
-      fi
-    fi
-    if [ "${build_now}" = 'y' ]; then
+    # Rebuild decision shared with Upgrade_Tengine / Upgrade_OpenResty
+    # (upgrade_build_now): same version + bumped openssl_ver/pcre_ver/lua_*
+    # also rebuild; interactive same version asks; non-interactive rebuilds.
+    if upgrade_build_now "${NEW_nginx_ver}" "${OLD_nginx_ver}" "${nginx_flag}" "Nginx"; then
       [ ! -s "nginx-${NEW_nginx_ver}.tar.gz" ] && { wget -c https://nginx.org/download/nginx-${NEW_nginx_ver}.tar.gz > /dev/null 2>&1 || rm -f "nginx-${NEW_nginx_ver}.tar.gz"; }
       if [ -s "nginx-${NEW_nginx_ver}.tar.gz" ]; then
         # Integrity check: reject truncated/corrupted archives before tar
@@ -204,6 +213,8 @@ Upgrade_Nginx() {
       else
         echo "${CWARNING}Nginx version does not exist! ${CEND}"
       fi
+    else
+      exit 1
     fi
   done
 
@@ -365,23 +376,8 @@ Upgrade_Tengine() {
   while :; do echo
     [ "${tengine_flag}" != 'y' ] && read -r -e -p "Please input upgrade Tengine Version(default: ${Latest_tengine_ver}): " NEW_tengine_ver
     NEW_tengine_ver=${NEW_tengine_ver:-${Latest_tengine_ver}}
-    # Same Tengine version does NOT mean nothing changed (bumped openssl_ver /
-    # pcre_ver / lua_* sources still need a rebuild). Symmetric with Nginx.
-    local build_now=n
-    if [ "${NEW_tengine_ver}" != "${OLD_tengine_ver}" ] || [ "${tengine_flag}" = 'y' ]; then
-      build_now=y
-    else
-      echo "${CWARNING}Tengine version is the same as installed (${OLD_tengine_ver}).${CEND}"
-      echo "    Same Tengine version does NOT mean nothing changed: ${CMSG}openssl_ver=${openssl_ver}${CEND}, pcre_ver=${pcre_ver}, lua_* sources may have been bumped; rebuilding recompiles Tengine against current sources."
-      read -r -e -p "Recompile Tengine anyway? [y/N]: " rebuild_same
-      if [[ "${rebuild_same}" == [yY] ]]; then
-        build_now=y
-      else
-        echo "${CMSG}Keeping installed Tengine; nothing rebuilt.${CEND}"
-        exit 1
-      fi
-    fi
-    if [ "${build_now}" = 'y' ]; then
+    # Rebuild decision shared with Upgrade_Nginx / Upgrade_OpenResty.
+    if upgrade_build_now "${NEW_tengine_ver}" "${OLD_tengine_ver}" "${tengine_flag}" "Tengine"; then
       [ ! -s "tengine-${NEW_tengine_ver}.tar.gz" ] && { wget -c https://tengine.taobao.org/download/tengine-${NEW_tengine_ver}.tar.gz > /dev/null 2>&1 || rm -f "tengine-${NEW_tengine_ver}.tar.gz"; }
       if [ -s "tengine-${NEW_tengine_ver}.tar.gz" ]; then
         gzip -t "tengine-${NEW_tengine_ver}.tar.gz" 2>/dev/null || \
@@ -413,6 +409,8 @@ Upgrade_Tengine() {
       else
         echo "${CWARNING}Tengine version does not exist! ${CEND}"
       fi
+    else
+      exit 1
     fi
   done
 
@@ -565,23 +563,8 @@ Upgrade_OpenResty() {
   while :; do echo
     [ "${openresty_flag}" != 'y' ] && read -r -e -p "Please input upgrade OpenResty Version(default: ${Latest_openresty_ver}): " NEW_openresty_ver
     NEW_openresty_ver=${NEW_openresty_ver:-${Latest_openresty_ver}}
-    # Same OpenResty version does NOT mean nothing changed (bumped openssl_ver /
-    # pcre_ver / lua_* sources still need a rebuild). Symmetric with Nginx.
-    local build_now=n
-    if [ "${NEW_openresty_ver}" != "${OLD_openresty_ver}" ] || [ "${openresty_flag}" = 'y' ]; then
-      build_now=y
-    else
-      echo "${CWARNING}OpenResty version is the same as installed (${OLD_openresty_ver}).${CEND}"
-      echo "    Same OpenResty version does NOT mean nothing changed: ${CMSG}openssl_ver=${openssl_ver}${CEND}, pcre_ver=${pcre_ver}, lua_* sources may have been bumped; rebuilding recompiles OpenResty against current sources."
-      read -r -e -p "Recompile OpenResty anyway? [y/N]: " rebuild_same
-      if [[ "${rebuild_same}" == [yY] ]]; then
-        build_now=y
-      else
-        echo "${CMSG}Keeping installed OpenResty; nothing rebuilt.${CEND}"
-        exit 1
-      fi
-    fi
-    if [ "${build_now}" = 'y' ]; then
+    # Rebuild decision shared with Upgrade_Nginx / Upgrade_Tengine.
+    if upgrade_build_now "${NEW_openresty_ver}" "${OLD_openresty_ver}" "${openresty_flag}" "OpenResty"; then
       [ ! -s "openresty-${NEW_openresty_ver}.tar.gz" ] && { wget -c https://openresty.org/download/openresty-${NEW_openresty_ver}.tar.gz > /dev/null 2>&1 || rm -f "openresty-${NEW_openresty_ver}.tar.gz"; }
       if [ -s "openresty-${NEW_openresty_ver}.tar.gz" ]; then
         gzip -t "openresty-${NEW_openresty_ver}.tar.gz" 2>/dev/null || \
@@ -610,6 +593,8 @@ Upgrade_OpenResty() {
       else
         echo "${CWARNING}OpenResty version does not exist! ${CEND}"
       fi
+    else
+      exit 1
     fi
   done
 
