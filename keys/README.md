@@ -17,6 +17,7 @@
 | 文件 | 签名者 | Fingerprint | 上游来源 |
 |---|---|---|---|
 | `nginx.skandaurov.asc` | Sergey Kandaurov | `D6786CE303D9A9022998DC6CC8464D549AF75C0A` | https://nginx.org/keys/pluknet.key |
+| `nginx.arutyunyan.asc` | Roman Arutyunyan | `43387825DDB1BB97EC36BA5D007C8D7C15D87369` | https://nginx.org/keys/arut.key |
 | `openresty.agentzh.asc` | Yichun Zhang (agentzh) | `25451EB088460026195BD62CB550E09EA0E98066` | https://openresty.org/en/download.html（key id A0E98066）|
 | `curl.stenberg.asc` | Daniel Stenberg | `27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2` | https://curl.se/docs/verify.html |
 | `libsodium.denis.asc` | Frank Denis (jedisct1) | `54A2B8892CC3D6A597B92B6C210627AABA709FE1` | https://download.pureftpd.org/public_keys/jedi.gpg.asc |
@@ -24,8 +25,9 @@
 注：
 - `curl.stenberg.asc` 含 3 个历史 key（dsa1024 `914C53…`、rsa2048 `4461EA…`、
   rsa2048 `27EDEA…`），当前 curl release 用最后一个 `27EDEA…`。
-- **nginx 签名者已变更**：2024 年 Maxim Dounin 离开 nginx（去维护 freenginx），
-  源码签名改用 Sergey Kandaurov（`nginx.org/keys/mdounin.key` 已下线）。
+- **nginx 签名者已变更**：2024 年 Maxim Dounin 离开 nginx（去维护 freenginx）；
+  源码签名者随 release 变化。当前已固定 Sergey Kandaurov (`pluknet`) 与
+  Roman Arutyunyan (`arut`)；`nginx.org/keys/mdounin.key` 已下线。
 - `libsodium` 已迁移到 Minisign，但 `.sig`（PGP）仍保留提供，故继续用 PGP。
 
 ## 验证方法
