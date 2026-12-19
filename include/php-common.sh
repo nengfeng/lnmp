@@ -47,12 +47,76 @@ enter_src_dir() {
   return 0
 }
 
+# Installed versions of the PHP build dependencies. Each probe takes an
+# optional install prefix (defaulting to the configured one) so the
+# version-aware rebuild checks can be tested against a temporary tree.
+_curl_installed_ver() {
+  local prefix="${1:-${curl_install_dir}}" ver=""
+  if [ -r "${prefix}/include/curl/curlver.h" ]; then
+    ver=$(sed -n 's/^#define LIBCURL_VERSION "\([^"]*\)".*/\1/p' "${prefix}/include/curl/curlver.h" | head -1)
+  fi
+  if [ -z "${ver}" ] && [ -x "${prefix}/bin/curl-config" ]; then
+    ver=$("${prefix}/bin/curl-config" --version 2>/dev/null | sed -n 's/^libcurl //p' | head -1)
+  fi
+  [ -n "${ver}" ] && printf '%s\n' "${ver}"
+  return 0
+}
+
+_freetype_installed_ver() {
+  local prefix="${1:-${freetype_install_dir}}" hdr major="" minor="" patch=""
+  hdr="${prefix}/include/freetype2/freetype/freetype.h"
+  if [ -r "${hdr}" ]; then
+    major=$(awk '/^#define FREETYPE_MAJOR[[:space:]]/{print $3; exit}' "${hdr}")
+    minor=$(awk '/^#define FREETYPE_MINOR[[:space:]]/{print $3; exit}' "${hdr}")
+    patch=$(awk '/^#define FREETYPE_PATCH[[:space:]]/{print $3; exit}' "${hdr}")
+  fi
+  if [ -n "${major}" ] && [ -n "${minor}" ] && [ -n "${patch}" ]; then
+    printf '%s.%s.%s\n' "${major}" "${minor}" "${patch}"
+  elif [ -x "${prefix}/bin/freetype-config" ]; then
+    "${prefix}/bin/freetype-config" --ftversion 2>/dev/null | head -1
+  fi
+  return 0
+}
+
+_argon2_installed_ver() {
+  local prefix="${1:-/usr/local}"
+  local pc="${prefix}/lib/pkgconfig/libargon2.pc"
+  [ -r "${pc}" ] || return 0
+  sed -n 's/^Version:[[:space:]]*//p' "${pc}" | head -1
+}
+
+_libsodium_installed_ver() {
+  local prefix="${1:-/usr/local}"
+  local hdr="${prefix}/include/sodium/version.h"
+  [ -r "${hdr}" ] || return 0
+  sed -n 's/^#define SODIUM_VERSION_STRING "\([^"]*\)".*/\1/p' "${hdr}" | head -1
+}
+
+_libzip_installed_ver() {
+  local prefix="${1:-/usr/local}" ver=""
+  local hdr="${prefix}/include/zipconf.h"
+  local pc="${prefix}/lib/pkgconfig/libzip.pc"
+  if [ -r "${hdr}" ]; then
+    ver=$(sed -n 's/^#define LIBZIP_VERSION "\([^"]*\)".*/\1/p' "${hdr}" | head -1)
+  fi
+  if [ -z "${ver}" ] && [ -r "${pc}" ]; then
+    ver=$(sed -n 's/^Version:[[:space:]]*//p' "${pc}" | head -1)
+  fi
+  [ -n "${ver}" ] && printf '%s\n' "${ver}"
+  return 0
+}
+
 install_php_deps() {
   local php_ver=${1:-}
   pushd ${current_dir}/src > /dev/null
 
   # curl
-  if [ ! -e "${curl_install_dir}/lib/libcurl.la" ]; then
+  local curl_reason=""
+  curl_reason=$(_lib_rebuild_reason "${curl_ver}" "${curl_install_dir}/lib/libcurl.la" _curl_installed_ver)
+  if [ ! -e "${curl_install_dir}/lib/libcurl.la" ] || [ -n "${curl_reason}" ]; then
+    if [ -n "${curl_reason}" ]; then
+      echo "${CWARNING}curl rebuild required (${curl_reason}); rebuilding...${CEND}"
+    fi
     enter_src_dir curl "curl-${curl_ver}.tar.gz" "curl-${curl_ver}" || return 1
     [ -e "/usr/local/lib/libnghttp2.so" ] && with_nghttp2='--with-nghttp2=/usr/local'
     ./configure --prefix=${curl_install_dir} ${php_with_ssl} ${with_nghttp2} || { popd > /dev/null; return 1; }
@@ -62,7 +126,12 @@ install_php_deps() {
   fi
 
   # freetype
-  if [ ! -e "${freetype_install_dir}/lib/libfreetype.la" ]; then
+  local freetype_reason=""
+  freetype_reason=$(_lib_rebuild_reason "${freetype_ver}" "${freetype_install_dir}/lib/libfreetype.la" _freetype_installed_ver)
+  if [ ! -e "${freetype_install_dir}/lib/libfreetype.la" ] || [ -n "${freetype_reason}" ]; then
+    if [ -n "${freetype_reason}" ]; then
+      echo "${CWARNING}freetype rebuild required (${freetype_reason}); rebuilding...${CEND}"
+    fi
     enter_src_dir freetype "freetype-${freetype_ver}.tar.gz" "freetype-${freetype_ver}" || return 1
     # freetype 2.14+ builds a 'subprojects/dlg' git submodule that a plain source
     # tarball leaves empty, so make's copy_submodule target fails ("cp: cannot
@@ -100,7 +169,12 @@ install_php_deps() {
   # argon2 - only needed when can't use OpenSSL built-in Argon2
   # Requires PHP 8.4+ AND OpenSSL 3.2+ to skip libargon2
   if ! can_use_openssl_argon2 "${php_ver}"; then
-    if [ ! -e "/usr/local/lib/pkgconfig/libargon2.pc" ]; then
+    local argon2_reason=""
+    argon2_reason=$(_lib_rebuild_reason "${argon2_ver}" "/usr/local/lib/pkgconfig/libargon2.pc" _argon2_installed_ver)
+    if [ ! -e "/usr/local/lib/pkgconfig/libargon2.pc" ] || [ -n "${argon2_reason}" ]; then
+      if [ -n "${argon2_reason}" ]; then
+        echo "${CWARNING}libargon2 rebuild required (${argon2_reason}); rebuilding...${CEND}"
+      fi
       enter_src_dir argon2 "phc-winner-argon2-${argon2_ver}.tar.gz" "phc-winner-argon2-${argon2_ver}" || return 1
       compile_and_install || { popd > /dev/null; return 1; }
       popd > /dev/null
@@ -119,11 +193,17 @@ Version: 20190702
 Libs: -L${libdir} -largon2
 Cflags: -I${includedir}
 EOF
+      sed -i "s/^Version:.*/Version: ${argon2_ver}/" /usr/local/lib/pkgconfig/libargon2.pc
     fi
   fi
 
   # libsodium
-  if [ ! -e "/usr/local/lib/libsodium.la" ]; then
+  local libsodium_reason=""
+  libsodium_reason=$(_lib_rebuild_reason "${libsodium_ver}" "/usr/local/lib/libsodium.la" _libsodium_installed_ver)
+  if [ ! -e "/usr/local/lib/libsodium.la" ] || [ -n "${libsodium_reason}" ]; then
+    if [ -n "${libsodium_reason}" ]; then
+      echo "${CWARNING}libsodium rebuild required (${libsodium_reason}); rebuilding...${CEND}"
+    fi
     enter_src_dir libsodium "libsodium-${libsodium_ver}.tar.gz" "libsodium-${libsodium_ver}" || return 1
     ./configure --disable-dependency-tracking --enable-minimal || { popd > /dev/null; return 1; }
     compile_and_install || { popd > /dev/null; return 1; }
@@ -135,7 +215,17 @@ EOF
   # libzip >= 1.11 ships only a CMake build system (no autotools ./configure),
   # so build with CMake. Keep it minimal (zlib only) so libzip.so has no
   # runtime dependency on system OpenSSL/zstd/bzip2/lzma.
-  if [ ! -e "/usr/local/lib/libzip.so" ] && [ ! -e "/usr/local/lib/libzip.la" ]; then
+  local libzip_marker="" libzip_reason=""
+  if [ -e "/usr/local/lib/libzip.so" ]; then
+    libzip_marker="/usr/local/lib/libzip.so"
+  elif [ -e "/usr/local/lib/libzip.la" ]; then
+    libzip_marker="/usr/local/lib/libzip.la"
+  fi
+  libzip_reason=$(_lib_rebuild_reason "${libzip_ver}" "${libzip_marker:-/usr/local/lib/libzip.so}" _libzip_installed_ver)
+  if [ -z "${libzip_marker}" ] || [ -n "${libzip_reason}" ]; then
+    if [ -n "${libzip_reason}" ]; then
+      echo "${CWARNING}libzip rebuild required (${libzip_reason}); rebuilding...${CEND}"
+    fi
     enter_src_dir libzip "libzip-${libzip_ver}.tar.gz" "libzip-${libzip_ver}" || return 1
     cmake -S . -B build \
       -DCMAKE_INSTALL_PREFIX=/usr/local \

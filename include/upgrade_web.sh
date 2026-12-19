@@ -252,14 +252,20 @@ Upgrade_Nginx() {
     # lua-resty-core and lua-resty-lrucache are Lua libraries, not Nginx modules
     # They are installed separately below via make install
 
-    # Build LuaJIT if not present
+    # Build LuaJIT if not present or outdated
     # Guarded: an unchecked build failure here leaves a half-working Lua
     # stack that only fails later at nginx startup / module load.
-    if [ ! -e "/usr/local/lib/libluajit-5.1.so" ]; then
+    local luajit_reason=""
+    luajit_reason=$(_lib_rebuild_reason "${luajit2_ver}" "/usr/local/lib/libluajit-5.1.so" _luajit2_installed_ver)
+    if [ ! -e "/usr/local/lib/libluajit-5.1.so" ] || [ -n "${luajit_reason}" ]; then
+      if [ -n "${luajit_reason}" ]; then
+        echo "${CWARNING}LuaJIT rebuild required (${luajit_reason}); rebuilding...${CEND}"
+      fi
       src_url="https://github.com/openresty/luajit2/archive/refs/tags/v${luajit2_ver}.tar.gz" && Download_src "luajit2-${luajit2_ver}.tar.gz"
       tar xzf "luajit2-${luajit2_ver}.tar.gz" || { fail_msg "Nginx upgrade (extract luajit2)"; }
       pushd "luajit2-${luajit2_ver}"
       make && make install || { fail_msg "LuaJIT build (luajit2)"; }
+      echo "${luajit2_ver}" > /usr/local/lib/.lnmp-luajit2.version
       popd > /dev/null
       rm -rf "luajit2-${luajit2_ver}"
       ldconfig
@@ -270,6 +276,7 @@ Upgrade_Nginx() {
     tar xzf "lua-resty-core-${lua_resty_core_ver}.tar.gz" || { fail_msg "Nginx upgrade (extract lua-resty-core)"; }
     pushd "lua-resty-core-${lua_resty_core_ver}"
     make install LUA_LIB_DIR=/usr/local/lib/lua/5.1 || { fail_msg "Lua resty-core install"; }
+    echo "${lua_resty_core_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-resty-core.version
     popd > /dev/null
     if [ -f "/usr/local/lib/lua/5.1/resty/core.lua" ] && [ ! -e "/usr/local/lib/lua/5.1/resty/core/init.lua" ]; then
         cp "/usr/local/lib/lua/5.1/resty/core.lua" "/usr/local/lib/lua/5.1/resty/core/init.lua"
@@ -280,16 +287,23 @@ Upgrade_Nginx() {
     tar xzf "lua-resty-lrucache-${lua_resty_lrucache_ver}.tar.gz" || { fail_msg "Nginx upgrade (extract lua-resty-lrucache)"; }
     pushd "lua-resty-lrucache-${lua_resty_lrucache_ver}"
     make install LUA_LIB_DIR=/usr/local/lib/lua/5.1 || { fail_msg "Lua resty-lrucache install"; }
+    echo "${lua_resty_lrucache_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-resty-lrucache.version
     popd > /dev/null
     rm -rf "lua-resty-lrucache-${lua_resty_lrucache_ver}"
 
     # Build lua-cjson (Lua C module for JSON support)
-    if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ]; then
+    local cjson_reason=""
+    cjson_reason=$(_lib_rebuild_reason "${lua_cjson_ver}" "/usr/local/lib/lua/5.1/cjson.so" _lua_cjson_installed_ver)
+    if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] || [ -n "${cjson_reason}" ]; then
+      if [ -n "${cjson_reason}" ]; then
+        echo "${CWARNING}lua-cjson rebuild required (${cjson_reason}); rebuilding...${CEND}"
+      fi
       tar xzf "lua-cjson-${lua_cjson_ver}.tar.gz" || { fail_msg "Nginx upgrade (extract lua-cjson)"; }
       pushd "lua-cjson-${lua_cjson_ver}"
       sed -i 's@^LUA_INCLUDE_DIR.*@&/luajit-2.1@' Makefile
       make -j"$(nproc)" && make install || { fail_msg "lua-cjson build"; }
       [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] && { fail_msg "lua-cjson"; }
+      echo "${lua_cjson_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-cjson.version
       popd > /dev/null
       rm -rf "lua-cjson-${lua_cjson_ver}"
     fi
@@ -452,12 +466,18 @@ Upgrade_Tengine() {
     # lua-resty-core and lua-resty-lrucache are Lua libraries, not Nginx modules
     # They are installed separately below via make install
 
-    # Build LuaJIT and install lua deps if not present
-    if [ ! -e "/usr/local/lib/libluajit-5.1.so" ]; then
+    # Build LuaJIT and install lua deps if not present or outdated
+    local luajit_reason=""
+    luajit_reason=$(_lib_rebuild_reason "${luajit2_ver}" "/usr/local/lib/libluajit-5.1.so" _luajit2_installed_ver)
+    if [ ! -e "/usr/local/lib/libluajit-5.1.so" ] || [ -n "${luajit_reason}" ]; then
+      if [ -n "${luajit_reason}" ]; then
+        echo "${CWARNING}LuaJIT rebuild required (${luajit_reason}); rebuilding...${CEND}"
+      fi
       src_url="https://github.com/openresty/luajit2/archive/refs/tags/v${luajit2_ver}.tar.gz" && Download_src "luajit2-${luajit2_ver}.tar.gz"
       tar xzf "luajit2-${luajit2_ver}.tar.gz" || { fail_msg "Tengine upgrade (extract luajit2)"; }
       pushd "luajit2-${luajit2_ver}"
       make && make install || { fail_msg "LuaJIT build (luajit2)"; }
+      echo "${luajit2_ver}" > /usr/local/lib/.lnmp-luajit2.version
       popd > /dev/null
       rm -rf "luajit2-${luajit2_ver}"
       ldconfig
@@ -467,6 +487,7 @@ Upgrade_Tengine() {
     tar xzf "lua-resty-core-${lua_resty_core_ver}.tar.gz" || { fail_msg "Tengine upgrade (extract lua-resty-core)"; }
     pushd "lua-resty-core-${lua_resty_core_ver}"
     make install LUA_LIB_DIR=/usr/local/lib/lua/5.1 || { fail_msg "Lua resty-core install"; }
+    echo "${lua_resty_core_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-resty-core.version
     popd > /dev/null
     if [ -f "/usr/local/lib/lua/5.1/resty/core.lua" ] && [ ! -e "/usr/local/lib/lua/5.1/resty/core/init.lua" ]; then
         cp "/usr/local/lib/lua/5.1/resty/core.lua" "/usr/local/lib/lua/5.1/resty/core/init.lua"
@@ -477,16 +498,23 @@ Upgrade_Tengine() {
     tar xzf "lua-resty-lrucache-${lua_resty_lrucache_ver}.tar.gz" || { fail_msg "Tengine upgrade (extract lua-resty-lrucache)"; }
     pushd "lua-resty-lrucache-${lua_resty_lrucache_ver}"
     make install LUA_LIB_DIR=/usr/local/lib/lua/5.1 || { fail_msg "Lua resty-lrucache install"; }
+    echo "${lua_resty_lrucache_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-resty-lrucache.version
     popd > /dev/null
     rm -rf "lua-resty-lrucache-${lua_resty_lrucache_ver}"
 
     # Build lua-cjson (Lua C module for JSON support)
-    if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ]; then
+    local cjson_reason=""
+    cjson_reason=$(_lib_rebuild_reason "${lua_cjson_ver}" "/usr/local/lib/lua/5.1/cjson.so" _lua_cjson_installed_ver)
+    if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] || [ -n "${cjson_reason}" ]; then
+      if [ -n "${cjson_reason}" ]; then
+        echo "${CWARNING}lua-cjson rebuild required (${cjson_reason}); rebuilding...${CEND}"
+      fi
       tar xzf "lua-cjson-${lua_cjson_ver}.tar.gz" || { fail_msg "Tengine upgrade (extract lua-cjson)"; }
       pushd "lua-cjson-${lua_cjson_ver}"
       sed -i 's@^LUA_INCLUDE_DIR.*@&/luajit-2.1@' Makefile
       make -j"$(nproc)" && make install || { fail_msg "lua-cjson build"; }
       [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] && { fail_msg "lua-cjson"; }
+      echo "${lua_cjson_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-cjson.version
       popd > /dev/null
       rm -rf "lua-cjson-${lua_cjson_ver}"
     fi
@@ -623,12 +651,18 @@ Upgrade_OpenResty() {
     fi
 
     # Build lua-cjson (Lua C module for JSON support)
-    if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ]; then
+    local cjson_reason=""
+    cjson_reason=$(_lib_rebuild_reason "${lua_cjson_ver}" "/usr/local/lib/lua/5.1/cjson.so" _lua_cjson_installed_ver)
+    if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] || [ -n "${cjson_reason}" ]; then
+      if [ -n "${cjson_reason}" ]; then
+        echo "${CWARNING}lua-cjson rebuild required (${cjson_reason}); rebuilding...${CEND}"
+      fi
       tar xzf "lua-cjson-${lua_cjson_ver}.tar.gz" || { fail_msg "OpenResty upgrade (extract lua-cjson)"; }
       pushd "lua-cjson-${lua_cjson_ver}"
       sed -i 's@^LUA_INCLUDE_DIR.*@&/luajit-2.1@' Makefile
       make -j"$(nproc)" && make install || { fail_msg "lua-cjson build"; }
       [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] && { fail_msg "lua-cjson"; }
+      echo "${lua_cjson_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-cjson.version
       popd > /dev/null
       rm -rf "lua-cjson-${lua_cjson_ver}"
     fi

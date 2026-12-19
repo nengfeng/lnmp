@@ -30,9 +30,11 @@ _imagemagick_rebuild_reason() {
   fi
   if [ -x "${cfg}" ]; then
     installed_ver=$("${cfg}" --version 2>/dev/null | head -1 | awk '{print $1}')
-    if [ -n "${installed_ver}" ] && [ "${installed_ver}" != "${imagemagick_ver}" ]; then
-      echo "installed ${installed_ver}, expected ${imagemagick_ver}"
-    fi
+  fi
+  if [ -z "${installed_ver}" ]; then
+    echo "installed version unknown, expected ${imagemagick_ver}"
+  elif [ "${installed_ver}" != "${imagemagick_ver}" ]; then
+    echo "installed ${installed_ver}, expected ${imagemagick_ver}"
   fi
 }
 

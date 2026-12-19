@@ -180,12 +180,19 @@ install_web_server() {
   local src_name=${server_type}-${server_ver}
   local conf_dir=${install_dir}
 
-  # Build LuaJIT first (required by lua-nginx-module)
-  # Rebuild if either library or headers are missing (partial uninstall)
-  if [ ! -e "/usr/local/lib/libluajit-5.1.so" ] || [ ! -f "/usr/local/include/luajit-2.1/luajit.h" ]; then
+  # Build LuaJIT first (required by lua-nginx-module). Rebuild if either
+  # library or headers are missing (partial uninstall), or if the installed
+  # version differs from versions.txt.
+  local luajit_reason=""
+  luajit_reason=$(_lib_rebuild_reason "${luajit2_ver}" "/usr/local/lib/libluajit-5.1.so" _luajit2_installed_ver)
+  if [ ! -e "/usr/local/lib/libluajit-5.1.so" ] || [ ! -f "/usr/local/include/luajit-2.1/luajit.h" ] || [ -n "${luajit_reason}" ]; then
+    if [ -n "${luajit_reason}" ]; then
+      echo "${CWARNING}LuaJIT rebuild required (${luajit_reason}); rebuilding...${CEND}"
+    fi
     _extract_tar "luajit2-${luajit2_ver}.tar.gz" "luajit2-${luajit2_ver}" || fail_msg "${server_type}"
     pushd "luajit2-${luajit2_ver}" > /dev/null
     make -j"$(nproc)" && make install || fail_msg "LuaJIT"
+    echo "${luajit2_ver}" > /usr/local/lib/.lnmp-luajit2.version
     popd > /dev/null
     rm -rf "luajit2-${luajit2_ver}"
     ldconfig
@@ -201,10 +208,16 @@ install_web_server() {
   _extract_tar "lua-nginx-module-${lua_nginx_module_ver}.tar.gz" || fail_msg "${server_type}"
 
   # Install lua-resty-core (pure Lua library)
-  if [ ! -e "/usr/local/lib/lua/5.1/resty/core.lua" ]; then
+  local resty_core_reason=""
+  resty_core_reason=$(_lib_rebuild_reason "${lua_resty_core_ver}" "/usr/local/lib/lua/5.1/resty/core.lua" _lua_resty_core_installed_ver)
+  if [ ! -e "/usr/local/lib/lua/5.1/resty/core.lua" ] || [ -n "${resty_core_reason}" ]; then
+    if [ -n "${resty_core_reason}" ]; then
+      echo "${CWARNING}lua-resty-core rebuild required (${resty_core_reason}); rebuilding...${CEND}"
+    fi
     _extract_tar "lua-resty-core-${lua_resty_core_ver}.tar.gz" || fail_msg "${server_type}"
     pushd "lua-resty-core-${lua_resty_core_ver}" > /dev/null
     make install LUA_LIB_DIR=/usr/local/lib/lua/5.1 || fail_msg "lua-resty-lrucache" || fail_msg "lua-resty-core"
+    echo "${lua_resty_core_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-resty-core.version
     popd > /dev/null
     rm -rf "lua-resty-core-${lua_resty_core_ver}"
   fi
@@ -214,20 +227,32 @@ install_web_server() {
     cp "/usr/local/lib/lua/5.1/resty/core.lua" "/usr/local/lib/lua/5.1/resty/core/init.lua"
   fi
   # Install lua-resty-lrucache (pure Lua library)
-  if [ ! -e "/usr/local/lib/lua/5.1/resty/lrucache.lua" ]; then
+  local lrucache_reason=""
+  lrucache_reason=$(_lib_rebuild_reason "${lua_resty_lrucache_ver}" "/usr/local/lib/lua/5.1/resty/lrucache.lua" _lua_resty_lrucache_installed_ver)
+  if [ ! -e "/usr/local/lib/lua/5.1/resty/lrucache.lua" ] || [ -n "${lrucache_reason}" ]; then
+    if [ -n "${lrucache_reason}" ]; then
+      echo "${CWARNING}lua-resty-lrucache rebuild required (${lrucache_reason}); rebuilding...${CEND}"
+    fi
     _extract_tar "lua-resty-lrucache-${lua_resty_lrucache_ver}.tar.gz" || fail_msg "${server_type}"
     pushd "lua-resty-lrucache-${lua_resty_lrucache_ver}" > /dev/null
     make install LUA_LIB_DIR=/usr/local/lib/lua/5.1
+    echo "${lua_resty_lrucache_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-resty-lrucache.version
     popd > /dev/null
     rm -rf "lua-resty-lrucache-${lua_resty_lrucache_ver}"
   fi
   # Build lua-cjson (Lua C module for JSON support)
-  if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ]; then
+  local cjson_reason=""
+  cjson_reason=$(_lib_rebuild_reason "${lua_cjson_ver}" "/usr/local/lib/lua/5.1/cjson.so" _lua_cjson_installed_ver)
+  if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] || [ -n "${cjson_reason}" ]; then
+    if [ -n "${cjson_reason}" ]; then
+      echo "${CWARNING}lua-cjson rebuild required (${cjson_reason}); rebuilding...${CEND}"
+    fi
     _extract_tar "lua-cjson-${lua_cjson_ver}.tar.gz" || fail_msg "${server_type}"
     pushd "lua-cjson-${lua_cjson_ver}" > /dev/null
     sed -i 's@^LUA_INCLUDE_DIR.*@&/luajit-2.1@' Makefile
     make -j"$(nproc)" && make install
     [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] && fail_msg "lua-cjson"
+    echo "${lua_cjson_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-cjson.version
     popd > /dev/null
     rm -rf "lua-cjson-${lua_cjson_ver}"
   fi

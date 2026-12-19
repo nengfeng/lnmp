@@ -5,7 +5,12 @@
 Nginx_lua_waf() {
   pushd ${current_dir}/src > /dev/null
   [ ! -e "${nginx_install_dir}/sbin/nginx" ] && echo "${CWARNING}Nginx is not installed on your system! ${CEND}" && exit 1
-  if [ ! -e "/usr/local/lib/libluajit-5.1.so" ]; then
+  local luajit_reason=""
+  luajit_reason=$(_lib_rebuild_reason "${luajit2_ver}" "/usr/local/lib/libluajit-5.1.so" _luajit2_installed_ver)
+  if [ ! -e "/usr/local/lib/libluajit-5.1.so" ] || [ -n "${luajit_reason}" ]; then
+    if [ -n "${luajit_reason}" ]; then
+      echo "${CWARNING}LuaJIT rebuild required (${luajit_reason}); rebuilding...${CEND}"
+    fi
     # Quote the -name pattern (an unquoted one is expanded by the shell against
     # the CWD) and separate the arguments so an empty result is not fed to rm.
     [ -e "/usr/local/lib/libluajit-5.1.so.2.0.5" ] && find /usr/local -name '*luajit*' -print0 | xargs -0 -r rm -rf
@@ -13,6 +18,7 @@ Nginx_lua_waf() {
     tar xzf luajit2-${luajit2_ver}.tar.gz
     pushd luajit2-${luajit2_ver}
     make && make install || { fail_msg "LuaJIT"; }
+    echo "${luajit2_ver}" > /usr/local/lib/.lnmp-luajit2.version
     popd > /dev/null
     cleanup_src luajit2-${luajit2_ver}
   fi
@@ -21,6 +27,7 @@ Nginx_lua_waf() {
   tar xzf lua-resty-core-${lua_resty_core_ver}.tar.gz
   pushd lua-resty-core-${lua_resty_core_ver}
   make install
+  echo "${lua_resty_core_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-resty-core.version
   popd > /dev/null
   rm -rf lua-resty-core-${lua_resty_core_ver}
 
@@ -28,17 +35,24 @@ Nginx_lua_waf() {
   tar xzf lua-resty-lrucache-${lua_resty_lrucache_ver}.tar.gz
   pushd lua-resty-lrucache-${lua_resty_lrucache_ver}
   make install
+  echo "${lua_resty_lrucache_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-resty-lrucache.version
   popd > /dev/null
   rm -rf lua-resty-lrucache-${lua_resty_lrucache_ver}
 
   [ ! -h "/usr/local/share/lua/5.1" ] && { rm -rf /usr/local/share/lua/5.1 ; ln -s /usr/local/lib/lua /usr/local/share/lua/5.1; }
-  if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ]; then
+  local cjson_reason=""
+  cjson_reason=$(_lib_rebuild_reason "${lua_cjson_ver}" "/usr/local/lib/lua/5.1/cjson.so" _lua_cjson_installed_ver)
+  if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] || [ -n "${cjson_reason}" ]; then
+    if [ -n "${cjson_reason}" ]; then
+      echo "${CWARNING}lua-cjson rebuild required (${cjson_reason}); rebuilding...${CEND}"
+    fi
     src_url="https://github.com/openresty/lua-cjson/archive/refs/tags/${lua_cjson_ver}.tar.gz" && Download_src
     tar xzf lua-cjson-${lua_cjson_ver}.tar.gz
     pushd lua-cjson-${lua_cjson_ver}
     sed -i 's@^LUA_INCLUDE_DIR.*@&/luajit-2.1@' Makefile
     make && make install
     [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] && { fail_msg "lua-cjson"; }
+    echo "${lua_cjson_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-cjson.version
     popd > /dev/null
     cleanup_src lua-cjson-${lua_cjson_ver}
   fi
@@ -65,7 +79,12 @@ Nginx_lua_waf() {
 Tengine_lua_waf() {
   pushd ${current_dir}/src > /dev/null
   [ ! -e "${tengine_install_dir}/sbin/nginx" ] && echo "${CWARNING}Tengine is not installed on your system! ${CEND}" && exit 1
-  if [ ! -e "/usr/local/lib/libluajit-5.1.so" ]; then
+  local luajit_reason=""
+  luajit_reason=$(_lib_rebuild_reason "${luajit2_ver}" "/usr/local/lib/libluajit-5.1.so" _luajit2_installed_ver)
+  if [ ! -e "/usr/local/lib/libluajit-5.1.so" ] || [ -n "${luajit_reason}" ]; then
+    if [ -n "${luajit_reason}" ]; then
+      echo "${CWARNING}LuaJIT rebuild required (${luajit_reason}); rebuilding...${CEND}"
+    fi
     # Quote the -name pattern (an unquoted one is expanded by the shell against
     # the CWD) and separate the arguments so an empty result is not fed to rm.
     [ -e "/usr/local/lib/libluajit-5.1.so.2.0.5" ] && find /usr/local -name '*luajit*' -print0 | xargs -0 -r rm -rf
@@ -74,16 +93,23 @@ Tengine_lua_waf() {
     pushd luajit2-${luajit2_ver}
     make && make install
     [ ! -e "/usr/local/lib/libluajit-5.1.so" ] && { fail_msg "LuaJIT"; }
+    echo "${luajit2_ver}" > /usr/local/lib/.lnmp-luajit2.version
     popd > /dev/null
     cleanup_src luajit2-${luajit2_ver}
   fi
-  if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ]; then
+  local cjson_reason=""
+  cjson_reason=$(_lib_rebuild_reason "${lua_cjson_ver}" "/usr/local/lib/lua/5.1/cjson.so" _lua_cjson_installed_ver)
+  if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] || [ -n "${cjson_reason}" ]; then
+    if [ -n "${cjson_reason}" ]; then
+      echo "${CWARNING}lua-cjson rebuild required (${cjson_reason}); rebuilding...${CEND}"
+    fi
     src_url="https://github.com/openresty/lua-cjson/archive/refs/tags/${lua_cjson_ver}.tar.gz" && Download_src
     tar xzf lua-cjson-${lua_cjson_ver}.tar.gz
     pushd lua-cjson-${lua_cjson_ver}
     sed -i 's@^LUA_INCLUDE_DIR.*@&/luajit-2.1@' Makefile
     make && make install
     [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] && { fail_msg "lua-cjson"; }
+    echo "${lua_cjson_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-cjson.version
     popd > /dev/null
     cleanup_src lua-cjson-${lua_cjson_ver}
   fi

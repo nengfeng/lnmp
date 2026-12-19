@@ -792,6 +792,101 @@ Install_ImageMagick >/dev/null 2>&1; _rc=$?
 cd "$_old_pwd"; current_dir="$_old_current_dir"
 unset imagick_install_dir imagemagick_ver _imt _old_current_dir _old_pwd _dl_arg IM_FIXTURE
 
+echo "== _lib_rebuild_reason + dependency version probes =="
+# Shared version-aware rebuild check: an absent marker is left to the normal
+# install branch; a matching version stays installed; a mismatch or an
+# unreadable version must rebuild.
+_lv="$work/libver"; mkdir -p "$_lv"; : > "$_lv/marker"
+_test_probe_ver(){ printf '%s\n' "${TEST_PROBE_VER}"; }
+TEST_PROBE_VER="1.2.3"
+_r=$(_lib_rebuild_reason "1.2.3" "$_lv/marker" _test_probe_ver)
+[ -z "$_r" ] && ok "matching version needs no rebuild" || ko "matching version flagged: [$_r]"
+TEST_PROBE_VER="1.2.2"
+_r=$(_lib_rebuild_reason "1.2.3" "$_lv/marker" _test_probe_ver)
+[[ "$_r" == *"installed 1.2.2, expected 1.2.3"* ]] \
+  && ok "version mismatch reports installed vs expected" || ko "bad mismatch reason: [$_r]"
+TEST_PROBE_VER=""
+_r=$(_lib_rebuild_reason "1.2.3" "$_lv/marker" _test_probe_ver)
+[[ "$_r" == *"unknown"* ]] && ok "unreadable version triggers rebuild" || ko "unknown version not flagged: [$_r]"
+_r=$(_lib_rebuild_reason "1.2.3" "$_lv/missing" _test_probe_ver)
+[ -z "$_r" ] && ok "absent install marker is left to the install branch" || ko "absent marker produced reason: [$_r]"
+unset -f _test_probe_ver
+
+_p="$work/pfx_curl"; mkdir -p "$_p/include/curl" "$_p/bin"
+printf '#define LIBCURL_VERSION "8.24.0"\n' > "$_p/include/curl/curlver.h"
+[ "$(_curl_installed_ver "$_p")" = "8.24.0" ] && ok "curl version read from curlver.h" || ko "curl header probe: [$(_curl_installed_ver "$_p")]"
+rm -f "$_p/include/curl/curlver.h"
+printf '#!/bin/sh\necho "libcurl 8.23.0"\n' > "$_p/bin/curl-config"; chmod +x "$_p/bin/curl-config"
+[ "$(_curl_installed_ver "$_p")" = "8.23.0" ] && ok "curl version falls back to curl-config" || ko "curl-config fallback: [$(_curl_installed_ver "$_p")]"
+
+_p="$work/pfx_ft"; mkdir -p "$_p/include/freetype2/freetype"
+printf '#define FREETYPE_MAJOR  2\n#define FREETYPE_MINOR  15\n#define FREETYPE_PATCH  0\n' > "$_p/include/freetype2/freetype/freetype.h"
+[ "$(_freetype_installed_ver "$_p")" = "2.15.0" ] && ok "freetype version read from freetype.h" || ko "freetype probe: [$(_freetype_installed_ver "$_p")]"
+
+_p="$work/pfx_argon2"; mkdir -p "$_p/lib/pkgconfig"
+printf 'Name: libargon2\nVersion: 20190702\n' > "$_p/lib/pkgconfig/libargon2.pc"
+[ "$(_argon2_installed_ver "$_p")" = "20190702" ] && ok "libargon2 version read from libargon2.pc" || ko "argon2 probe: [$(_argon2_installed_ver "$_p")]"
+
+_p="$work/pfx_sodium"; mkdir -p "$_p/include/sodium"
+printf '#define SODIUM_VERSION_STRING "1.0.22"\n' > "$_p/include/sodium/version.h"
+[ "$(_libsodium_installed_ver "$_p")" = "1.0.22" ] && ok "libsodium version read from version.h" || ko "sodium probe: [$(_libsodium_installed_ver "$_p")]"
+
+_p="$work/pfx_zip"; mkdir -p "$_p/include" "$_p/lib/pkgconfig"
+printf '#define LIBZIP_VERSION "1.12.1"\n' > "$_p/include/zipconf.h"
+[ "$(_libzip_installed_ver "$_p")" = "1.12.1" ] && ok "libzip version read from zipconf.h" || ko "libzip header probe: [$(_libzip_installed_ver "$_p")]"
+rm -f "$_p/include/zipconf.h"
+printf 'Version: 1.11.3\n' > "$_p/lib/pkgconfig/libzip.pc"
+[ "$(_libzip_installed_ver "$_p")" = "1.11.3" ] && ok "libzip version falls back to libzip.pc" || ko "libzip pc probe: [$(_libzip_installed_ver "$_p")]"
+
+. "$ROOT/include/openssl.sh"
+_p="$work/pfx_ssl"; mkdir -p "$_p/include/openssl" "$_p/bin"
+printf '# define OPENSSL_VERSION_STR "3.5.10"\n' > "$_p/include/openssl/opensslv.h"
+[ "$(_openssl_installed_ver "$_p")" = "3.5.10" ] && ok "OpenSSL version read from opensslv.h" || ko "OpenSSL header probe: [$(_openssl_installed_ver "$_p")]"
+rm -f "$_p/include/openssl/opensslv.h"
+printf '#!/bin/sh\necho "OpenSSL 3.5.7 9 Jun 2026 (Library: OpenSSL 3.5.10 1 Dec 2026)"\n' > "$_p/bin/openssl"; chmod +x "$_p/bin/openssl"
+[ "$(_openssl_installed_ver "$_p")" = "3.5.7" ] && ok "OpenSSL version falls back to binary banner" || ko "OpenSSL binary probe: [$(_openssl_installed_ver "$_p")]"
+
+. "$ROOT/include/jemalloc.sh"
+. "$ROOT/include/tcmalloc.sh"
+_p="$work/pfx_jem"; mkdir -p "$_p/bin"
+printf '#!/bin/sh\necho "5.3.1-0-g81034ce1f137"\n' > "$_p/bin/jemalloc-config"; chmod +x "$_p/bin/jemalloc-config"
+[ "$(_jemalloc_installed_ver "$_p")" = "5.3.1" ] && ok "jemalloc version read from jemalloc-config" || ko "jemalloc probe: [$(_jemalloc_installed_ver "$_p")]"
+
+_p="$work/pfx_tc"; mkdir -p "$_p/include/gperftools" "$_p/lib/pkgconfig"
+printf '#define TC_VERSION_MAJOR  2\n#define TC_VERSION_MINOR  18\n#define TC_VERSION_PATCH  ""\n' > "$_p/include/gperftools/tcmalloc.h"
+[ "$(_tcmalloc_installed_ver "$_p")" = "2.18" ] && ok "tcmalloc version read from tcmalloc.h" || ko "tcmalloc header probe: [$(_tcmalloc_installed_ver "$_p")]"
+rm -f "$_p/include/gperftools/tcmalloc.h"
+printf 'Version: 2.18\n' > "$_p/lib/pkgconfig/libtcmalloc.pc"
+[ "$(_tcmalloc_installed_ver "$_p")" = "2.18" ] && ok "tcmalloc version falls back to libtcmalloc.pc" || ko "tcmalloc pc probe: [$(_tcmalloc_installed_ver "$_p")]"
+
+# End-to-end with one real probe: a stale curl install must produce a
+# rebuild reason while a current one stays installed.
+_p="$work/pfx_integ"; mkdir -p "$_p/include/curl" "$_p/lib"; : > "$_p/lib/libcurl.la"
+printf '#define LIBCURL_VERSION "8.24.0"\n' > "$_p/include/curl/curlver.h"
+curl_install_dir="$_p"; curl_ver="8.24.0"
+_r=$(_lib_rebuild_reason "$curl_ver" "$_p/lib/libcurl.la" _curl_installed_ver)
+[ -z "$_r" ] && ok "current curl install needs no rebuild" || ko "current curl flagged: [$_r]"
+curl_ver="8.24.1"
+_r=$(_lib_rebuild_reason "$curl_ver" "$_p/lib/libcurl.la" _curl_installed_ver)
+[[ "$_r" == *"8.24.0"* && "$_r" == *"8.24.1"* ]] \
+  && ok "stale curl version triggers rebuild" || ko "stale curl not flagged: [$_r]"
+unset curl_install_dir curl_ver _r
+
+# Lua stack stamps: LuaJIT's runtime version is a build number, not the
+# versions.txt tag, so installers record the tag in stamp files.
+_p="$work/pfx_lua"; mkdir -p "$_p/lib/lua/5.1"
+printf '2.1-20261117\n' > "$_p/lib/.lnmp-luajit2.version"
+printf '0.1.35rc3\n' > "$_p/lib/lua/5.1/.lnmp-lua-resty-core.version"
+printf '0.15\n' > "$_p/lib/lua/5.1/.lnmp-lua-resty-lrucache.version"
+printf '2.1.0.20\n' > "$_p/lib/lua/5.1/.lnmp-lua-cjson.version"
+[ "$(_luajit2_installed_ver "$_p")" = "2.1-20261117" ] && ok "LuaJIT stamp is read" || ko "LuaJIT stamp probe: [$(_luajit2_installed_ver "$_p")]"
+[ "$(_lua_resty_core_installed_ver "$_p")" = "0.1.35rc3" ] && ok "lua-resty-core stamp is read" || ko "resty-core stamp probe: [$(_lua_resty_core_installed_ver "$_p")]"
+[ "$(_lua_resty_lrucache_installed_ver "$_p")" = "0.15" ] && ok "lua-resty-lrucache stamp is read" || ko "lrucache stamp probe: [$(_lua_resty_lrucache_installed_ver "$_p")]"
+[ "$(_lua_cjson_installed_ver "$_p")" = "2.1.0.20" ] && ok "lua-cjson stamp is read" || ko "cjson stamp probe: [$(_lua_cjson_installed_ver "$_p")]"
+rm -f "$_p/lib/.lnmp-luajit2.version"
+[ -z "$(_luajit2_installed_ver "$_p")" ] && ok "missing LuaJIT stamp marks old install unknown" || ko "missing LuaJIT stamp returned a version"
+rm -rf "$_lv" "$_p" "$work/pfx_curl" "$work/pfx_ft" "$work/pfx_argon2" "$work/pfx_sodium" "$work/pfx_zip" "$work/pfx_ssl" "$work/pfx_jem" "$work/pfx_tc" "$work/pfx_integ"
+
 echo "== rollback_db_upgrade (include/upgrade_db.sh) =="
 # The invariants: a missing *_old_<ts> backup must abort with rc!=0 and say so,
 # and a rollback whose old server won't come back must also fail loudly rather

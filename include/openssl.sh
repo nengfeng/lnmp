@@ -21,9 +21,30 @@ else
   with_old_openssl_flag=y
 fi
 
+# Installed OpenSSL version from its header (the binary can report a different
+# runtime library version when libcrypto was upgraded separately). Optional
+# first argument overrides the install prefix for tests.
+_openssl_installed_ver() {
+  local prefix="${1:-${openssl_install_dir}}" ver=""
+  local hdr="${prefix}/include/openssl/opensslv.h"
+  if [ -r "${hdr}" ]; then
+    ver=$(sed -n 's/^#[[:space:]]*define OPENSSL_VERSION_STR "\([^"]*\)".*/\1/p' "${hdr}" | head -1)
+  fi
+  if [ -z "${ver}" ] && [ -x "${prefix}/bin/openssl" ]; then
+    ver=$("${prefix}/bin/openssl" version 2>/dev/null | sed -n 's/^OpenSSL \([0-9][0-9.]*\).*/\1/p' | head -1)
+  fi
+  [ -n "${ver}" ] && printf '%s\n' "${ver}"
+  return 0
+}
+
 Install_openSSL() {
   if [[ "${with_old_openssl_flag}" == 'y' ]]; then
-    if [ ! -e "${openssl_install_dir}/lib/libssl.a" ]; then
+    local _reason=""
+    _reason=$(_lib_rebuild_reason "${openssl_ver}" "${openssl_install_dir}/lib/libssl.a" _openssl_installed_ver)
+    if [ ! -e "${openssl_install_dir}/lib/libssl.a" ] || [ -n "${_reason}" ]; then
+      if [ -n "${_reason}" ]; then
+        echo "${CWARNING}OpenSSL rebuild required (${_reason}); rebuilding...${CEND}"
+      fi
       pushd ${current_dir}/src > /dev/null
       tar xzf openssl-${openssl_ver}.tar.gz
       pushd openssl-${openssl_ver} > /dev/null

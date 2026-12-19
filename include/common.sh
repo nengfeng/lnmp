@@ -377,6 +377,56 @@ check_installed() {
   return 0
 }
 
+# Version-aware rebuild check for libraries/extensions whose install is
+# skipped when a marker already exists. Prints a reason when the marker is
+# present but the detected version differs from versions.txt; prints nothing
+# when the install is current or not present yet.
+# Usage: _lib_rebuild_reason <expected> <marker> <probe_function>
+_lib_rebuild_reason() {
+  local expected=$1 marker=$2 probe=$3 installed
+  [ -e "${marker}" ] || return 0
+  installed=$("${probe}")
+  if [ -z "${installed}" ]; then
+    echo "installed version unknown, expected ${expected}"
+  elif [ "${installed}" != "${expected}" ]; then
+    echo "installed ${installed}, expected ${expected}"
+  fi
+}
+
+# Version stamps for the Lua stack. LuaJIT's runtime version string is a
+# build number, not the v2.1-YYYYMMDD release tag in versions.txt, and the
+# pure-Lua libraries (lua-resty-core/lrucache) carry no readable version at
+# all. Every installer writes the versions.txt value to a stamp file next to
+# the install; a missing stamp marks an older install as unknown so it gets
+# rebuilt once. Each probe takes an optional root (default /usr/local) for
+# tests.
+_luajit2_installed_ver() {
+  local stamp="${1:-/usr/local}/lib/.lnmp-luajit2.version"
+  [ -r "${stamp}" ] && head -1 "${stamp}"
+  return 0
+}
+
+_lua_resty_core_installed_ver() {
+  local root="${1:-/usr/local}"
+  local stamp="${root}/lib/lua/5.1/.lnmp-lua-resty-core.version"
+  [ -r "${stamp}" ] && head -1 "${stamp}"
+  return 0
+}
+
+_lua_resty_lrucache_installed_ver() {
+  local root="${1:-/usr/local}"
+  local stamp="${root}/lib/lua/5.1/.lnmp-lua-resty-lrucache.version"
+  [ -r "${stamp}" ] && head -1 "${stamp}"
+  return 0
+}
+
+_lua_cjson_installed_ver() {
+  local root="${1:-/usr/local}"
+  local stamp="${root}/lib/lua/5.1/.lnmp-lua-cjson.version"
+  [ -r "${stamp}" ] && head -1 "${stamp}"
+  return 0
+}
+
 # ============================================
 # System Functions
 # ============================================
