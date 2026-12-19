@@ -742,12 +742,29 @@ rm -rf "$_im"
 unset imagick_install_dir
 unset -f ldd
 
+# Version awareness: ldd alone misses a versions.txt bump, so a healthy
+# 7.1.2-13 install must be flagged when imagemagick_ver is 7.1.2-38.
+_imv="$work/imagemagick_ver"; mkdir -p "$_imv/bin"
+imagick_install_dir="$_imv"; imagemagick_ver="7.1.2-38"
+printf '#!/bin/sh\necho "7.1.2-13 Q16 HDRI"\n' > "$_imv/bin/MagickWand-config"
+chmod +x "$_imv/bin/MagickWand-config"
+_r=$(_imagemagick_rebuild_reason)
+[[ "$_r" == *"7.1.2-13"* && "$_r" == *"7.1.2-38"* ]] \
+  && ok "mismatched ImageMagick version triggers rebuild" || ko "version mismatch not detected: [$_r]"
+printf '#!/bin/sh\necho "7.1.2-38 Q16 HDRI"\n' > "$_imv/bin/MagickWand-config"
+_r=$(_imagemagick_rebuild_reason)
+[ -z "$_r" ] && ok "matching ImageMagick version is kept" || ko "matching version flagged: [$_r]"
+rm -rf "$_imv"
+unset imagick_install_dir imagemagick_ver _imv _r
+
 # The GitHub tag URL's basename is just the tag (7.1.2-13.tar.gz), so the
 # download must be saved under the build filename (ImageMagick-7.1.2-13.tar.gz)
 # or the very next existence check fails with "not found".
-_imt="$work/im_test"; mkdir -p "$_imt/src/ImageMagick-7.1.2-13"
+_imt="$work/im_test"; mkdir -p "$_imt/src/ImageMagick-7.1.2-13" "$_imt/inst/bin"
 printf '#!/bin/sh\nexit 0\n' > "$_imt/src/ImageMagick-7.1.2-13/configure"
 chmod +x "$_imt/src/ImageMagick-7.1.2-13/configure"
+printf '#!/bin/sh\necho "7.1.2-12 Q16 HDRI"\n' > "$_imt/inst/bin/MagickWand-config"
+chmod +x "$_imt/inst/bin/MagickWand-config"
 tar czf "$_imt/fixture.tgz" -C "$_imt/src" ImageMagick-7.1.2-13
 rm -rf "$_imt/src/ImageMagick-7.1.2-13"
 _old_current_dir="$current_dir"; _old_pwd="$PWD"
@@ -758,6 +775,8 @@ Download_src(){ _dl_arg="$1"; [ -n "$1" ] && cp "$_imt/fixture.tgz" "$1"; }
 compile_and_install(){ :; }
 cleanup_src(){ rm -rf "$1"; }
 Install_ImageMagick >/dev/null 2>&1; _rc=$?
+[ ! -e "$_imt/inst/bin/MagickWand-config" ] \
+  && ok "stale ImageMagick version is removed for rebuild" || ko "stale version install was kept"
 [ "$_dl_arg" = "ImageMagick-7.1.2-13.tar.gz" ] \
   && ok "ImageMagick download uses the build filename" || ko "Download_src got [$_dl_arg]"
 [ $_rc -eq 0 ] && ok "ImageMagick installs from a freshly downloaded tarball" || ko "ImageMagick install rc=$_rc"

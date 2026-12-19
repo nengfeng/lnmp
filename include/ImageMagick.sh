@@ -16,12 +16,34 @@ _imagemagick_libs_broken() {
   return 1
 }
 
+# Why an existing install must be rebuilt; empty when it is usable as-is.
+# ldd alone only catches broken dependencies, not a version bump in
+# versions.txt: a healthy 7.1.2-13 would otherwise stay forever after
+# imagemagick_ver moves to 7.1.2-38. MagickWand-config --version prints
+# "<version> Q16 HDRI", so compare the first field.
+_imagemagick_rebuild_reason() {
+  local cfg="${imagick_install_dir}/bin/MagickWand-config" installed_ver
+  [ -d "${imagick_install_dir}" ] || return 0
+  if _imagemagick_libs_broken; then
+    echo "missing shared libraries"
+    return 0
+  fi
+  if [ -x "${cfg}" ]; then
+    installed_ver=$("${cfg}" --version 2>/dev/null | head -1 | awk '{print $1}')
+    if [ -n "${installed_ver}" ] && [ "${installed_ver}" != "${imagemagick_ver}" ]; then
+      echo "installed ${installed_ver}, expected ${imagemagick_ver}"
+    fi
+  fi
+}
+
 Install_ImageMagick() {
-  if [ -d "${imagick_install_dir}" ] && ! _imagemagick_libs_broken; then
+  local _reason
+  _reason=$(_imagemagick_rebuild_reason)
+  if [ -d "${imagick_install_dir}" ] && [ -z "${_reason}" ]; then
     echo "${CWARNING}ImageMagick already installed! ${CEND}"
   else
-    if [ -d "${imagick_install_dir}" ]; then
-      echo "${CWARNING}ImageMagick has missing shared libraries; rebuilding...${CEND}"
+    if [ -n "${_reason}" ]; then
+      echo "${CWARNING}ImageMagick rebuild required (${_reason}); rebuilding...${CEND}"
       rm -rf "${imagick_install_dir}"
     fi
     pushd ${current_dir}/src > /dev/null
