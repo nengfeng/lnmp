@@ -696,6 +696,52 @@ _php_restore_iconv_header
 rm -rf "$_ri_dir"
 unset _php_iconv_hdr _php_iconv_bak
 
+echo "== _php_sync_opcache_ini (include/upgrade_php.sh) =="
+# PHP 8.5 builds opcache into the binary and ships no opcache.so. make install
+# does not rewrite php.d, so an 8.4 -> 8.5 upgrade used to keep
+# zend_extension=opcache.so and warn on every start.
+_oi="$work/php_opcache"; mkdir -p "$_oi/etc/php.d"
+php_install_dir="$_oi"
+printf '[opcache]\nzend_extension=opcache.so\nopcache.enable=1\n' > "$_oi/etc/php.d/02-opcache.ini"
+_php_sync_opcache_ini 8.5.14
+grep -q 'zend_extension' "$_oi/etc/php.d/02-opcache.ini" \
+  && ko "8.5 kept a stale zend_extension=opcache.so" || ok "8.5 drops the stale zend_extension line"
+grep -q '^opcache.enable=1' "$_oi/etc/php.d/02-opcache.ini" \
+  && ok "8.5 keeps the other opcache settings" || ko "opcache settings were lost"
+_php_sync_opcache_ini 8.5.14
+[ "$(grep -c 'zend_extension' "$_oi/etc/php.d/02-opcache.ini")" -eq 0 ] \
+  && ok "8.5 sync is idempotent" || ko "8.5 sync is not idempotent"
+_php_sync_opcache_ini 8.4.29
+grep -q '^zend_extension=opcache.so' "$_oi/etc/php.d/02-opcache.ini" \
+  && ok "8.4 restores zend_extension=opcache.so" || ko "8.4 did not restore zend_extension"
+_php_sync_opcache_ini 8.4.29
+[ "$(grep -c '^zend_extension=opcache.so' "$_oi/etc/php.d/02-opcache.ini")" -eq 1 ] \
+  && ok "8.4 sync is idempotent" || ko "8.4 sync duplicated the line"
+# Only the opcache entry may be touched: ioncube and friends must survive.
+printf '[opcache]\nzend_extension=opcache.so\nzend_extension=ioncube_loader_lin_8.4.so\n' > "$_oi/etc/php.d/02-opcache.ini"
+_php_sync_opcache_ini 8.5.14
+grep -q 'ioncube_loader' "$_oi/etc/php.d/02-opcache.ini" \
+  && ok "custom zend_extension lines are preserved" || ko "custom zend_extension was dropped"
+grep -q 'opcache.so' "$_oi/etc/php.d/02-opcache.ini" \
+  && ko "opcache.so survived the 8.5 sync" || ok "only the opcache line is removed"
+unset php_install_dir
+rm -rf "$_oi"
+
+echo "== _imagemagick_libs_broken (include/ImageMagick.sh) =="
+# libMagickCore links the system libzip; when the soname moves (4 -> 5) the
+# existing install is unusable and must be rebuilt, not skipped as "installed".
+. "$ROOT/include/ImageMagick.sh"
+_im="$work/imagemagick"; mkdir -p "$_im/lib"
+imagick_install_dir="$_im"
+: > "$_im/lib/libMagickCore-7.Q16HDRI.so.10"
+ldd(){ echo "	libzip.so.4 => not found"; }
+_imagemagick_libs_broken && ok "missing base library is detected" || ko "missing base library was not detected"
+ldd(){ echo "	libzip.so.5 => /lib/x86_64-linux-gnu/libzip.so.5"; }
+_imagemagick_libs_broken && ko "healthy install was flagged as broken" || ok "healthy install is not rebuilt"
+rm -rf "$_im"
+unset imagick_install_dir
+unset -f ldd
+
 echo "== rollback_db_upgrade (include/upgrade_db.sh) =="
 # The invariants: a missing *_old_<ts> backup must abort with rc!=0 and say so,
 # and a rollback whose old server won't come back must also fail loudly rather

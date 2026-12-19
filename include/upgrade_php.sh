@@ -45,6 +45,33 @@ _php_restore_iconv_header() {
   _php_iconv_bak=""
 }
 
+# Keep php.d/02-opcache.ini consistent with the installed minor.
+# `make install` never rewrites php.d, so an 8.4 install's
+# `zend_extension=opcache.so` survives an 8.4 -> 8.5 upgrade. PHP 8.5 builds
+# opcache into the binary and ships no opcache.so, so that leftover line makes
+# every PHP start warn "Failed loading Zend extension 'opcache.so'". The
+# reverse move (8.5 -> 8.4) needs the line back, otherwise opcache is never
+# loaded. Only the opcache line is touched; custom zend_extension entries
+# (e.g. ioncube) and every other opcache setting are preserved.
+# Usage: _php_sync_opcache_ini <php_version>
+_php_sync_opcache_ini() {
+  local ver=$1 ini="${php_install_dir}/etc/php.d/02-opcache.ini" minor
+  [ -f "${ini}" ] || return 0
+  [[ "${ver}" =~ ^8\.([0-9]+)\. ]] || return 0
+  minor=$((10#${BASH_REMATCH[1]}))
+  if [ "${minor}" -ge 5 ]; then
+    grep -q '^[[:space:]]*zend_extension=.*opcache' "${ini}" || return 0
+    sed -i '/^[[:space:]]*zend_extension=.*opcache.*\.so/d' "${ini}"
+  else
+    grep -q '^[[:space:]]*zend_extension=.*opcache' "${ini}" && return 0
+    if grep -q '^\[opcache\]' "${ini}"; then
+      sed -i '0,/^\[opcache\]/s//[opcache]\nzend_extension=opcache.so/' "${ini}"
+    else
+      printf '[opcache]\nzend_extension=opcache.so\n' >> "${ini}"
+    fi
+  fi
+}
+
 # Is <version> inside the supported PHP minor window (8.PHP_MINOR_MIN ..
 # 8.PHP_MINOR_MAX)?  The upgrade path reuses the installed configure command,
 # so a minor bump (e.g. 8.4 -> 8.5) is allowed as long as the target minor is
@@ -288,6 +315,10 @@ ROLLBACK_EOF
       exit 1
     fi
 
+    # make install never rewrites php.d: fix the opcache snippet for the new
+    # minor before anything starts the new binary.
+    _php_sync_opcache_ini "${NEW_php_ver}"
+
     # A minor bump changes the extension ABI, so the old .so files no longer
     # load. Recompile every extension the old install had enabled. Same-minor
     # patch upgrades keep the same ABI and skip this extra rebuild.
@@ -304,10 +335,35 @@ ROLLBACK_EOF
     
     # ========== 【新增】安装后验证 ==========
     echo "Verifying installed PHP..."
-    if ! "${php_install_dir}/bin/php" -v > /dev/null 2>&1; then
+    local php_boot
+    php_boot=$("${php_install_dir}/bin/php" -v 2>&1)
+    if [ $? -ne 0 ]; then
       echo "${CFAILURE}Installation verification failed! Rolling back...${CEND}"
+      printf '%s\n' "${php_boot}" | head -10
       _php_rollback
       exit 1
+    fi
+
+    # php -v exits 0 even when an extension fails to load, so a broken
+    # zend_extension/extension only surfaced later in the php-fpm log. Catch
+    # startup warnings here: a leftover zend_extension=opcache.so on 8.5 is
+    # handled by _php_sync_opcache_ini above, but an extension .so can also
+    # outlive a base-library soname change (libzip.so.4 -> .so.5). For a
+    # same-minor upgrade the extension rebuild above was skipped, so retry it
+    # now; a genuinely missing base library still needs an operator.
+    if printf '%s\n' "${php_boot}" | grep -qE 'Failed loading|Unable to load dynamic library'; then
+      echo "${CWARNING}PHP started with extension warnings:${CEND}"
+      printf '%s\n' "${php_boot}" | grep -E 'Failed loading|Unable to load dynamic library' | head -5
+      if [ "${OLD_php_ver%.*}" = "${NEW_php_ver%.*}" ]; then
+        echo "Rebuilding enabled extensions against the current libraries..."
+        install_enabled_exts || true
+        php_boot=$("${php_install_dir}/bin/php" -v 2>&1) || true
+      fi
+      if printf '%s\n' "${php_boot}" | grep -qE 'Failed loading|Unable to load dynamic library'; then
+        echo "${CWARNING}Some extensions still fail to load; check 'ldd <ext.so>' for a missing shared library or drop the stale ini line.${CEND}"
+      else
+        echo "${CSUCCESS}Extension startup warnings cleared.${CEND}"
+      fi
     fi
 
     # 验证服务是否正常
