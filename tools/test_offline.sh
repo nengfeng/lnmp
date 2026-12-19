@@ -771,19 +771,26 @@ _old_current_dir="$current_dir"; _old_pwd="$PWD"
 current_dir="$_imt"; cd "$_imt/src"
 imagick_install_dir="$_imt/inst"; imagemagick_ver="7.1.2-13"
 _dl_arg="(unset)"
-Download_src(){ _dl_arg="$1"; [ -n "$1" ] && cp "$_imt/fixture.tgz" "$1"; }
-compile_and_install(){ :; }
-cleanup_src(){ rm -rf "$1"; }
+# Write the stubs to a scratch script instead of defining Download_src inline:
+# an inline definition this late in the file makes shellcheck (SC2218) flag
+# the real Download_src calls near the top as "called before definition".
+declare -f Download_src compile_and_install cleanup_src > "$_imt/orig_funcs.sh"
+export IM_FIXTURE="$_imt/fixture.tgz"
+cat > "$_imt/stubs.sh" <<'IM_STUB_EOF'
+Download_src() { _dl_arg="$1"; [ -n "$1" ] && cp "${IM_FIXTURE}" "$1"; }
+compile_and_install() { :; }
+cleanup_src() { rm -rf "$1"; }
+IM_STUB_EOF
+. "$_imt/stubs.sh"
 Install_ImageMagick >/dev/null 2>&1; _rc=$?
 [ ! -e "$_imt/inst/bin/MagickWand-config" ] \
   && ok "stale ImageMagick version is removed for rebuild" || ko "stale version install was kept"
 [ "$_dl_arg" = "ImageMagick-7.1.2-13.tar.gz" ] \
   && ok "ImageMagick download uses the build filename" || ko "Download_src got [$_dl_arg]"
 [ $_rc -eq 0 ] && ok "ImageMagick installs from a freshly downloaded tarball" || ko "ImageMagick install rc=$_rc"
-unset -f Download_src compile_and_install cleanup_src
-. "$ROOT/include/download.sh"
+. "$_imt/orig_funcs.sh"
 cd "$_old_pwd"; current_dir="$_old_current_dir"
-unset imagick_install_dir imagemagick_ver _imt _old_current_dir _old_pwd _dl_arg
+unset imagick_install_dir imagemagick_ver _imt _old_current_dir _old_pwd _dl_arg IM_FIXTURE
 
 echo "== rollback_db_upgrade (include/upgrade_db.sh) =="
 # The invariants: a missing *_old_<ts> backup must abort with rc!=0 and say so,
