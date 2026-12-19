@@ -206,7 +206,7 @@ fe80::/10
 - 使用 `--host-header` 指定的 Host
 - HTTPS 默认验证证书
 - 失败则中止，除非 `--skip-upstream-check`
-- 不强制要求 HTTP 200，因为上游可能拦截非浏览器 UA
+- 不强制要求 HTTP 200；4xx/5xx 也视为“可达”，只有连接失败或超时才中止
 
 ---
 
@@ -231,7 +231,7 @@ fe80::/10
 4. 执行 acme.sh：
    - 默认 HTTP-01 + webroot
    - 指定 `--dns dns_xxx` 时走 DNS-01
-5. 安装证书到 `${PATH_SSL}/${domain}.crt` 和 `.key`。
+5. 安装证书到 `${PATH_SSL}/${domain}.crt` 和 `.key`；安装前备份旧证书，`--install-cert` 失败时恢复旧 cert/key。
 6. 生成最终 vhost，保留 challenge location 供续期使用。
 7. reload nginx。
 8. 用 `openssl x509 -checkend` 验证证书。
@@ -242,10 +242,11 @@ DNS API 凭据由 acme.sh 自己管理，本脚本不保存密钥。
 ### 5.2 `custom`
 
 - 校验证书和私钥存在、可读。
-- 校验证书与私钥匹配。
+- 校验证书与私钥匹配（比较公钥材料，支持 RSA/ECDSA/Ed25519）。
+- 安装前备份旧 cert/key；复制或校验失败时恢复两者。
 - 复制到 `${PATH_SSL}/${domain}.crt` 和 `.key`。
 - key 权限设为 `600`。
-- 元数据记录来源路径和复制时间。
+- 元数据记录 `cert_mode=custom`，不保存证书来源路径。
 - 不负责续期；删除时也不自动删除。
 
 ### 5.3 `none`
@@ -454,11 +455,12 @@ Lua 文件通过这些变量工作，不在 Lua 代码里硬编码域名。
 #### 行为边界
 
 - 只处理：
-  - `text/*`
+  - `text/*`（显式排除 `text/event-stream`）
   - `application/javascript`
-  - `application/json`
-  - `application/xml`
-- 检测 `Content-Encoding`，有压缩则整个响应 passthrough，不做体重写。
+  - `application/json` 及 `+json` 后缀
+  - `application/xml` 及 `+xml` 后缀
+  - `image/svg+xml`
+- 检测 `Content-Encoding`：空值或 `identity` 才改写；gzip/br 等压缩响应整个 passthrough。
 - 超过 `max_bytes` 后进入 passthrough；已改写部分和未改写部分都会完整输出，不允许丢尾部。
 - 替换：
   - `https://B[:port]`
@@ -496,12 +498,13 @@ Lua 文件通过这些变量工作，不在 Lua 代码里硬编码域名。
 - 全程 `flock`，避免并发修改。
 - 配置原子写入：临时文件 + `mv`。
 - 覆盖前备份旧配置和元数据，保留最近 10 份。
-- 每次生成后 `nginx -t`，失败回滚。
-- reload 后检查进程存活。
+- 每次生成后 `nginx -t`，失败回滚；reload 失败也回滚 vhost/metadata。
+- reload 后检查 master 进程存活。
 - upstream 只能来自管理员输入，运行时不可修改。
+- upstream host 做严格白名单（IPv4/IPv6/hostname），拒绝引号、分号、花括号、`$`、反斜杠等可注入字符。
 - 默认拒绝私网 upstream。
 - 自定义 Host 头做字符白名单，防止换行注入。
-- 模板用占位符替换，不把用户输入直接拼进 shell heredoc。
+- 用户输入先做严格校验，再进入固定模板；模板占位符只替换内部路径。
 - 元数据文件权限 `600`，证书 key `600`。
 - 不是开放代理：每个 server block 固定一个上游。
 - Lua 文件由脚本安装，不允许用户传入任意 Lua 代码。
@@ -727,7 +730,7 @@ curl -H 'Host: a.example' http://127.0.0.1/ | grep -i 'b.example'
 - Location / Set-Cookie / body 替换改为有边界、可消费端口的匹配，避免子域误伤与端口泄漏。
 - 连通性检查改为失败即中止（除非 `--skip-upstream-check`），并使用 `--host-header` 解析出的实际 Host。
 - `update` 回滚将 verify 值归一化为 nginx 的 `on`/`off`；`update` 校验 timeout。
-- `rp_body.lua` 不再每个 chunk 重新加载模块，改由 header filter 每请求加载一次并放入 `ngx.ctx`。
+- `rp_body.lua` 不再每个 chunk 重新加载模块；header filter 通过 `require` 每 worker 缓存一次，`loadfile` 仅作兜底。
 - 自定义证书改为比较公钥材料，支持 RSA / ECDSA / Ed25519。
 - 非交互 `--cert auto` 强制要求 `--email`。
 - 备份按 label 保留最近 10 份（`RP_BACKUP_KEEP` 可覆盖）。
@@ -738,3 +741,12 @@ curl -H 'Host: a.example' http://127.0.0.1/ | grep -i 'b.example'
 - body 覆盖类型增加 `application/xhtml+xml`、`application/ld+json`。
 - OpenResty 版本字符串按 `openresty/` 解析，现代 OpenResty 使用 `http2 on;`。
 - reload 存活检查改为读取配置中的 master PID 文件，不再使用 `pgrep -f`。
+- upstream host 增加严格校验，修复可注入 nginx 指令的配置注入面。
+- 自定义证书同时备份/恢复 cert 与 key；`--install-cert` 失败不再删除旧证书。
+- `update` / `delete` 在 `nginx -t` 或 reload 失败时恢复 vhost、metadata；`add --force` 失败恢复旧 vhost。
+- `update` 拒绝覆盖非托管 vhost（`--force` 可覆盖），并在覆盖前备份 vhost 与 metadata。
+- 连通性检查去掉 `curl -f`，4xx/5xx 视为可达；仅连接失败/超时中止。
+- DNS-01 模式保留 `--accountemail`。
+- `test` 直接输出状态码、响应头和 body 前 2 KB，并用 `grep -F` 检查上游 host。
+- body 改写覆盖 `+json` / `+xml` / `image/svg+xml`，显式跳过 `text/event-stream`，`Content-Encoding: identity` 视为未压缩。
+- HTTPS 上游 verify on 时若找不到系统 CA 包，直接报错而不是运行期 502。

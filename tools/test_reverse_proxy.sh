@@ -76,6 +76,55 @@ else
   ko "default HTTP upstream rejected"
 fi
 
+echo "== upstream host hardening =="
+if rp_parse_upstream 'http://127.0.0.1; return 200 pwn; add_header X-Pwn 1; set $rp_zz "q"'; then
+  ko "upstream config injection accepted"
+else
+  ok "upstream config injection rejected"
+fi
+for bad in 'http://a b/' 'http://a"b/' "http://a'b/" 'http://a;b/' 'http://a{b}/' 'http://a$b/' 'http://a\b/' 'http://a%b/' 'http://a@b/' 'http://a#b/' 'http://a?b/' 'http://-bad.example/' 'http://bad-.example/' 'http://a..b/' 'http://a.example:0/' 'http://a.example:65536/'; do
+  if rp_parse_upstream "${bad}"; then
+    ko "invalid upstream accepted: ${bad}"
+  else
+    ok "invalid upstream rejected: ${bad}"
+  fi
+done
+if rp_parse_upstream http://my_service/; then
+  ok "internal underscore host accepted"
+else
+  ko "internal underscore host rejected"
+fi
+if rp_parse_upstream http://b.example:00080/; then
+  assert_eq "leading-zero port normalized" "${RP_UPSTREAM_PORT}" "80"
+  assert_eq "leading-zero port omitted from URL" \
+    "$(rp_upstream_url "${RP_UPSTREAM_SCHEME}" "${RP_UPSTREAM_HOST}" "${RP_UPSTREAM_PORT}")" \
+    "http://b.example"
+else
+  ko "leading-zero port rejected"
+fi
+
+echo "== upstream probe =="
+PROBE_TMP="${TMP_DIR}/probe"
+mkdir -p "${PROBE_TMP}/bin"
+cat >"${PROBE_TMP}/bin/curl" <<'EOS'
+#!/bin/bash
+printf '%s' "${FAKE_CURL_CODE:-404}"
+exit "${FAKE_CURL_RC:-0}"
+EOS
+chmod +x "${PROBE_TMP}/bin/curl"
+_saved_path="${PATH}"
+PATH="${PROBE_TMP}/bin:${PATH}"
+FAKE_CURL_CODE=404 FAKE_CURL_RC=0 rp_probe_upstream http://b.example/ b.example on \
+  && ok "4xx response treated as reachable" || ko "4xx response rejected"
+FAKE_CURL_CODE=500 FAKE_CURL_RC=0 rp_probe_upstream http://b.example/ b.example on \
+  && ok "5xx response treated as reachable" || ko "5xx response rejected"
+FAKE_CURL_CODE=301 FAKE_CURL_RC=0 rp_probe_upstream http://b.example/ b.example on \
+  && ok "3xx response treated as reachable" || ko "3xx response rejected"
+FAKE_CURL_CODE=000 FAKE_CURL_RC=7 rp_probe_upstream http://b.example/ b.example on \
+  && ko "connection failure accepted" || ok "connection failure rejected"
+PATH="${_saved_path}"
+unset _saved_path
+
 echo "== address classification =="
 for a in 127.0.0.1 10.1.2.3 172.16.0.1 172.31.255.255 192.168.1.1 169.254.1.1 100.64.0.1 0.0.0.0; do
   if rp_address_private "${a}"; then ok "IPv4 ${a} blocked"; else ko "IPv4 ${a} not blocked"; fi
@@ -193,6 +242,144 @@ RP_BASE_DIR="${_saved_base}"; RP_CONF_DIR="${_saved_conf}"; RP_LUA_DIR="${_saved
 RP_BACKUP_DIR="${_saved_backup}"; RP_LOG_FILE="${_saved_log}"; RP_PUBLIC_LOG_DIR="${_saved_logs}"
 unset _saved_web _saved_bin _saved_ssl _saved_base _saved_conf _saved_lua _saved_backup _saved_log _saved_logs
 
+echo "== update/delete safety =="
+rp_test_update_delete_safety() {
+  local safe_tmp="${TMP_DIR}/safety"
+  mkdir -p "${safe_tmp}/nginx/conf/vhost" "${safe_tmp}/nginx/sbin" \
+    "${safe_tmp}/base/conf" "${safe_tmp}/base/lua" "${safe_tmp}/logs" \
+    "${safe_tmp}/wwwlogs" "${safe_tmp}/ssl"
+  local web_install_dir="${safe_tmp}/nginx"
+  local nginx_bin="${safe_tmp}/nginx/sbin/nginx"
+  local PATH_SSL="${safe_tmp}/ssl"
+  local RP_BASE_DIR="${safe_tmp}/base"
+  local RP_CONF_DIR="${safe_tmp}/base/conf"
+  local RP_LUA_DIR="${safe_tmp}/base/lua"
+  local RP_BACKUP_DIR="${safe_tmp}/base/backups"
+  local RP_LOG_FILE="${safe_tmp}/base/operations.log"
+  local RP_PUBLIC_LOG_DIR="${safe_tmp}/wwwlogs"
+  local FAKE_TEST_RC=0 FAKE_RELOAD_RC=0
+  export FAKE_TEST_RC FAKE_RELOAD_RC
+  cat >"${nginx_bin}" <<'EOS'
+#!/bin/bash
+case "$1" in
+  -t) exit "${FAKE_TEST_RC:-0}" ;;
+  -s) exit "${FAKE_RELOAD_RC:-0}" ;;
+  *) exit 0 ;;
+esac
+EOS
+  chmod +x "${nginx_bin}"
+  RP_HOST_HEADER_MODE=upstream
+  RP_CUSTOM_HOST=""
+  RP_REWRITE=0
+  RP_CERT_MODE=none
+  RP_EMAIL=""
+  RP_DNS_API=""
+  RP_VERIFY_UPSTREAM=on
+  RP_CONNECT_TIMEOUT=10
+  RP_READ_TIMEOUT=60
+  RP_FORCE=1
+
+  rp_command_add a.example http://127.0.0.1:8080/ upstream "" 0 none "" "" on 10 60 1 1 1 "" "" >/dev/null 2>&1 \
+    || { ko "safety baseline add failed"; return; }
+  local old_conf old_meta
+  old_conf=$(cat "${safe_tmp}/nginx/conf/vhost/a.example.conf")
+
+  FAKE_RELOAD_RC=1
+  if rp_command_update a.example http://127.0.0.1:9090/ "" "" 0 none "" "" on 10 60 "" 1 1 "" ""; then
+    ko "update succeeded despite reload failure"
+  else
+    ok "update reload failure reported"
+  fi
+  [ "$(cat "${safe_tmp}/nginx/conf/vhost/a.example.conf")" = "${old_conf}" ] \
+    && ok "update restored vhost after reload failure" \
+    || ko "update did not restore vhost after reload failure"
+
+  FAKE_TEST_RC=1
+  FAKE_RELOAD_RC=0
+  if rp_command_update a.example http://127.0.0.1:9090/ "" "" 0 none "" "" on 10 60 "" 1 1 "" ""; then
+    ko "update succeeded despite nginx -t failure"
+  else
+    ok "update nginx -t failure reported"
+  fi
+  [ "$(cat "${safe_tmp}/nginx/conf/vhost/a.example.conf")" = "${old_conf}" ] \
+    && ok "update restored vhost after nginx -t failure" \
+    || ko "update did not restore vhost after nginx -t failure"
+
+  FAKE_TEST_RC=0
+  if rp_command_update a.example http://127.0.0.1:9090/ "" "" 0 none "" "" on 10 60 "" 1 1 "" ""; then
+    ok "update succeeded"
+  else
+    ko "update failed"
+  fi
+  find "${RP_BACKUP_DIR}" -maxdepth 1 -type f -name 'a.example.conf.*' | grep -q . \
+    && ok "update backed up old vhost" || ko "update did not back up old vhost"
+  find "${RP_BACKUP_DIR}" -maxdepth 1 -type f -name 'a.example.meta.*' | grep -q . \
+    && ok "update backed up metadata" || ko "update did not back up metadata"
+
+  printf 'unmanaged-vhost\n' >"${safe_tmp}/nginx/conf/vhost/a.example.conf"
+  if rp_command_update a.example http://127.0.0.1:9090/ "" "" 0 none "" "" on 10 60 "" 1 1 "" ""; then
+    ko "update overwrote unmanaged vhost"
+  else
+    ok "update refused unmanaged vhost"
+  fi
+  [ "$(cat "${safe_tmp}/nginx/conf/vhost/a.example.conf")" = "unmanaged-vhost" ] \
+    && ok "unmanaged vhost left untouched" || ko "unmanaged vhost modified"
+  if rp_command_update a.example http://127.0.0.1:9090/ "" "" 0 none "" "" on 10 60 1 1 1 "" ""; then
+    ok "update --force replaced unmanaged vhost"
+  else
+    ko "update --force failed"
+  fi
+  grep -qF "${RP_MANAGED_MARK}" "${safe_tmp}/nginx/conf/vhost/a.example.conf" \
+    && ok "forced update wrote managed vhost" || ko "forced update did not write managed vhost"
+
+  old_conf=$(cat "${safe_tmp}/nginx/conf/vhost/a.example.conf")
+  old_meta=$(cat "${safe_tmp}/base/conf/a.example.conf")
+  FAKE_RELOAD_RC=1
+  if rp_command_delete a.example 0; then
+    ko "delete succeeded despite reload failure"
+  else
+    ok "delete reload failure reported"
+  fi
+  [ "$(cat "${safe_tmp}/nginx/conf/vhost/a.example.conf")" = "${old_conf}" ] \
+    && ok "delete restored vhost after reload failure" \
+    || ko "delete did not restore vhost after reload failure"
+  [ "$(cat "${safe_tmp}/base/conf/a.example.conf")" = "${old_meta}" ] \
+    && ok "delete restored metadata after reload failure" \
+    || ko "delete did not restore metadata after reload failure"
+
+  FAKE_RELOAD_RC=0
+  if rp_command_delete a.example 0; then
+    ok "delete succeeded"
+  else
+    ko "delete failed"
+  fi
+  [ ! -f "${safe_tmp}/nginx/conf/vhost/a.example.conf" ] \
+    && [ ! -f "${safe_tmp}/base/conf/a.example.conf" ] \
+    && ok "delete removed vhost and metadata" || ko "delete left files behind"
+
+  local ca_func
+  ca_func=$(declare -f rp_ca_bundle_path)
+  rp_ca_bundle_path() { return 1; }
+  if rp_command_add b.example https://b.example/ upstream "" 0 none "" "" on 10 60 1 1 1 "" ""; then
+    ko "add accepted HTTPS upstream without CA bundle"
+  else
+    ok "add rejected HTTPS upstream without CA bundle"
+  fi
+  eval "${ca_func}"
+
+  printf 'old-c-vhost\n' >"${safe_tmp}/nginx/conf/vhost/c.example.conf"
+  if rp_command_add c.example http://127.0.0.1:8080/ upstream "" 0 custom "" "" on 10 60 1 1 1 \
+    "${safe_tmp}/missing.crt" "${safe_tmp}/missing.key"; then
+    ko "add succeeded with invalid custom certificate"
+  else
+    ok "add failed with invalid custom certificate"
+  fi
+  [ "$(cat "${safe_tmp}/nginx/conf/vhost/c.example.conf")" = "old-c-vhost" ] \
+    && ok "failed add kept existing vhost" || ko "failed add removed existing vhost"
+}
+rp_test_update_delete_safety
+unset -f rp_test_update_delete_safety
+
  echo "== DNS-01 failure keeps the live vhost =="
 DNS_TMP="${TMP_DIR}/dns"
 mkdir -p "${DNS_TMP}/home/.acme.sh" "${DNS_TMP}/nginx/conf/vhost" "${DNS_TMP}/base/backups"
@@ -285,8 +472,94 @@ if rp_cert_custom a.example "${CERT_TMP}/c1.pem" "${CERT_TMP}/k2.pem"; then
 else
   ok "mismatched ECDSA key rejected"
 fi
+printf 'not a private key\n' >"${CERT_TMP}/bad.key"
+if rp_cert_custom a.example "${CERT_TMP}/c2.pem" "${CERT_TMP}/bad.key"; then
+  ko "invalid custom key accepted"
+else
+  ok "invalid custom key rejected"
+fi
+cmp -s "${CERT_TMP}/ssl/a.example.crt" "${CERT_TMP}/c1.pem" \
+  && ok "old certificate restored after failed custom install" \
+  || ko "old certificate not restored after failed custom install"
+cmp -s "${CERT_TMP}/ssl/a.example.key" "${CERT_TMP}/k1.pem" \
+  && ok "old private key restored after failed custom install" \
+  || ko "old private key not restored after failed custom install"
 PATH_SSL="${_saved_ssl}"; RP_BACKUP_DIR="${_saved_backup_dir}"; RP_LOG_FILE="${_saved_log}"
 unset _saved_ssl _saved_backup_dir _saved_log
+
+echo "== auto certificate failure keeps old pair =="
+rp_test_auto_cert_failure() {
+  local auto_tmp="${TMP_DIR}/auto-fail"
+  mkdir -p "${auto_tmp}/home/.acme.sh" "${auto_tmp}/nginx/conf/vhost" \
+    "${auto_tmp}/nginx/sbin" "${auto_tmp}/ssl" "${auto_tmp}/backups" "${auto_tmp}/acme"
+  local HOME="${auto_tmp}/home"
+  local web_install_dir="${auto_tmp}/nginx"
+  local nginx_bin="${auto_tmp}/nginx/sbin/nginx"
+  local PATH_SSL="${auto_tmp}/ssl"
+  local RP_BACKUP_DIR="${auto_tmp}/backups"
+  local RP_LOG_FILE="${auto_tmp}/ops.log"
+  local RP_ACME_WEBROOT_BASE="${auto_tmp}/acme"
+  cat >"${HOME}/.acme.sh/acme.sh" <<'EOS'
+#!/bin/bash
+case "$*" in
+  *--install-cert*) exit 1 ;;
+  *) exit 0 ;;
+esac
+EOS
+  chmod +x "${HOME}/.acme.sh/acme.sh"
+  cat >"${nginx_bin}" <<'EOS'
+#!/bin/bash
+exit 0
+EOS
+  chmod +x "${nginx_bin}"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=a.example \
+    -keyout "${auto_tmp}/old.key" -out "${auto_tmp}/old.crt" 2>/dev/null
+  cp "${auto_tmp}/old.crt" "${PATH_SSL}/a.example.crt"
+  cp "${auto_tmp}/old.key" "${PATH_SSL}/a.example.key"
+  if rp_cert_issue_auto a.example keep@example ""; then
+    ko "install-cert failure returned success"
+  else
+    ok "install-cert failure reported"
+  fi
+  cmp -s "${PATH_SSL}/a.example.crt" "${auto_tmp}/old.crt" \
+    && ok "old certificate restored after install-cert failure" \
+    || ko "old certificate not restored after install-cert failure"
+  cmp -s "${PATH_SSL}/a.example.key" "${auto_tmp}/old.key" \
+    && ok "old private key restored after install-cert failure" \
+    || ko "old private key not restored after install-cert failure"
+}
+rp_test_auto_cert_failure
+unset -f rp_test_auto_cert_failure
+
+echo "== DNS-01 keeps account email =="
+rp_test_dns_email() {
+  local dns_tmp="${TMP_DIR}/dns-email"
+  mkdir -p "${dns_tmp}/home/.acme.sh" "${dns_tmp}/nginx/conf/vhost" \
+    "${dns_tmp}/ssl" "${dns_tmp}/backups" "${dns_tmp}/acme"
+  local HOME="${dns_tmp}/home"
+  local web_install_dir="${dns_tmp}/nginx"
+  local PATH_SSL="${dns_tmp}/ssl"
+  local RP_BACKUP_DIR="${dns_tmp}/backups"
+  local RP_LOG_FILE="${dns_tmp}/ops.log"
+  local RP_ACME_WEBROOT_BASE="${dns_tmp}/acme"
+  cat >"${HOME}/.acme.sh/acme.sh" <<EOS
+#!/bin/bash
+printf '%s\\n' "\$*" >> "${dns_tmp}/args.log"
+exit 0
+EOS
+  chmod +x "${HOME}/.acme.sh/acme.sh"
+  if rp_cert_issue_auto a.example keep@example dns_ali; then
+    ok "DNS-01 issuance succeeded"
+  else
+    ko "DNS-01 issuance failed"
+  fi
+  grep -q -- '--accountemail keep@example' "${dns_tmp}/args.log" \
+    && ok "DNS-01 passes account email" || ko "DNS-01 dropped account email"
+  grep -q -- '--dns dns_ali' "${dns_tmp}/args.log" \
+    && ok "DNS-01 passes DNS provider" || ko "DNS-01 dropped DNS provider"
+}
+rp_test_dns_email
+unset -f rp_test_dns_email
 
 echo "== non-interactive auto requires email =="
 # Reuse the fake-nginx flow environment set up earlier; stdin is /dev/null.

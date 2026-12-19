@@ -141,6 +141,40 @@ rp_host_header_value() {
   esac
 }
 
+rp_validate_upstream_host() {
+  local host="$1"
+  [ -n "${host}" ] || return 1
+  [ "${#host}" -le 253 ] || return 1
+
+  # Reject characters that can break out of the generated nginx config or
+  # inject variables/log lines. Hostnames and IP literals never need them.
+  if [[ "${host}" == *"'"* ]] \
+    || [[ "${host}" =~ [\"\;\{\}\$\%\\\\/@#?[:space:]] ]]; then
+    return 1
+  fi
+
+  if [[ "${host}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    local -a octets=()
+    IFS='.' read -r -a octets <<< "${host}"
+    local octet
+    for octet in "${octets[@]}"; do
+      [[ "${octet}" =~ ^[0-9]{1,3}$ ]] || return 1
+      (( 10#${octet} <= 255 )) || return 1
+    done
+    return 0
+  fi
+
+  if [[ "${host}" == *:* ]]; then
+    rp_ipv6_groups "${host}" >/dev/null 2>&1 || return 1
+    return 0
+  fi
+
+  # Hostname: labels of alnum/underscore/hyphen, no empty labels, no
+  # leading/trailing hyphen. Underscore is accepted for internal names.
+  [[ "${host}" =~ ^[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*$ ]] || return 1
+  return 0
+}
+
 rp_parse_upstream() {
   local url="$1"
   RP_UPSTREAM_SCHEME=""
@@ -154,8 +188,15 @@ rp_parse_upstream() {
   local port="${BASH_REMATCH[4]:-}"
   local path="${BASH_REMATCH[5]:-}"
 
-  if [ -n "${port}" ] && [ "${port}" -gt 65535 ]; then
-    return 1
+  # Strip brackets around an IPv6 literal before validation.
+  if [[ "${RP_UPSTREAM_HOST}" == \[*\] ]]; then
+    RP_UPSTREAM_HOST="${RP_UPSTREAM_HOST:1:-1}"
+  fi
+  rp_validate_upstream_host "${RP_UPSTREAM_HOST}" || return 1
+
+  if [ -n "${port}" ]; then
+    (( 10#${port} >= 1 && 10#${port} <= 65535 )) || return 1
+    port="$((10#${port}))"
   fi
   if [ "${RP_UPSTREAM_SCHEME}" = "http" ]; then
     RP_UPSTREAM_PORT="${port:-80}"
@@ -165,10 +206,6 @@ rp_parse_upstream() {
   RP_UPSTREAM_PATH="${path:-/}"
   [ "${RP_UPSTREAM_PATH}" = "/" ] || return 1
 
-  # Strip brackets around an IPv6 literal.
-  if [[ "${RP_UPSTREAM_HOST}" == \[*\] ]]; then
-    RP_UPSTREAM_HOST="${RP_UPSTREAM_HOST:1:-1}"
-  fi
   RP_UPSTREAM_HOST="${RP_UPSTREAM_HOST,,}"
   return 0
 }
@@ -381,6 +418,22 @@ rp_check_ssrf() {
   return 0
 }
 
+# Probe upstream reachability. Any HTTP response (including 4xx/5xx) proves
+# the upstream is reachable; only connection/timeout failures are fatal.
+rp_probe_upstream() {
+  local url="$1" probe_host="$2" verify="$3"
+  local -a args=( -sS --connect-timeout 10 -m 20
+    -H "Host: ${probe_host}" -o /dev/null -w '%{http_code}' )
+  rp_verify_on "${verify}" || args+=( -k )
+  local code
+  code=$(curl "${args[@]}" "${url}" 2>/dev/null) || return 1
+  [[ "${code}" =~ ^[2-5][0-9][0-9]$ ]] || return 1
+  if [[ "${code}" =~ ^5 ]]; then
+    rp_log WARN "Upstream returned HTTP ${code}; continuing"
+  fi
+  return 0
+}
+
 # --------------------------------------------------------------- Lua probing
 
 rp_lua_probe() {
@@ -534,6 +587,9 @@ rp_meta_save() {
   local file tmp key
   file=$(rp_metadata_file "${domain}")
   mkdir -p "${RP_CONF_DIR}" || return 1
+  if [ -f "${file}" ]; then
+    rp_backup_file "${file}" "$(basename "${file}" .conf).meta" >/dev/null || return 1
+  fi
   tmp="${file}.tmp.$$"
   : >"${tmp}" || { rm -f "${tmp}"; return 1; }
   for key in "${RP_META_KEYS[@]}"; do
@@ -778,7 +834,7 @@ rp_render_server443() {
   local domain="$1" upstream_url="$2" proxy_host="$3" connect_timeout="$4"
   local read_timeout="$5" verify_upstream="$6" upstream_host="$7" rewrite="$8"
 
-  local listen_lines http2_line stapling=""
+  local listen_lines stapling=""
   if rp_nginx_supports_http2_on; then
     listen_lines="    listen 443 ssl;
     listen [::]:443 ssl;
@@ -857,6 +913,22 @@ rp_cert_paths() {
 rp_cert_exists() {
   rp_cert_paths "$1"
   [ -s "${RP_CERT_FILE}" ] && [ -s "${RP_CERT_KEY}" ]
+}
+
+# Restore a cert/key pair from backups. An empty backup path means the file
+# did not exist before the operation and must be removed on failure.
+rp_cert_restore() {
+  local crt="$1" crt_backup="$2" key="$3" key_backup="$4"
+  if [ -n "${crt_backup}" ] && [ -f "${crt_backup}" ]; then
+    mv -f "${crt_backup}" "${crt}"
+  else
+    rm -f "${crt}"
+  fi
+  if [ -n "${key_backup}" ] && [ -f "${key_backup}" ]; then
+    mv -f "${key_backup}" "${key}"
+  else
+    rm -f "${key}"
+  fi
 }
 
 rp_cert_needs_renew() {
@@ -953,8 +1025,8 @@ EOF
   fi
 
   local args=( --force --issue -d "${domain}" -w "${webroot}" )
-  if [ -n "${email}" ]; then args+=( --accountemail "${email}" ); fi
   if [ -n "${dns_api}" ]; then args=( --force --issue --dns "${dns_api}" -d "${domain}" ); fi
+  if [ -n "${email}" ]; then args+=( --accountemail "${email}" ); fi
 
   if ! "${acme}" "${args[@]}" >/dev/null 2>&1; then
     if [ "${wrote_bootstrap}" = "1" ]; then
@@ -969,11 +1041,19 @@ EOF
   fi
 
   mkdir -p "${PATH_SSL}" || return 1
+  local crt_path="${PATH_SSL}/${domain}.crt" key_path="${PATH_SSL}/${domain}.key"
+  local crt_backup="" key_backup=""
+  if [ -s "${crt_path}" ]; then
+    crt_backup=$(rp_backup_file "${crt_path}" "${domain}.crt") || return 1
+  fi
+  if [ -s "${key_path}" ]; then
+    key_backup=$(rp_backup_file "${key_path}" "${domain}.key") || return 1
+  fi
   if ! "${acme}" --install-cert -d "${domain}" \
-    --fullchain-file "${PATH_SSL}/${domain}.crt" \
-    --key-file "${PATH_SSL}/${domain}.key" \
+    --fullchain-file "${crt_path}" \
+    --key-file "${key_path}" \
     --reloadcmd "${nginx_bin} -s reload" >/dev/null 2>&1; then
-    rm -f "${PATH_SSL}/${domain}.crt" "${PATH_SSL}/${domain}.key"
+    rp_cert_restore "${crt_path}" "${crt_backup}" "${key_path}" "${key_backup}"
     if [ "${wrote_bootstrap}" = "1" ]; then
       rm -f "${conf}"
       if [ "${had_conf}" = "1" ]; then
@@ -998,22 +1078,31 @@ rp_cert_custom() {
   [ -s "${key_file}" ] || { rp_die "Private key file not found: ${key_file}"; return 1; }
   mkdir -p "${PATH_SSL}" || return 1
   local crt="${PATH_SSL}/${domain}.crt" key="${PATH_SSL}/${domain}.key"
-  local backup
+  local crt_backup="" key_backup=""
   if [ -s "${crt}" ]; then
-    backup=$(rp_backup_file "${crt}" "${domain}.crt") || return 1
+    crt_backup=$(rp_backup_file "${crt}" "${domain}.crt") || return 1
   fi
-  cp -f "${cert_file}" "${crt}" || return 1
-  cp -f "${key_file}" "${key}" || return 1
+  if [ -s "${key}" ]; then
+    key_backup=$(rp_backup_file "${key}" "${domain}.key") || return 1
+  fi
+  if ! cp -f "${cert_file}" "${crt}"; then
+    rp_cert_restore "${crt}" "${crt_backup}" "${key}" "${key_backup}"
+    rp_die "Failed to copy certificate: ${cert_file}"
+    return 1
+  fi
+  if ! cp -f "${key_file}" "${key}"; then
+    rp_cert_restore "${crt}" "${crt_backup}" "${key}" "${key_backup}"
+    rp_die "Failed to copy private key: ${key_file}"
+    return 1
+  fi
   chmod 600 "${key}"
   if ! openssl x509 -in "${crt}" -noout >/dev/null 2>&1; then
-    if [ -n "${backup}" ]; then mv -f "${backup}" "${crt}"; fi
-    rm -f "${key}"
+    rp_cert_restore "${crt}" "${crt_backup}" "${key}" "${key_backup}"
     rp_die "Invalid certificate: ${cert_file}"
     return 1
   fi
   if ! openssl pkey -in "${key}" -noout >/dev/null 2>&1; then
-    if [ -n "${backup}" ]; then mv -f "${backup}" "${crt}"; fi
-    rm -f "${key}"
+    rp_cert_restore "${crt}" "${crt_backup}" "${key}" "${key_backup}"
     rp_die "Invalid private key: ${key_file}"
     return 1
   fi
@@ -1026,14 +1115,12 @@ rp_cert_custom() {
   key_pub=$(openssl pkey -in "${key}" -pubout -outform DER 2>/dev/null \
     | openssl md5 2>/dev/null) || true
   if [ -z "${cert_pub}" ] || [ -z "${key_pub}" ]; then
-    if [ -n "${backup}" ]; then mv -f "${backup}" "${crt}"; fi
-    rm -f "${key}"
+    rp_cert_restore "${crt}" "${crt_backup}" "${key}" "${key_backup}"
     rp_die "Unable to derive public key from certificate or private key"
     return 1
   fi
   if [ "${cert_pub}" != "${key_pub}" ]; then
-    if [ -n "${backup}" ]; then mv -f "${backup}" "${crt}"; fi
-    rm -f "${key}"
+    rp_cert_restore "${crt}" "${crt_backup}" "${key}" "${key_backup}"
     rp_die "Certificate and private key do not match"
     return 1
   fi
@@ -1068,7 +1155,7 @@ rp_install_lua_files() {
 rp_write_vhost_raw() {
   local domain="$1" cert_mode="$2" upstream_url="$3" proxy_host="$4"
   local connect_timeout="$5" read_timeout="$6" verify_upstream="$7"
-  local upstream_host="$8" rewrite="$9" extra_webroot="${10:-}"
+  local upstream_host="$8" rewrite="$9"
   local conf tmp
   conf=$(rp_vhost_path "${domain}")
   mkdir -p "${web_install_dir}/conf/vhost" "${RP_PUBLIC_LOG_DIR}" || return 1
@@ -1088,20 +1175,13 @@ rp_managed_vhost() {
   grep -qF "${RP_MANAGED_MARK}" "${conf}"
 }
 
-rp_remove_vhost() {
-  local domain="$1"
-  local conf backup
-  conf=$(rp_vhost_path "${domain}")
-  if [ -f "${conf}" ]; then
-    if rp_managed_vhost "${domain}" || [ "${RP_FORCE:-0}" = "1" ]; then
-      backup=$(rp_backup_file "${conf}" "${domain}.conf") || true
-      rm -f "${conf}"
-    else
-      rp_die "Refusing to overwrite unmanaged vhost ${conf}"
-      return 1
-    fi
+rp_restore_vhost() {
+  local conf="$1" backup="$2"
+  if [ -n "${backup}" ] && [ -f "${backup}" ]; then
+    mv -f "${backup}" "${conf}"
+  else
+    rm -f "${conf}"
   fi
-  return 0
 }
 
 # ------------------------------------------------------------------- commands
@@ -1162,6 +1242,11 @@ rp_command_add() {
   case "${rewrite}" in 0|1) ;; *) rp_die "rewrite must be 0 or 1"; return 1 ;; esac
   rp_valid_timeout "${connect_timeout}" && rp_valid_timeout "${read_timeout}" \
     || { rp_die "Invalid timeout (must be a positive integer)"; return 1; }
+  if [ "${RP_UPSTREAM_SCHEME}" = "https" ] && rp_verify_on "${verify}" \
+    && ! rp_ca_bundle_path >/dev/null; then
+    rp_die "HTTPS upstream requires a system CA bundle; install ca-certificates or use --verify-upstream off"
+    return 1
+  fi
 
   local existing
   existing=$(rp_metadata_file "${domain}")
@@ -1170,14 +1255,19 @@ rp_command_add() {
     return 1
   fi
 
-  local conf
+  local conf old_conf_backup=""
   conf=$(rp_vhost_path "${domain}")
   if [ -f "${conf}" ]; then
     if [ "${force}" != "1" ]; then
       rp_die "Vhost ${conf} already exists (use --force to replace a managed/unmanaged vhost)"
       return 1
     fi
-    rp_remove_vhost "${domain}" || return 1
+    # Back up now but keep the old vhost until all preflight work (including
+    # certificate issuance) succeeds, so a failed add never leaves it missing.
+    old_conf_backup=$(rp_backup_file "${conf}" "${domain}.conf") || {
+      rp_die "Failed to back up ${conf}"
+      return 1
+    }
   fi
 
   if [ "${allow_private}" != "1" ]; then
@@ -1188,11 +1278,9 @@ rp_command_add() {
   fi
 
   if [ "${skip_check}" != "1" ]; then
-    local probe_host curl_args
+    local probe_host
     probe_host=$(rp_host_header_value "${host_header_mode}" "${RP_CUSTOM_HOST}" "${RP_UPSTREAM_HOST}" "${domain}")
-    curl_args=( -fsS --connect-timeout 10 -m 20 -H "Host: ${probe_host}" )
-    rp_verify_on "${verify}" || curl_args+=( -k )
-    if ! curl "${curl_args[@]}" "${upstream}" >/dev/null 2>&1; then
+    if ! rp_probe_upstream "${upstream}" "${probe_host}" "${verify}"; then
       rp_die "Upstream connectivity check failed for ${upstream} (Host: ${probe_host}); use --skip-upstream-check to override"
       return 1
     fi
@@ -1219,25 +1307,44 @@ rp_command_add() {
       ;;
   esac
 
+  # The old vhost (if any) is now safely backed up; remove it before writing
+  # the new configuration. HTTP-01 issuance may already have removed it.
+  rm -f "${conf}"
+
   RP_UPSTREAM_URL=$(rp_upstream_url "${RP_UPSTREAM_SCHEME}" "${RP_UPSTREAM_HOST}" "${RP_UPSTREAM_PORT}")
   RP_EMAIL="${email}"
   RP_DNS_API="${dns_api}"
   local proxy_host
   proxy_host=$(rp_resolve_proxy_host "${host_header_mode}" "${RP_CUSTOM_HOST}" "${RP_UPSTREAM_HOST}")
 
-  rp_write_vhost_raw "${domain}" "${cert_mode}" "${RP_UPSTREAM_URL}" "${proxy_host}" \
+  if ! rp_write_vhost_raw "${domain}" "${cert_mode}" "${RP_UPSTREAM_URL}" "${proxy_host}" \
     "${connect_timeout}" "${read_timeout}" "$(rp_verify_nginx "${verify}")" \
-    "${RP_UPSTREAM_HOST}" "${rewrite}" || return 1
-
-  if ! rp_nginx_test; then
-    rm -f "${conf}"
-    rp_nginx_test || rp_nginx_reload || true
-    rp_die "Generated configuration failed nginx -t; vhost removed"
+    "${RP_UPSTREAM_HOST}" "${rewrite}"; then
+    rp_restore_vhost "${conf}" "${old_conf_backup}"
+    rp_die "Failed to write vhost; previous state restored"
     return 1
   fi
-  rp_nginx_reload || { rm -f "${conf}"; rp_nginx_test || true; return 1; }
 
-  rp_save_meta_from_env "${domain}"
+  if ! rp_nginx_test; then
+    rp_restore_vhost "${conf}" "${old_conf_backup}"
+    rp_nginx_test || rp_nginx_reload || true
+    rp_die "Generated configuration failed nginx -t; previous state restored"
+    return 1
+  fi
+  if ! rp_nginx_reload; then
+    rp_restore_vhost "${conf}" "${old_conf_backup}"
+    rp_nginx_reload || true
+    rp_die "Generated configuration failed reload; previous state restored"
+    return 1
+  fi
+
+  if ! rp_save_meta_from_env "${domain}"; then
+    rp_restore_vhost "${conf}" "${old_conf_backup}"
+    rm -f "$(rp_metadata_file "${domain}")"
+    rp_nginx_reload || true
+    rp_die "Failed to save metadata; previous state restored"
+    return 1
+  fi
   rp_log OK "Added reverse proxy ${domain} -> ${upstream}"
   return 0
 }
@@ -1251,11 +1358,17 @@ rp_command_update() {
 
   rp_validate_domain "${domain}" || { rp_die "Invalid domain: ${domain}"; return 1; }
   rp_meta_load "${domain}" || { rp_die "No reverse proxy metadata for ${domain}"; return 1; }
-  local old_url old_scheme old_host old_port
+  local conf
+  conf=$(rp_vhost_path "${domain}")
+  if [ -f "${conf}" ] && ! rp_managed_vhost "${domain}"; then
+    if [ "${force}" != "1" ]; then
+      rp_die "Refusing to overwrite unmanaged vhost ${conf} (use --force)"
+      return 1
+    fi
+  fi
+  local old_url old_host
   old_url=$(rp_meta_get upstream_url)
-  old_scheme=$(rp_meta_get upstream_scheme)
   old_host=$(rp_meta_get upstream_host)
-  old_port=$(rp_meta_get upstream_port)
 
   if [ -n "${upstream}" ]; then
     rp_parse_upstream "${upstream}" || { rp_die "Invalid upstream URL: ${upstream}"; return 1; }
@@ -1287,17 +1400,20 @@ rp_command_update() {
   case "${rewrite}" in 0|1) ;; *) rp_die "rewrite must be 0 or 1"; return 1 ;; esac
   rp_valid_timeout "${connect_timeout}" && rp_valid_timeout "${read_timeout}" \
     || { rp_die "Invalid timeout (must be a positive integer)"; return 1; }
+  if [ "${RP_UPSTREAM_SCHEME}" = "https" ] && rp_verify_on "${verify}" \
+    && ! rp_ca_bundle_path >/dev/null; then
+    rp_die "HTTPS upstream requires a system CA bundle; install ca-certificates or use --verify-upstream off"
+    return 1
+  fi
 
   if [ "${allow_private}" != "1" ]; then
     rp_check_ssrf "${RP_UPSTREAM_HOST}" || { rp_die "Upstream host ${RP_UPSTREAM_HOST} resolves to a blocked address"; return 1; }
   fi
 
   if [ "${skip_check}" != "1" ]; then
-    local probe_host curl_args
+    local probe_host
     probe_host=$(rp_host_header_value "${host_header_mode}" "${RP_CUSTOM_HOST}" "${RP_UPSTREAM_HOST}" "${domain}")
-    curl_args=( -fsS --connect-timeout 10 -m 20 -H "Host: ${probe_host}" )
-    rp_verify_on "${verify}" || curl_args+=( -k )
-    if ! curl "${curl_args[@]}" "${RP_UPSTREAM_URL}" >/dev/null 2>&1; then
+    if ! rp_probe_upstream "${RP_UPSTREAM_URL}" "${probe_host}" "${verify}"; then
       rp_die "Upstream connectivity check failed for ${RP_UPSTREAM_URL} (Host: ${probe_host}); use --skip-upstream-check to override"
       return 1
     fi
@@ -1325,6 +1441,14 @@ rp_command_update() {
       ;;
   esac
 
+  local old_conf_backup=""
+  if [ -f "${conf}" ]; then
+    old_conf_backup=$(rp_backup_file "${conf}" "${domain}.conf") || {
+      rp_die "Failed to back up ${conf}"
+      return 1
+    }
+  fi
+
   local proxy_host
   proxy_host=$(rp_resolve_proxy_host "${host_header_mode}" "${RP_CUSTOM_HOST}" "${RP_UPSTREAM_HOST}")
   rp_write_vhost_raw "${domain}" "${cert_mode}" "${RP_UPSTREAM_URL}" "${proxy_host}" \
@@ -1332,17 +1456,17 @@ rp_command_update() {
     "${RP_UPSTREAM_HOST}" "${rewrite}" || return 1
 
   if ! rp_nginx_test; then
-    local old_custom_host
-    old_custom_host=$(rp_meta_get custom_host)
-    rp_write_vhost_raw "${domain}" "$(rp_meta_get cert_mode)" "${old_url}" \
-      "$(rp_resolve_proxy_host "$(rp_meta_get host_header)" "${old_custom_host}" "${old_host}")" \
-      "$(rp_meta_get connect_timeout)" "$(rp_meta_get read_timeout)" \
-      "$(rp_verify_nginx "$(rp_meta_get verify_upstream)")" "${old_host}" "$(rp_meta_get rewrite)" || true
+    rp_restore_vhost "${conf}" "${old_conf_backup}"
     rp_nginx_test || true
     rp_die "Updated configuration failed nginx -t; previous configuration restored"
     return 1
   fi
-  rp_nginx_reload || return 1
+  if ! rp_nginx_reload; then
+    rp_restore_vhost "${conf}" "${old_conf_backup}"
+    rp_nginx_reload || true
+    rp_die "Updated configuration failed reload; previous configuration restored"
+    return 1
+  fi
 
   RP_HOST_HEADER_MODE="${host_header_mode}"
   RP_CUSTOM_HOST="${RP_CUSTOM_HOST}"
@@ -1354,7 +1478,12 @@ rp_command_update() {
   RP_CONNECT_TIMEOUT="${connect_timeout}"
   RP_READ_TIMEOUT="${read_timeout}"
   RP_CREATED_AT=$(rp_meta_get created_at)
-  rp_save_meta_from_env "${domain}"
+  if ! rp_save_meta_from_env "${domain}"; then
+    rp_restore_vhost "${conf}" "${old_conf_backup}"
+    rp_nginx_reload || true
+    rp_die "Failed to save metadata; previous configuration restored"
+    return 1
+  fi
   rp_log OK "Updated reverse proxy ${domain} -> ${RP_UPSTREAM_URL}"
   return 0
 }
@@ -1363,20 +1492,40 @@ rp_command_delete() {
   local domain="$1" purge_cert="$2"
   rp_validate_domain "${domain}" || { rp_die "Invalid domain: ${domain}"; return 1; }
   rp_meta_load "${domain}" || { rp_die "No reverse proxy metadata for ${domain}"; return 1; }
-  local conf
+  local conf meta conf_backup="" meta_backup=""
   conf=$(rp_vhost_path "${domain}")
+  meta=$(rp_metadata_file "${domain}")
   if [ -f "${conf}" ]; then
     if ! rp_managed_vhost "${domain}"; then
       rp_die "Refusing to delete unmanaged vhost ${conf}"
       return 1
     fi
-    rp_backup_file "${conf}" "${domain}.conf" >/dev/null || true
-    rm -f "${conf}"
+    conf_backup=$(rp_backup_file "${conf}" "${domain}.conf") || {
+      rp_die "Failed to back up ${conf}"
+      return 1
+    }
   fi
-  rm -f "$(rp_metadata_file "${domain}")"
+  meta_backup=$(rp_backup_file "${meta}" "${domain}.meta") || {
+    rp_die "Failed to back up metadata for ${domain}"
+    return 1
+  }
+
+  rm -f "${conf}" "${meta}"
+  if ! rp_nginx_test; then
+    rp_restore_vhost "${conf}" "${conf_backup}"
+    mv -f "${meta_backup}" "${meta}" 2>/dev/null || true
+    rp_nginx_test || true
+    rp_die "Deletion failed nginx -t; previous state restored"
+    return 1
+  fi
+  if ! rp_nginx_reload; then
+    rp_restore_vhost "${conf}" "${conf_backup}"
+    mv -f "${meta_backup}" "${meta}" 2>/dev/null || true
+    rp_nginx_reload || true
+    rp_die "Deletion failed reload; previous state restored"
+    return 1
+  fi
   if [ "${purge_cert}" = "1" ]; then rp_remove_cert "${domain}"; fi
-  rp_nginx_test || true
-  rp_nginx_reload || return 1
   rp_log OK "Deleted reverse proxy ${domain}"
   return 0
 }
@@ -1435,13 +1584,18 @@ rp_command_test() {
   local headers body
   headers=$(mktemp) || return 1
   body=$(mktemp) || { rm -f "${headers}"; return 1; }
-  local rc=0
-  curl "${curl_args[@]}" -D "${headers}" -o "${body}" "${url}" || rc=$?
+  local rc=0 http_code=""
+  http_code=$(curl "${curl_args[@]}" -D "${headers}" -o "${body}" -w '%{http_code}' "${url}") || rc=$?
   if [ "${rc}" -ne 0 ]; then
     rp_log WARN "Local request through ${scheme} failed (rc=${rc})"
   else
-    echo "HTTP response stored in ${body}; headers in ${headers}"
-    if grep -qi "${upstream_host}" "${headers}" "${body}" 2>/dev/null; then
+    echo "HTTP status: ${http_code}"
+    echo "--- response headers ---"
+    cat "${headers}"
+    echo "--- response body (first 2048 bytes) ---"
+    head -c 2048 "${body}" 2>/dev/null || true
+    echo
+    if grep -Fqi -- "${upstream_host}" "${headers}" "${body}" 2>/dev/null; then
       rp_log WARN "Upstream host ${upstream_host} still appears in headers/body (L2 rewrite may be incomplete)"
     else
       rp_log OK "No upstream host string found in headers/body"

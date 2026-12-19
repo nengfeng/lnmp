@@ -32,10 +32,24 @@ else
 end
 local uh = escape(origin_host_only)
 
--- Load the pure rewrite module once per request, before any body chunk is
--- filtered. body_filter_by_lua_file executes on every chunk, so loading it
--- there would recompile the module in the hot path.
-ngx.ctx.rp_rewrite = assert(loadfile(tostring(ngx.var.rp_rewrite_module)))()
+-- Load the pure rewrite module once per worker. body_filter_by_lua_file runs
+-- on every chunk, so loading it there would recompile the module in the hot
+-- path. require() caches in package.loaded; loadfile() is only a fallback.
+local rewrite = ngx.ctx.rp_rewrite
+if not rewrite then
+  local module_file = tostring(ngx.var.rp_rewrite_module or "")
+  local module_dir = module_file:match("^(.*)/[^/]*$")
+  if module_dir and not package.path:find(module_dir .. "/?.lua", 1, true) then
+    package.path = module_dir .. "/?.lua;" .. package.path
+  end
+  local ok, mod = pcall(require, "rp_rewrite")
+  if ok then
+    rewrite = mod
+  else
+    rewrite = assert(loadfile(module_file))()
+  end
+  ngx.ctx.rp_rewrite = rewrite
+end
 
 local function replace_bounded(s, prefix_pat, replacement)
   local pat = "(" .. prefix_pat .. uh .. ")"
@@ -155,17 +169,20 @@ if cookies and upstream_host ~= "" then
 end
 
 -- Decide whether the body rewriter may run. Compression is passed through:
--- Lua would see compressed bytes and could not rewrite them safely.
+-- Lua would see compressed bytes and could not rewrite them safely. SSE is
+-- excluded because buffering it would break real-time delivery.
 local content_type = tostring(h.content_type or ""):lower()
-local content_encoding = h.content_encoding
+local content_encoding = tostring(h.content_encoding or ""):lower()
 local body_ok = false
-if not content_encoding then
-  if content_type:match("^text/")
+if content_encoding == "" or content_encoding == "identity" then
+  if content_type:match("^text/event%-stream") then
+    body_ok = false
+  elseif content_type:match("^text/")
     or content_type:match("^application/javascript")
     or content_type:match("^application/json")
     or content_type:match("^application/xml")
-    or content_type:match("^application/xhtml%+xml")
-    or content_type:match("^application/ld%+json") then
+    or content_type:match("%+json")
+    or content_type:match("%+xml") then
     body_ok = true
   end
 end

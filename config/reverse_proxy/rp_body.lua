@@ -7,7 +7,12 @@
 local rewrite = ngx.ctx.rp_rewrite
 if not rewrite then
   -- Fallback for configurations where header_filter did not run first.
-  rewrite = assert(loadfile(tostring(ngx.var.rp_rewrite_module)))()
+  local ok, mod = pcall(require, "rp_rewrite")
+  if ok then
+    rewrite = mod
+  else
+    rewrite = assert(loadfile(tostring(ngx.var.rp_rewrite_module)))()
+  end
   ngx.ctx.rp_rewrite = rewrite
 end
 
