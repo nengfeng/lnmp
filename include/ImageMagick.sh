@@ -33,7 +33,9 @@ Install_ImageMagick() {
     # here instead of failing when a rebuild is needed.
     if [ ! -f "${imagemagick_filename}" ]; then
       src_url="https://github.com/ImageMagick/ImageMagick/archive/refs/tags/${imagemagick_ver}.tar.gz"
-      Download_src
+      # The URL basename is just the tag (7.1.2-13.tar.gz); save under the
+      # build filename so the existence check below sees it.
+      Download_src "${imagemagick_filename}"
     fi
 
     if [ ! -f "${imagemagick_filename}" ]; then

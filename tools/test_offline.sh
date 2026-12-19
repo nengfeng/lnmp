@@ -742,6 +742,30 @@ rm -rf "$_im"
 unset imagick_install_dir
 unset -f ldd
 
+# The GitHub tag URL's basename is just the tag (7.1.2-13.tar.gz), so the
+# download must be saved under the build filename (ImageMagick-7.1.2-13.tar.gz)
+# or the very next existence check fails with "not found".
+_imt="$work/im_test"; mkdir -p "$_imt/src/ImageMagick-7.1.2-13"
+printf '#!/bin/sh\nexit 0\n' > "$_imt/src/ImageMagick-7.1.2-13/configure"
+chmod +x "$_imt/src/ImageMagick-7.1.2-13/configure"
+tar czf "$_imt/fixture.tgz" -C "$_imt/src" ImageMagick-7.1.2-13
+rm -rf "$_imt/src/ImageMagick-7.1.2-13"
+_old_current_dir="$current_dir"; _old_pwd="$PWD"
+current_dir="$_imt"; cd "$_imt/src"
+imagick_install_dir="$_imt/inst"; imagemagick_ver="7.1.2-13"
+_dl_arg="(unset)"
+Download_src(){ _dl_arg="$1"; [ -n "$1" ] && cp "$_imt/fixture.tgz" "$1"; }
+compile_and_install(){ :; }
+cleanup_src(){ rm -rf "$1"; }
+Install_ImageMagick >/dev/null 2>&1; _rc=$?
+[ "$_dl_arg" = "ImageMagick-7.1.2-13.tar.gz" ] \
+  && ok "ImageMagick download uses the build filename" || ko "Download_src got [$_dl_arg]"
+[ $_rc -eq 0 ] && ok "ImageMagick installs from a freshly downloaded tarball" || ko "ImageMagick install rc=$_rc"
+unset -f Download_src compile_and_install cleanup_src
+. "$ROOT/include/download.sh"
+cd "$_old_pwd"; current_dir="$_old_current_dir"
+unset imagick_install_dir imagemagick_ver _imt _old_current_dir _old_pwd _dl_arg
+
 echo "== rollback_db_upgrade (include/upgrade_db.sh) =="
 # The invariants: a missing *_old_<ts> backup must abort with rc!=0 and say so,
 # and a rollback whose old server won't come back must also fail loudly rather
