@@ -28,6 +28,8 @@ init_allocator
 . ./include/check_dir.sh
 . ./include/download.sh
 . ./include/check_download.sh
+. ./include/openssl.sh
+. ./include/php-common.sh
 . ./include/get_char.sh
 . ./include/upgrade_web.sh
 . ./include/upgrade_db.sh

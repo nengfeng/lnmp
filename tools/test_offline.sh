@@ -887,6 +887,172 @@ rm -f "$_p/lib/.lnmp-luajit2.version"
 [ -z "$(_luajit2_installed_ver "$_p")" ] && ok "missing LuaJIT stamp marks old install unknown" || ko "missing LuaJIT stamp returned a version"
 rm -rf "$_lv" "$_p" "$work/pfx_curl" "$work/pfx_ft" "$work/pfx_argon2" "$work/pfx_sodium" "$work/pfx_zip" "$work/pfx_ssl" "$work/pfx_jem" "$work/pfx_tc" "$work/pfx_integ"
 
+echo "== PHP dependency auto-update helpers (openssl.sh / php-common.sh / upgrade_php.sh) =="
+# OpenSSL configure/build mode selection: an OpenSSL 3 host only wants the local
+# OpenSSL tree when PHP is the build target; the upgrade path passes 'y'.
+_ossl_bin="$work/fake-ossl-bin"; mkdir -p "$_ossl_bin"
+printf '#!/bin/sh\necho "OpenSSL 3.5.10 1 Dec 2026"\n' > "$_ossl_bin/openssl"
+chmod +x "$_ossl_bin/openssl"
+_old_path="$PATH"; PATH="$_ossl_bin:$PATH"
+_openssl_init_php_ssl y
+[ "$php_with_ssl" = "--with-ssl" ] && [ "$with_old_openssl_flag" = y ] \
+  && ok "OpenSSL 3 + PHP build selects local OpenSSL with --with-ssl" \
+  || ko "OpenSSL 3 + y produced ssl=[$php_with_ssl] flag=[$with_old_openssl_flag]"
+_openssl_init_php_ssl ""
+[ "$php_with_ssl" = "--with-ssl" ] && [ -z "$with_old_openssl_flag" ] \
+  && ok "OpenSSL 3 without PHP selection does not request a local OpenSSL build" \
+  || ko "OpenSSL 3 without selection produced flag=[$with_old_openssl_flag]"
+_openssl_init_php_ssl 2
+[ "$with_old_openssl_flag" = y ] \
+  && ok "OpenSSL 3 + php_option selects local OpenSSL" \
+  || ko "OpenSSL 3 + php_option 2 did not select local OpenSSL"
+printf '#!/bin/sh\necho "OpenSSL 1.1.1w 11 Sep 2023"\n' > "$_ossl_bin/openssl"
+_openssl_init_php_ssl ""
+[ "$php_with_ssl" = "--with-ssl=${openssl_install_dir}" ] && [ "$with_old_openssl_flag" = y ] \
+  && ok "pre-3 OpenSSL always requests its prefix and local build" \
+  || ko "pre-3 OpenSSL produced ssl=[$php_with_ssl] flag=[$with_old_openssl_flag]"
+PATH="$_old_path"
+unset _ossl_bin _old_path
+
+# Marker/version detection and rebuild decision for the upgrade path.
+_ossl_upd="$work/ossl_upd"; mkdir -p "$_ossl_upd/lib64" "$_ossl_upd/include/openssl"
+: > "$_ossl_upd/lib64/libssl.a"
+printf '# define OPENSSL_VERSION_STR "3.5.10"\n' > "$_ossl_upd/include/openssl/opensslv.h"
+openssl_install_dir="$_ossl_upd"; openssl_ver="3.5.10"
+[ "$(_openssl_install_marker)" = "$_ossl_upd/lib64/libssl.a" ] \
+  && ok "OpenSSL marker accepts the lib64 layout" \
+  || ko "lib64 marker was [$(_openssl_install_marker)]"
+with_old_openssl_flag=y
+[ -z "$(_openssl_rebuild_reason)" ] && ! _openssl_rebuild_needed \
+  && ok "current OpenSSL requires no rebuild" \
+  || ko "current OpenSSL flagged: [$(_openssl_rebuild_reason)]"
+openssl_ver="3.5.11"
+_r=$(_openssl_rebuild_reason)
+[[ "$_r" == *"3.5.10"* && "$_r" == *"3.5.11"* ]] && _openssl_rebuild_needed \
+  && ok "version-mismatched OpenSSL triggers rebuild" \
+  || ko "OpenSSL mismatch reason/decision wrong: [$_r]"
+rm -f "$_ossl_upd/lib64/libssl.a"
+_r=$(_openssl_rebuild_reason)
+[[ "$_r" == *"not installed"* ]] && _openssl_rebuild_needed \
+  && ok "missing OpenSSL install triggers install/rebuild" \
+  || ko "missing OpenSSL reason/decision wrong: [$_r]"
+: > "$_ossl_upd/lib64/libssl.a"
+openssl_ver="3.5.10"
+with_old_openssl_flag=""
+if _openssl_rebuild_needed; then ko "OpenSSL rebuild requested when flag is not set"; else ok "OpenSSL rebuild is gated by with_old_openssl_flag"; fi
+rm -rf "$_ossl_upd"
+unset openssl_install_dir openssl_ver with_old_openssl_flag php_with_ssl _r
+
+# Missing dependency archives are auto-fetched through Download_src; a valid
+# cached archive is reused without hitting wget.
+_dep_root="$work/depfetch"; mkdir -p "$_dep_root/src"
+_old_current_dir="$current_dir"; _old_pwd="$PWD"
+current_dir="$_dep_root"; cd "$_dep_root/src"
+rm -f "$WGET_LOG" libzip-test.tar.gz
+_php_dep_fetch libzip libzip-test.tar.gz "https://libzip.org/download/libzip-test.tar.gz" >/dev/null 2>&1; _rc=$?
+[ $_rc -eq 0 ] && [ -s libzip-test.tar.gz ] && [ "$(wget_calls)" -ge 1 ] \
+  && grep -q 'https://libzip.org/download/libzip-test.tar.gz' "$WGET_LOG" \
+  && ok "missing PHP dependency source is downloaded via Download_src" \
+  || ko "dependency auto-fetch failed (rc=$_rc, wget=$(wget_calls)x)"
+rm -f "$WGET_LOG"
+_php_dep_fetch libzip libzip-test.tar.gz "https://libzip.org/download/libzip-test.tar.gz" >/dev/null 2>&1; _rc=$?
+[ $_rc -eq 0 ] && [ "$(wget_calls)" -eq 0 ] \
+  && ok "valid cached PHP dependency source is reused without wget" \
+  || ko "cached dependency source hit wget ($(wget_calls)x) or failed rc=$_rc"
+
+# _php_dep_fetch hands both fallback and expected-top-dir to Download_src via
+# the dynamically scoped variables it reads.
+_fetch_ctx=$(
+  Download_src() { printf '%s|%s|%s\n' "${src_url}" "${src_url_fallback}" "${src_expected_dir}"; printf x > "$1"; }
+  _php_dep_fetch freetype freetype-test.tar.gz "https://primary.invalid/ft.tar.gz" "https://fallback.invalid/ft.tar.gz" "freetype-2.15.0"
+) ; _fetch_ctx="${_fetch_ctx##*$'\n'}"
+[ "${_fetch_ctx}" = "https://primary.invalid/ft.tar.gz|https://fallback.invalid/ft.tar.gz|freetype-2.15.0" ] \
+  && ok "_php_dep_fetch passes URL, fallback and expected dir to Download_src" \
+  || ko "_php_dep_fetch context was [${_fetch_ctx}]"
+
+# PGP verification is opt-out with VERIFY_CHECKSUM=no and forwards the right
+# file/component/signature URL when enabled.
+_pgp_call=$(
+  VERIFY_CHECKSUM=yes
+  verify_pgp_signature() { printf '%s|%s|%s\n' "$1" "$2" "$3"; }
+  _php_dep_verify_pgp Curl curl-test.tar.gz "https://curl.invalid/curl-test.tar.gz.asc"
+)
+[ "${_pgp_call}" = "curl-test.tar.gz|https://curl.invalid/curl-test.tar.gz.asc|Curl" ] \
+  && ok "_php_dep_verify_pgp calls verify_pgp_signature with file, URL and component" \
+  || ko "_php_dep_verify_pgp forwarded [${_pgp_call}]"
+_pgp_skip=$(
+  VERIFY_CHECKSUM=no
+  verify_pgp_signature() { echo CALLED; return 1; }
+  _php_dep_verify_pgp Curl curl-test.tar.gz "https://curl.invalid/curl-test.tar.gz.asc"
+); _rc=$?
+[ $_rc -eq 0 ] && [ -z "${_pgp_skip}" ] \
+  && ok "VERIFY_CHECKSUM=no skips dependency PGP verification" \
+  || ko "VERIFY_CHECKSUM=no still verified (rc=$_rc out=${_pgp_skip})"
+
+# upgrade_php_deps orchestrates OpenSSL then install_php_deps, and propagates
+# failures before PHP is touched. Stub the heavy builders in a sourced file.
+_upd="$work/upgdeptest"; mkdir -p "$_upd/src" "$_upd/openssl/lib" "$_upd/openssl/include/openssl" "$_upd/bin"
+: > "$_upd/openssl/lib/libssl.a"
+printf '# define OPENSSL_VERSION_STR "3.5.10"\n' > "$_upd/openssl/include/openssl/opensslv.h"
+cat > "$_upd/bin/openssl" <<'UPD_OSSL_BIN'
+#!/bin/sh
+echo "OpenSSL 3.5.10 1 Dec 2026"
+UPD_OSSL_BIN
+chmod +x "$_upd/bin/openssl"
+cat > "$_upd/stubs.sh" <<'UPD_STUBS'
+download_openssl() { echo "download_openssl" >> "$UPD_LOG"; return 0; }
+Install_openSSL() { echo "Install_openSSL" >> "$UPD_LOG"; return "${UPD_OSSL_RC:-0}"; }
+install_php_deps() { echo "install_php_deps:$1" >> "$UPD_LOG"; return "${UPD_DEPS_RC:-0}"; }
+_php_dep_fetch() { echo "_php_dep_fetch:$1" >> "$UPD_LOG"; return 0; }
+UPD_STUBS
+current_dir="$_upd"; openssl_install_dir="$_upd/openssl"; openssl_ver="3.5.10"
+UPD_LOG="$_upd/log"; PATH="$_upd/bin:$PATH"
+cd "$_upd/src"
+: > "$UPD_LOG"
+( . "$_upd/stubs.sh"; upgrade_php_deps 8.5.14 ) > "$_upd/current.log" 2>&1; _rc=$?
+[ $_rc -eq 0 ] && [ "$(tr '\n' ',' < "$UPD_LOG")" = "install_php_deps:8.5.14," ] \
+  && ok "current dependencies: OpenSSL skipped, install_php_deps called once" \
+  || ko "current dependency run rc=$_rc log=[$(tr '\n' ',' < "$UPD_LOG")]"
+
+printf '# define OPENSSL_VERSION_STR "3.5.7"\n' > "$_upd/openssl/include/openssl/opensslv.h"
+: > "$UPD_LOG"
+( . "$_upd/stubs.sh"; upgrade_php_deps 8.5.14 ) > "$_upd/stale.log" 2>&1; _rc=$?
+[ $_rc -eq 0 ] \
+  && [ "$(tr '\n' ',' < "$UPD_LOG")" = "download_openssl,_php_dep_fetch:cacert,Install_openSSL,install_php_deps:8.5.14," ] \
+  && ok "stale OpenSSL: source+cacert fetched, OpenSSL rebuilt before PHP deps" \
+  || ko "stale dependency order rc=$_rc log=[$(tr '\n' ',' < "$UPD_LOG")]"
+
+: > "$UPD_LOG"
+( . "$_upd/stubs.sh"; UPD_OSSL_RC=1 upgrade_php_deps 8.5.14 ) > "$_upd/osslfail.log" 2>&1; _rc=$?
+[ $_rc -ne 0 ] && ! grep -q '^install_php_deps' "$UPD_LOG" \
+  && ok "OpenSSL update failure aborts before PHP dependency/PHP build" \
+  || ko "OpenSSL failure rc=$_rc log=[$(tr '\n' ',' < "$UPD_LOG")]"
+
+printf '# define OPENSSL_VERSION_STR "3.5.10"\n' > "$_upd/openssl/include/openssl/opensslv.h"
+: > "$UPD_LOG"
+( . "$_upd/stubs.sh"; UPD_DEPS_RC=1 upgrade_php_deps 8.5.14 ) > "$_upd/depsfail.log" 2>&1; _rc=$?
+[ $_rc -ne 0 ] && grep -q 'PHP dependency update failed' "$_upd/depsfail.log" \
+  && ok "dependency failure propagates out of upgrade_php_deps" \
+  || ko "dependency failure rc=$_rc output=[$(cat "$_upd/depsfail.log")]"
+
+grep -q 'upgrade_php_deps "${NEW_php_ver}"' "$ROOT/include/upgrade_php.sh" \
+  && ok "Upgrade_PHP invokes the dependency check before backup/build" \
+  || ko "Upgrade_PHP does not call upgrade_php_deps"
+_missing_line=$(grep -n 'PHP source php-${NEW_php_ver}.tar.gz is missing' "$ROOT/include/upgrade_php.sh" | cut -d: -f1)
+_deps_line=$(grep -n 'upgrade_php_deps "${NEW_php_ver}"' "$ROOT/include/upgrade_php.sh" | cut -d: -f1)
+[ -n "$_missing_line" ] && [ -n "$_deps_line" ] && [ "$_missing_line" -lt "$_deps_line" ] \
+  && ok "Upgrade_PHP aborts on missing PHP source before touching dependencies" \
+  || ko "missing-source guard absent or after dependency update (guard=${_missing_line} deps=${_deps_line})"
+grep -q '\. ./include/openssl.sh' "$ROOT/upgrade.sh" && grep -q '\. ./include/php-common.sh' "$ROOT/upgrade.sh" \
+  && ok "upgrade.sh loads openssl.sh and php-common.sh" \
+  || ko "upgrade.sh missing dependency helper sources"
+
+PATH="${PATH#$_upd/bin:}"
+cd "$_old_pwd" || exit 97; current_dir="$_old_current_dir"
+rm -rf "$_dep_root" "$_upd"
+unset _old_path _old_current_dir _old_pwd _dep_root _upd _rc _r UPD_LOG pfx ossl 2>/dev/null || true
+unset php_with_ssl with_old_openssl_flag openssl_install_dir openssl_ver
+
 echo "== rollback_db_upgrade (include/upgrade_db.sh) =="
 # The invariants: a missing *_old_<ts> backup must abort with rc!=0 and say so,
 # and a rollback whose old server won't come back must also fail loudly rather

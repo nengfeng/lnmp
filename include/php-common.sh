@@ -47,6 +47,53 @@ enter_src_dir() {
   return 0
 }
 
+# Ensure a PHP dependency source archive is present in src/. Download_src
+# reuses a valid cached archive (integrity-probed) and downloads only when it
+# is missing or corrupt; callers verify signatures/checksums separately.
+# Usage: _php_dep_fetch <component> <filename> <url> [fallback_url] [expected_dir]
+_php_dep_fetch() {
+  local component=$1 file_name=$2 url=$3 fallback=${4:-} expected=${5:-}
+  if ! command -v Download_src >/dev/null 2>&1; then
+    echo "${CFAILURE}${component} source ${file_name} is missing and Download_src is unavailable${CEND}"
+    return 1
+  fi
+  local src_url="${url}"
+  local src_url_fallback="${fallback}"
+  local src_expected_dir="${expected}"
+  echo "Fetching ${component} source ${file_name}..."
+  Download_src "${file_name}" || return 1
+  if [ ! -s "${file_name}" ]; then
+    echo "${CFAILURE}${component} source ${file_name} is missing after download${CEND}"
+    return 1
+  fi
+  return 0
+}
+
+# Verify an upstream PGP signature when checksum verification is enabled.
+# Every installer imports keys/ before checkDownload; upgrade paths did not,
+# so import them here before verifying an auto-fetched dependency.
+# Usage: _php_dep_verify_pgp <component> <filename> <sig_url>
+_php_dep_verify_pgp() {
+  local component=$1 file_name=$2 sig_url=$3
+  [ "${VERIFY_CHECKSUM:-yes}" = "yes" ] || return 0
+  if ! command -v verify_pgp_signature >/dev/null 2>&1; then
+    echo "${CFAILURE}Cannot verify ${component} PGP signature (verify_pgp_signature unavailable)${CEND}"
+    return 1
+  fi
+  if [ -z "${_php_dep_keys_imported:-}" ] && command -v gpg >/dev/null 2>&1; then
+    local _key
+    for _key in "${current_dir}/keys/"*.asc; do
+      [ -e "${_key}" ] && gpg --import "${_key}" >/dev/null 2>&1 || true
+    done
+    _php_dep_keys_imported=1
+  fi
+  verify_pgp_signature "${file_name}" "${sig_url}" "${component}" || {
+    echo "${CFAILURE}${component} PGP signature verification failed for ${file_name}${CEND}"
+    return 1
+  }
+  return 0
+}
+
 # Installed versions of the PHP build dependencies. Each probe takes an
 # optional install prefix (defaulting to the configured one) so the
 # version-aware rebuild checks can be tested against a temporary tree.
@@ -117,7 +164,10 @@ install_php_deps() {
     if [ -n "${curl_reason}" ]; then
       echo "${CWARNING}curl rebuild required (${curl_reason}); rebuilding...${CEND}"
     fi
-    enter_src_dir curl "curl-${curl_ver}.tar.gz" "curl-${curl_ver}" || return 1
+    local curl_file="curl-${curl_ver}.tar.gz"
+    _php_dep_fetch curl "${curl_file}" "https://curl.se/download/${curl_file}" || return 1
+    _php_dep_verify_pgp Curl "${curl_file}" "https://curl.se/download/${curl_file}.asc" || return 1
+    enter_src_dir curl "${curl_file}" "curl-${curl_ver}" || return 1
     [ -e "/usr/local/lib/libnghttp2.so" ] && with_nghttp2='--with-nghttp2=/usr/local'
     ./configure --prefix=${curl_install_dir} ${php_with_ssl} ${with_nghttp2} || { popd > /dev/null; return 1; }
     compile_and_install || { popd > /dev/null; return 1; }
@@ -132,7 +182,16 @@ install_php_deps() {
     if [ -n "${freetype_reason}" ]; then
       echo "${CWARNING}freetype rebuild required (${freetype_reason}); rebuilding...${CEND}"
     fi
-    enter_src_dir freetype "freetype-${freetype_ver}.tar.gz" "freetype-${freetype_ver}" || return 1
+    local freetype_file="freetype-${freetype_ver}.tar.gz"
+    _php_dep_fetch freetype "${freetype_file}" \
+      "https://download.savannah.gnu.org/releases/freetype/${freetype_file}" \
+      "https://github.com/freetype/freetype/archive/refs/tags/VER-${freetype_ver//./-}.tar.gz" \
+      "freetype-${freetype_ver}" || return 1
+    if [[ "${freetype_ver}" =~ ^2\.(1[4-9]|[2-9][0-9])\. ]]; then
+      _php_dep_fetch freetype-dlg "freetype-dlg-${freetype_dlg_sha}.tar.gz" \
+        "https://github.com/nyorain/dlg/archive/${freetype_dlg_sha}.tar.gz" || return 1
+    fi
+    enter_src_dir freetype "${freetype_file}" "freetype-${freetype_ver}" || return 1
     # freetype 2.14+ builds a 'subprojects/dlg' git submodule that a plain source
     # tarball leaves empty, so make's copy_submodule target fails ("cp: cannot
     # stat subprojects/dlg/include/dlg/output.h"). Populate it from the
@@ -175,7 +234,10 @@ install_php_deps() {
       if [ -n "${argon2_reason}" ]; then
         echo "${CWARNING}libargon2 rebuild required (${argon2_reason}); rebuilding...${CEND}"
       fi
-      enter_src_dir argon2 "phc-winner-argon2-${argon2_ver}.tar.gz" "phc-winner-argon2-${argon2_ver}" || return 1
+      local argon2_file="phc-winner-argon2-${argon2_ver}.tar.gz"
+      _php_dep_fetch argon2 "${argon2_file}" \
+        "https://github.com/P-H-C/phc-winner-argon2/archive/refs/tags/${argon2_ver}.tar.gz" || return 1
+      enter_src_dir argon2 "${argon2_file}" "phc-winner-argon2-${argon2_ver}" || return 1
       compile_and_install || { popd > /dev/null; return 1; }
       popd > /dev/null
       cleanup_src phc-winner-argon2-${argon2_ver}
@@ -204,7 +266,12 @@ EOF
     if [ -n "${libsodium_reason}" ]; then
       echo "${CWARNING}libsodium rebuild required (${libsodium_reason}); rebuilding...${CEND}"
     fi
-    enter_src_dir libsodium "libsodium-${libsodium_ver}.tar.gz" "libsodium-${libsodium_ver}" || return 1
+    local libsodium_file="libsodium-${libsodium_ver}.tar.gz"
+    _php_dep_fetch libsodium "${libsodium_file}" \
+      "https://download.libsodium.org/libsodium/releases/${libsodium_file}" || return 1
+    _php_dep_verify_pgp libsodium "${libsodium_file}" \
+      "https://download.libsodium.org/libsodium/releases/${libsodium_file}.sig" || return 1
+    enter_src_dir libsodium "${libsodium_file}" "libsodium-${libsodium_ver}" || return 1
     ./configure --disable-dependency-tracking --enable-minimal || { popd > /dev/null; return 1; }
     compile_and_install || { popd > /dev/null; return 1; }
     popd > /dev/null
@@ -226,7 +293,9 @@ EOF
     if [ -n "${libzip_reason}" ]; then
       echo "${CWARNING}libzip rebuild required (${libzip_reason}); rebuilding...${CEND}"
     fi
-    enter_src_dir libzip "libzip-${libzip_ver}.tar.gz" "libzip-${libzip_ver}" || return 1
+    local libzip_file="libzip-${libzip_ver}.tar.gz"
+    _php_dep_fetch libzip "${libzip_file}" "https://libzip.org/download/${libzip_file}" || return 1
+    enter_src_dir libzip "${libzip_file}" "libzip-${libzip_ver}" || return 1
     cmake -S . -B build \
       -DCMAKE_INSTALL_PREFIX=/usr/local \
       -DBUILD_SHARED_LIBS=ON \

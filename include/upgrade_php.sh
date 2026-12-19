@@ -127,6 +127,52 @@ _php_configure_command() {
   printf '%s' "${cmd}"
 }
 
+# Check and update the dependency libraries PHP links against before a PHP
+# upgrade. install_php_deps already knows how to detect stale/version-
+# mismatched installs; this wrapper supplies the upgrade-only context that
+# Install_PHP normally sets up after checkDownload: OpenSSL configure/build
+# flags and auto-fetching any dependency source archives missing from src/.
+# Usage: upgrade_php_deps <target_php_ver>
+upgrade_php_deps() {
+  local php_ver=$1
+  echo
+  echo "${CMSG}Checking PHP dependency libraries...${CEND}"
+
+  # PHP is being built/upgraded: request the local OpenSSL tree on OpenSSL 3
+  # hosts just as a full install with php_option selected does.
+  _openssl_init_php_ssl y
+
+  if _openssl_rebuild_needed; then
+    echo "${CMSG}Updating OpenSSL dependency to ${openssl_ver}...${CEND}"
+    pushd "${current_dir}/src" > /dev/null || return 1
+    if ! download_openssl; then
+      echo "${CFAILURE}Failed to prepare OpenSSL ${openssl_ver} source${CEND}"
+      popd > /dev/null || true
+      return 1
+    fi
+    if [ ! -s cacert.pem ]; then
+      if ! _php_dep_fetch cacert cacert.pem "https://curl.se/ca/cacert.pem"; then
+        popd > /dev/null || true
+        return 1
+      fi
+    fi
+    if ! Install_openSSL; then
+      echo "${CFAILURE}OpenSSL ${openssl_ver} update failed${CEND}"
+      popd > /dev/null || true
+      return 1
+    fi
+    popd > /dev/null || true
+  fi
+
+  # Run the shared dependency check/rebuild in a subshell so a failure path
+  # inside the multi-library build cannot leak a pushd onto our directory stack.
+  if ! ( install_php_deps "${php_ver}" ); then
+    echo "${CFAILURE}PHP dependency update failed${CEND}"
+    return 1
+  fi
+  return 0
+}
+
 Upgrade_PHP() {
   pushd ${current_dir}/src > /dev/null
   [ ! -e "${php_install_dir}" ] && echo "${CWARNING}PHP is not installed on your system! ${CEND}" && exit 1
@@ -198,6 +244,21 @@ Upgrade_PHP() {
       [[ "${php_flag}" == y ]] && exit
     fi
   done
+
+  # Never start rebuilding libraries (or backing up/replacing PHP) without a
+  # verified PHP source archive; download failures earlier only warn.
+  if [ ! -s "php-${NEW_php_ver}.tar.gz" ]; then
+    echo "${CFAILURE}PHP source php-${NEW_php_ver}.tar.gz is missing or empty; upgrade aborted, nothing was changed.${CEND}"
+    popd > /dev/null || true
+    exit 1
+  fi
+
+  # Auto check/update PHP dependency libraries before replacing PHP.
+  if ! upgrade_php_deps "${NEW_php_ver}"; then
+    echo "${CFAILURE}PHP dependency update failed! Upgrade aborted, PHP was not changed.${CEND}"
+    popd > /dev/null || true
+    exit 1
+  fi
 
   # ========== 升级前备份（校验通过后再备份，避免无效输入也产生备份） ==========
   BACKUP_DIR="/data/backup/php_backup_$(date +%Y%m%d_%H%M%S)"
