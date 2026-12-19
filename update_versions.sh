@@ -767,6 +767,39 @@ check_latest "Node.js" "$nodejs_ver" \
   "https://nodejs.org/dist/latest-v${node_major}.x/SHASUMS256.txt" \
   "node-v\\K[0-9]+\.[0-9]+\.[0-9]+" "sort -V | tail -1" nodejs_ver
 
+# --- ImageMagick (GitHub tags are 7.1.2-N; gh_tags' dotted regex stops at '-') ---
+imagemagick_latest=$(curl -sL --connect-timeout 10 --max-time 20 \
+  "https://github.com/ImageMagick/ImageMagick/tags.atom" 2>/dev/null | \
+  grep "<title>" | grep -vE "(alpha|beta|rc|RC|dev)" | \
+  grep -oP "<title>\K[0-9]+\.[0-9]+\.[0-9]+-[0-9]+" | \
+  sort -V | tail -1)
+if [ -n "$imagemagick_latest" ]; then
+  total=$((total + 1))
+  if [[ "$imagemagick_ver" == "$imagemagick_latest" ]]; then
+    results="${results}✅ ImageMagick: ${imagemagick_ver} (最新)\n"
+    up_to_date=$((up_to_date + 1))
+  elif version_lt "$imagemagick_ver" "$imagemagick_latest"; then
+    update_type=$(classify_update "$imagemagick_ver" "$imagemagick_latest")
+    if [[ "$update_type" == "minor" ]]; then
+      results="${results}🔄 ImageMagick: ${imagemagick_ver} → ${imagemagick_latest} (小版本更新)\n"
+      minor_updated=$((minor_updated + 1))
+      if [[ "$apply_changes" == "y" ]]; then
+        sed -i "s/^imagemagick_ver=.*/imagemagick_ver=${imagemagick_latest}/" versions.txt
+        results="${results}   ✏️  已更新 imagemagick_ver=${imagemagick_latest}\n"
+      fi
+    else
+      results="${results}🆕 ImageMagick: ${imagemagick_ver} → ${imagemagick_latest} (大版本更新，请手动确认)\n"
+      major_available=$((major_available + 1))
+    fi
+  else
+    results="${results}✅ ImageMagick: ${imagemagick_ver} (最新: ${imagemagick_latest})\n"
+    up_to_date=$((up_to_date + 1))
+  fi
+else
+  results="${results}⚠️  ImageMagick: 无法获取最新版本 (当前: ${imagemagick_ver})\n"
+  check_failed=$((check_failed + 1))
+fi
+
 # --- PECL extensions (web scraping releases atom feeds) ---
 pecl_repos=(
   "pecl-redis|phpredis/phpredis|pecl_redis_ver|${pecl_redis_ver}"
