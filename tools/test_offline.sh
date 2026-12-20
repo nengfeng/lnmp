@@ -1006,6 +1006,35 @@ if _openssl_rebuild_needed; then ko "OpenSSL rebuild requested when flag is not 
 rm -rf "$_ossl_upd"
 unset openssl_install_dir openssl_ver with_old_openssl_flag php_with_ssl _r
 
+echo "== Install_openSSL: fresh source tree has no Makefile =="
+# OpenSSL source tarballs do not ship a Makefile until ./config runs. The
+# build path must tolerate "make clean" failing on a fresh tree.
+_osl_ok=$(bash -c '
+  ROOT=$1; work=$2
+  . "$ROOT/include/common.sh"
+  . "$ROOT/include/openssl.sh"
+  current_dir="$work/ossl"; mkdir -p "$current_dir/src"
+  openssl_install_dir="$work/ossl-install"; openssl_ver="3.5.10"; with_old_openssl_flag=y
+  mkdir -p "$current_dir/src/openssl-3.5.10"
+  cat > "$current_dir/src/openssl-3.5.10/config" <<"EOF"
+#!/bin/sh
+exit 0
+EOF
+  chmod +x "$current_dir/src/openssl-3.5.10/config"
+  tar czf "$current_dir/src/openssl-3.5.10.tar.gz" -C "$current_dir/src" openssl-3.5.10
+  : > "$current_dir/src/cacert.pem"
+  make(){ [ "$1" = clean ] && return 1; return 0; }
+  compile_and_install(){ mkdir -p "$openssl_install_dir/lib"; : > "$openssl_install_dir/lib/libcrypto.a"; return 0; }
+  success_msg(){ :; }
+  fail_msg(){ echo "fail_msg: $*" >&2; return 1; }
+  cleanup_src(){ rm -rf "$@"; }
+  Install_openSSL
+' _ "$ROOT" "$work"; echo $?)
+[ "${_osl_ok}" = 0 ] \
+  && ok "OpenSSL build tolerates a fresh tree with no Makefile" \
+  || ko "OpenSSL build aborted on a fresh source tree (exit ${_osl_ok})"
+unset _osl_ok
+
 # Missing dependency archives are auto-fetched through Download_src; a valid
 # cached archive is reused without hitting wget.
 _dep_root="$work/depfetch"; mkdir -p "$_dep_root/src"

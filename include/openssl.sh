@@ -94,7 +94,10 @@ Install_openSSL() {
         popd > /dev/null 2>&1 || true
         return 1
       fi
-      if ! make clean || ! ./config -Wl,-rpath=${openssl_install_dir}/lib -fPIC --prefix=${openssl_install_dir} --openssldir=${openssl_install_dir} || ! make depend || ! compile_and_install; then
+      # A fresh OpenSSL source tree has no Makefile until ./config runs, so
+      # "make clean" is only meaningful when a previous build left one behind.
+      make clean || true
+      if ! ./config -Wl,-rpath=${openssl_install_dir}/lib -fPIC --prefix=${openssl_install_dir} --openssldir=${openssl_install_dir} || ! make depend || ! compile_and_install; then
         echo "${CFAILURE}OpenSSL build failed${CEND}"
         popd > /dev/null 2>&1 || true
         popd > /dev/null 2>&1 || true

@@ -464,5 +464,15 @@ grep -q 'redis_disable_bundled_modules "${redis_install_dir}/etc/redis.conf"' in
 }
 [ "$redis_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
+echo "== 18. OpenSSL build tolerates a fresh source tree [HARD] =="
+# OpenSSL source tarballs have no Makefile until ./config runs. "make clean"
+# must not abort the build when the tree is fresh.
+ossl_ok=1
+grep -q 'make clean || true' include/openssl.sh || {
+  echo "  include/openssl.sh aborts when a fresh OpenSSL tree has no Makefile"
+  ossl_ok=0
+}
+[ "$ossl_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
 echo ""
 [ "$FAIL" -eq 0 ] && { echo "STATIC CHECKS: PASS"; exit 0; } || { echo "STATIC CHECKS: FAIL"; exit 1; }
