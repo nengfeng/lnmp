@@ -254,6 +254,7 @@ get_version() {
     lua-resty-lrucache) ver=${VERSIONS[lua_resty_lrucache_ver]} ;;
     lua-cjson)      ver=${VERSIONS[lua_cjson_ver]} ;;
     pecl-redis)     ver=${VERSIONS[pecl_redis_ver]} ;;
+    pecl-redis-php86) ver=${VERSIONS[pecl_redis_php86_ver]} ;;
     pecl-memcached) ver=${VERSIONS[pecl_memcached_ver]} ;;
     pecl-memcache)  ver=${VERSIONS[pecl_memcache_ver]} ;;
     pecl-mongodb)   ver=${VERSIONS[pecl_mongodb_ver]} ;;

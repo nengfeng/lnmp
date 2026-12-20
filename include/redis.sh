@@ -52,8 +52,13 @@ Install_pecl_redis() {
     pushd ${current_dir}/src > /dev/null
     phpExtensionDir=$(${php_install_dir}/bin/php-config --extension-dir)
 
-    tar xzf redis-${pecl_redis_ver}.tgz
-    pushd redis-${pecl_redis_ver} > /dev/null
+    local _redis_ver="${pecl_redis_ver}"
+    if php_ver_ge_86 "$(${php_install_dir}/bin/php-config --version)"; then
+      _redis_ver="${pecl_redis_php86_ver}"
+    fi
+
+    tar xzf redis-${_redis_ver}.tgz
+    pushd redis-${_redis_ver} > /dev/null
     ${php_install_dir}/bin/phpize
     ./configure --with-php-config=${php_install_dir}/bin/php-config
     compile_and_install
@@ -61,7 +66,7 @@ Install_pecl_redis() {
     if [ -f "${phpExtensionDir}/redis.so" ]; then
       echo 'extension=redis.so' > ${php_install_dir}/etc/php.d/05-redis.ini
       success_msg "PHP Redis module"
-      cleanup_src redis-${pecl_redis_ver}
+      cleanup_src redis-${_redis_ver}
     else
       fail_msg "PHP Redis module"
     fi

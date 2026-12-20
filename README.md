@@ -18,6 +18,8 @@
 - PHP 8.3 / 8.4 / 8.5 / 8.6 (支持多版本共存)
 - 13 种 PECL 扩展 (Redis, Memcached, MongoDB, Swoole, Xdebug 等)
 
+> PHP 8.6 的 PECL redis 使用 `6.4.0RC3`（6.3.0 缺少 PHP 8.6 兼容修复）；PHP < 8.6 仍使用稳定版 6.3.0。
+
 > **注意**: gmagick (GraphicsMagick PHP 扩展) 已于 v1.4.12 移除。该扩展自 2018 年起停止维护，所有版本均为 RC 候选版，从未发布稳定版。建议使用 imagick (ImageMagick PHP 扩展) 替代，imagick 仍在积极维护中。
 
 ### 其他服务

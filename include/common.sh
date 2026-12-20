@@ -73,6 +73,16 @@ php_ver_ge_84() {
   [[ "$major" -ge 8 && "$minor" -ge 4 ]] || [[ "$major" -gt 8 ]]
 }
 
+# Check if PHP version is 8.6 or later. PHP 8.6 removed several legacy Zend
+# aliases (XtOffsetOf, zval_dtor, php_hash_bin2hex), so some PECL extensions
+# need a newer release for that branch only.
+php_ver_ge_86() {
+  local ver=$1
+  local major=$(echo "$ver" | cut -d. -f1)
+  local minor=$(echo "$ver" | cut -d. -f2)
+  [[ "$major" -gt 8 ]] || { [[ "$major" -eq 8 && "$minor" -ge 6 ]]; }
+}
+
 # Check if OpenSSL version is 3.2 or later
 # OpenSSL 3.2+ has built-in Argon2 support
 openssl_ver_ge_32() {

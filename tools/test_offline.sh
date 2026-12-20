@@ -335,6 +335,9 @@ php_tag_is_supported 90 >/dev/null 2>&1; [ $? -ne 0 ] && ok "minor overflow (90)
 _tag_a=85; _tag_b=84
 [ "$(( 10#${_tag_a#8} ))" -ge "$PHP_OPCACHE_BUILTIN_MINOR" ] && [ "$(( 10#${_tag_b#8} ))" -lt "$PHP_OPCACHE_BUILTIN_MINOR" ] && ok "opcache-built-in boundary sits between 8.4 and 8.5" || ko "opcache built-in boundary wrong"
 [ "$(php_ver_ge_84 8.3.9 && echo y || echo n)" = "n" ] && [ "$(php_ver_ge_84 8.4.0 && echo y || echo n)" = "y" ] && ok "php_ver_ge_84 boundary" || ko "php_ver_ge_84 boundary wrong"
+[ "$(php_ver_ge_86 8.5.13 && echo y || echo n)" = "n" ] && [ "$(php_ver_ge_86 8.6.1 && echo y || echo n)" = "y" ] \
+  && [ "$(php_ver_ge_86 9.0.0 && echo y || echo n)" = "y" ] \
+  && ok "php_ver_ge_86 boundary" || ko "php_ver_ge_86 boundary wrong"
 
 # ---- PGP verification in download_sources.sh (asc branch) ----
 # Real gpg with an isolated GNUPGHOME and a throwaway key, exercising the

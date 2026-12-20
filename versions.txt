@@ -64,6 +64,9 @@ pureftpd_ver=1.0.54
 # Redis
 redis_ver=8.12.2
 pecl_redis_ver=6.3.0
+# PHP 8.6 removed XtOffsetOf/zval_dtor/php_hash_bin2hex; 6.4.0RC3 has the
+# upstream compatibility fixes. Stable 6.3.0 remains for PHP < 8.6.
+pecl_redis_php86_ver=6.4.0RC3
 
 # Memcached
 memcached_ver=1.6.47
