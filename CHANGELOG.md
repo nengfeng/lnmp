@@ -10,6 +10,32 @@ user or a contributor, and leave pure release-housekeeping (`chore(release):`,
 checksum records, version bumps) out. Where a release carried a large volume of
 fixes, they are grouped by area rather than listed one by one.
 
+## [1.7.12] - 2026-12-20
+
+本版汇总 v1.7.11 之后的修复与重构，无组件版本 bump。
+
+### 新增
+
+- **PHP pgsql 扩展纳入统一扩展菜单**：安装/卸载的 PHP 扩展列表、命令帮助与 README 均包含 `pgsql`，并纳入扩展注册表管理。（be89dde/1a558cf）
+
+### 修复
+
+- **Redis 8.12+ 核心版启动失败**：`redis.conf` 默认加载未构建的 `./modules/*` Stack 模块；安装与升级现在会注释仅指向 `./modules/` 的 `loadmodule` 行（保留用户自定义模块），并在服务未保持运行时报错。升级流程同时加载 Redis helper，避免 `redis_disable_bundled_modules` 未定义。（cf7432b/1d9b2c3）
+
+- **PHP 扩展重编译残留源码**：解压前清理旧源码目录（phpredis、memcached、mongodb、swoole、xdebug 等），phpredis 构建步骤失败即中止，避免跨 PHP 版本残留依赖文件导致编译失败。（a10518c）
+
+- **OpenSSL 全新源码树构建**：源码解压后尚无 Makefile，忽略 `make clean` 失败，保留配置/依赖/安装检查。（293faf8）
+
+- **下载链路回归修复**：恢复 HTTP 错误后最后的 pinned 地址救援；不重复尝试已失败的 pinned 路径；`download_sources.sh` 每次组件下载重置救援状态；缓存归档复用前重新做完整性探测与目录对齐；正确传递 pinned/accelerator 尝试状态。（8307b99/b793e06/1d9b2c3）
+
+- **Web Lua 构建回归修复**：`resty/core/init.lua` 缺失时无条件补建（含 `resty/core` 目录）；LuaJIT / lua-resty / lua-cjson / ngx_brotli 解压前清理旧目录。（6491b2f/f6b2cbb/1d9b2c3）
+
+- **升级脚本退出状态**：`upgrade.sh` 汇总各组件失败并通过退出码返回。预下载默认 PHP 与安装默认对齐为 8.5，移除无用的 ngx_devel_kit 预下载。（be89dde）
+
+### 重构
+
+- **共享实现与防回归**：新增 `include/download_core.sh`，统一安装下载与 `download_sources.sh` 的传输、完整性及目录对齐逻辑；新增 `include/web-build.sh`，统一安装与 Nginx/Tengine/OpenResty 升级的 LuaJIT/Lua/brotli 构建；MySQL/MariaDB 安装/升级回调显式化并合并 `my.cnf` 模板渲染；安装/卸载 PHP 扩展菜单由 `EXT_ORDER` 注册表统一生成；清理未使用的 helper 与重复校验和代码；新增 download-core / web-build / DB install / DB upgrade 单元测试及对应静态护栏。（be89dde/1a558cf/6491b2f/b793e06/3b98e17/8307b99/f6b2cbb/cf7432b/293faf8/1d9b2c3）
+
 ## [1.7.11] - 2026-12-20
 
 本版汇总 v1.7.10 之后的全部改动。纯 release housekeeping 与零散补丁版本 bump 不逐条列出。
@@ -629,7 +655,8 @@ board, and several paths reported success regardless of outcome.
 
 - Default memory allocator switched from tcmalloc to jemalloc.
 
-[Unreleased]: https://github.com/nengfeng/lnmp/compare/v1.7.8...HEAD
+[Unreleased]: https://github.com/nengfeng/lnmp/compare/v1.7.12...HEAD
+[1.7.12]: https://github.com/nengfeng/lnmp/compare/v1.7.11...v1.7.12
 [1.7.8]: https://github.com/nengfeng/lnmp/compare/v1.7.7...v1.7.8
 [1.7.7]: https://github.com/nengfeng/lnmp/compare/v1.7.6...v1.7.7
 [1.7.6]: https://github.com/nengfeng/lnmp/compare/v1.7.5...v1.7.6
