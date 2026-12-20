@@ -1431,6 +1431,13 @@ grep -q 'upgrade_failed=1' "$ROOT/upgrade.sh" \
   && ok "upgrade.sh records component failures" \
   || ko "upgrade.sh does not record component failures"
 
+echo "== web-build helpers (include/web-build.sh) =="
+if bash "$ROOT/tools/test_web_build.sh"; then
+  ok "web-build helper tests passed"
+else
+  ko "web-build helper tests failed"
+fi
+
 echo ""
 echo "Offline tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && { echo "ALL PASS"; exit 0; } || { echo "FAILURES"; exit 1; }

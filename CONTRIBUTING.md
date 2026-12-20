@@ -35,7 +35,7 @@ container by CI; a local machine is where you run the fast checks below.
 These four commands are the merge gate. All must be clean.
 
 ```bash
-# 1. syntax + project-specific anti-regression rules (12 checks)
+# 1. syntax + project-specific anti-regression rules (14 checks)
 bash tools/lint/static_checks.sh
 
 # 2. offline logic tests (no network, no root needed)
@@ -123,10 +123,12 @@ install.sh / upgrade.sh / uninstall.sh   entry scripts (arg parsing, menus)
 include/common.sh                        shared abstraction layer (svc, download, escaping)
 include/db-common.sh                     MySQL + MariaDB via one install_db_common
 include/php-common.sh                    PHP build/ini/fpm/service
+include/web-build.sh                     shared LuaJIT/Lua/brotli build helpers
 include/upgrade_*.sh                     one upgrade chain per component
 tools/lint/static_checks.sh              project-specific anti-regression rules
 tools/lint/os_gate_checks.sh             supported-release policy gate
-tools/test_offline.sh                    offline logic tests
+tools/test_offline.sh                    offline logic tests (main entry point)
+tools/test_web_build.sh                  web-build helper unit tests
 tools/container/                         systemd image + smoke/upgrade harnesses
 versions.txt                             single source of truth for component versions
 ```

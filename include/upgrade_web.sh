@@ -3,6 +3,7 @@
 # BLOG:  https://github.com/nengfeng/lnmp
 
 . include/common.sh
+. include/web-build.sh
 
 # Rewrite the --with-ld-opt value in a configure-args string.
 # ld-opt values may contain spaces (e.g. "-L/usr/local/lib -Wl,-u,pcre_version"),
@@ -179,33 +180,11 @@ Upgrade_Nginx() {
         download_openssl
         src_url="https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${pcre_ver}/pcre2-${pcre_ver}.tar.gz" && Download_src
         src_url="https://github.com/openresty/lua-nginx-module/archive/refs/tags/v${lua_nginx_module_ver}.tar.gz" && Download_src "lua-nginx-module-${lua_nginx_module_ver}.tar.gz"
-        src_url="https://github.com/openresty/luajit2/archive/refs/tags/v${luajit2_ver}.tar.gz" && Download_src "luajit2-${luajit2_ver}.tar.gz"
-        src_url="https://github.com/openresty/lua-resty-core/archive/refs/tags/v${lua_resty_core_ver}.tar.gz" && Download_src "lua-resty-core-${lua_resty_core_ver}.tar.gz"
-        src_url="https://github.com/openresty/lua-resty-lrucache/archive/refs/tags/v${lua_resty_lrucache_ver}.tar.gz" && Download_src "lua-resty-lrucache-${lua_resty_lrucache_ver}.tar.gz"
-        src_url="https://github.com/openresty/lua-cjson/archive/refs/tags/${lua_cjson_ver}.tar.gz" && Download_src "lua-cjson-${lua_cjson_ver}.tar.gz"
-        src_url="https://github.com/google/ngx_brotli/archive/refs/heads/master.tar.gz" && Download_src "ngx_brotli-master.tar.gz"
-        src_url="https://github.com/google/brotli/archive/refs/tags/v${brotli_ver}.tar.gz" && Download_src "brotli-${brotli_ver}.tar.gz"
         # Guard every extraction/move: any step failing means a later configure
         # dies with a confusing "directory not found" instead of a clear cause.
         tar xzf openssl-${openssl_ver}.tar.gz       || { fail_msg "Nginx upgrade (extract openssl)"; }
         tar xzf pcre2-${pcre_ver}.tar.gz             || { fail_msg "Nginx upgrade (extract pcre2)"; }
         tar xzf "lua-nginx-module-${lua_nginx_module_ver}.tar.gz" || { fail_msg "Nginx upgrade (extract lua-nginx-module)"; }
-        tar xzf "lua-resty-core-${lua_resty_core_ver}.tar.gz"   || { fail_msg "Nginx upgrade (extract lua-resty-core)"; }
-        tar xzf "lua-resty-lrucache-${lua_resty_lrucache_ver}.tar.gz" || { fail_msg "Nginx upgrade (extract lua-resty-lrucache)"; }
-        tar xzf "lua-cjson-${lua_cjson_ver}.tar.gz" || { fail_msg "Nginx upgrade (extract lua-cjson)"; }
-        tar xzf "ngx_brotli-master.tar.gz"          || { fail_msg "Nginx upgrade (extract ngx_brotli)"; }
-        rm -rf ngx_brotli
-        # GitHub master archives unpack to 'ngx_brotli-master'; if the repo
-        # renames, re-pack to the fixed name configure expects.
-        if [ -d ngx_brotli-master ]; then
-          mv ngx_brotli-master ngx_brotli || { fail_msg "Nginx upgrade (repack ngx_brotli)"; }
-        elif [ ! -d ngx_brotli ]; then
-          fail_msg "Nginx upgrade (ngx_brotli directory not found)"
-        fi
-        tar xzf "brotli-${brotli_ver}.tar.gz"       || { fail_msg "Nginx upgrade (extract brotli)"; }
-        rm -rf ngx_brotli/deps/brotli
-        mkdir -p ngx_brotli/deps
-        mv brotli-${brotli_ver} ngx_brotli/deps/brotli || { fail_msg "Nginx upgrade (install brotli into ngx_brotli/deps)"; }
         echo "Download [${CMSG}nginx-${NEW_nginx_ver}.tar.gz${CEND}] successfully! "
         break
       else
@@ -251,85 +230,20 @@ Upgrade_Nginx() {
     # lua-resty-core and lua-resty-lrucache are Lua libraries, not Nginx modules
     # They are installed separately below via make install
 
-    # Build LuaJIT if not present or outdated
-    # Guarded: an unchecked build failure here leaves a half-working Lua
-    # stack that only fails later at nginx startup / module load.
-    local luajit_reason=""
-    luajit_reason=$(_lib_rebuild_reason "${luajit2_ver}" "/usr/local/lib/libluajit-5.1.so" _luajit2_installed_ver)
-    if [ ! -e "/usr/local/lib/libluajit-5.1.so" ] || [ -n "${luajit_reason}" ]; then
-      if [ -n "${luajit_reason}" ]; then
-        echo "${CWARNING}LuaJIT rebuild required (${luajit_reason}); rebuilding...${CEND}"
-      fi
-      src_url="https://github.com/openresty/luajit2/archive/refs/tags/v${luajit2_ver}.tar.gz" && Download_src "luajit2-${luajit2_ver}.tar.gz"
-      tar xzf "luajit2-${luajit2_ver}.tar.gz" || { fail_msg "Nginx upgrade (extract luajit2)"; }
-      pushd "luajit2-${luajit2_ver}"
-      make && make install || { fail_msg "LuaJIT build (luajit2)"; }
-      echo "${luajit2_ver}" > /usr/local/lib/.lnmp-luajit2.version
-      popd > /dev/null
-      rm -rf "luajit2-${luajit2_ver}"
-      ldconfig
-    fi
+    ensure_luajit y || { fail_msg "Nginx upgrade (LuaJIT)"; }
 
-    # Install lua-resty-core and lua-resty-lrucache (Lua libraries, not Nginx modules)
-    src_url="https://github.com/openresty/lua-resty-core/archive/refs/tags/v${lua_resty_core_ver}.tar.gz" && Download_src "lua-resty-core-${lua_resty_core_ver}.tar.gz"
-    tar xzf "lua-resty-core-${lua_resty_core_ver}.tar.gz" || { fail_msg "Nginx upgrade (extract lua-resty-core)"; }
-    pushd "lua-resty-core-${lua_resty_core_ver}"
-    make install LUA_LIB_DIR=/usr/local/lib/lua/5.1 || { fail_msg "Lua resty-core install"; }
-    echo "${lua_resty_core_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-resty-core.version
-    popd > /dev/null
-    if [ -f "/usr/local/lib/lua/5.1/resty/core.lua" ] && [ ! -e "/usr/local/lib/lua/5.1/resty/core/init.lua" ]; then
-        cp "/usr/local/lib/lua/5.1/resty/core.lua" "/usr/local/lib/lua/5.1/resty/core/init.lua"
-    fi
-    rm -rf "lua-resty-core-${lua_resty_core_ver}"
-
-    src_url="https://github.com/openresty/lua-resty-lrucache/archive/refs/tags/v${lua_resty_lrucache_ver}.tar.gz" && Download_src "lua-resty-lrucache-${lua_resty_lrucache_ver}.tar.gz"
-    tar xzf "lua-resty-lrucache-${lua_resty_lrucache_ver}.tar.gz" || { fail_msg "Nginx upgrade (extract lua-resty-lrucache)"; }
-    pushd "lua-resty-lrucache-${lua_resty_lrucache_ver}"
-    make install LUA_LIB_DIR=/usr/local/lib/lua/5.1 || { fail_msg "Lua resty-lrucache install"; }
-    echo "${lua_resty_lrucache_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-resty-lrucache.version
-    popd > /dev/null
-    rm -rf "lua-resty-lrucache-${lua_resty_lrucache_ver}"
-
-    # Build lua-cjson (Lua C module for JSON support)
-    local cjson_reason=""
-    cjson_reason=$(_lib_rebuild_reason "${lua_cjson_ver}" "/usr/local/lib/lua/5.1/cjson.so" _lua_cjson_installed_ver)
-    if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] || [ -n "${cjson_reason}" ]; then
-      if [ -n "${cjson_reason}" ]; then
-        echo "${CWARNING}lua-cjson rebuild required (${cjson_reason}); rebuilding...${CEND}"
-      fi
-      tar xzf "lua-cjson-${lua_cjson_ver}.tar.gz" || { fail_msg "Nginx upgrade (extract lua-cjson)"; }
-      pushd "lua-cjson-${lua_cjson_ver}"
-      sed -i 's@^LUA_INCLUDE_DIR.*@&/luajit-2.1@' Makefile
-      make -j"$(nproc)" && make install || { fail_msg "lua-cjson build"; }
-      [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] && { fail_msg "lua-cjson"; }
-      echo "${lua_cjson_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-cjson.version
-      popd > /dev/null
-      rm -rf "lua-cjson-${lua_cjson_ver}"
-    fi
+    ensure_lua_resty y || { fail_msg "Nginx upgrade (Lua libraries)"; }
+    ensure_lua_cjson y || { fail_msg "Nginx upgrade (lua-cjson)"; }
 
     tar xzf nginx-${NEW_nginx_ver}.tar.gz || { fail_msg "Nginx upgrade (extract nginx)"; }
     _ensure_lua_package_path "${nginx_install_dir}/conf/nginx.conf"
 
-    # Build brotli static library for ngx_brotli
-    if [ -d "ngx_brotli/deps/brotli" ]; then
-      pushd ngx_brotli/deps/brotli > /dev/null
-      mkdir -p out
-      pushd out > /dev/null
-      # Plain Release build (-O3, portable codegen); the former -march=native
-      # baked the build host's CPU features in and risked SIGILL after a VPS
-      # live migration onto older hardware. Same rationale as web-common.sh.
-      cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
-        -DCMAKE_INSTALL_PREFIX=./installed .. || { fail_msg "Nginx upgrade (brotli cmake configure)"; }
-      cmake --build . --config Release --target brotlienc || { fail_msg "Nginx upgrade (brotli build)"; }
-      popd > /dev/null
-      popd > /dev/null
-    fi
+    ensure_brotli y y || { fail_msg "Nginx upgrade (brotli)"; }
+    export_lua_env
 
     pushd nginx-${NEW_nginx_ver}
     make clean || true
     sed -i 's@CFLAGS="$CFLAGS -g"@#CFLAGS="$CFLAGS -g"@' auto/cc/gcc # close debug
-    export LUAJIT_LIB=/usr/local/lib
-    export LUAJIT_INC=/usr/local/include/luajit-2.1
     ./configure ${nginx_configure_args}
     # SC2119 is a false positive: compile_check's contract is
     # "[extra_make_args]" and it reads $1 only. Forwarding "$@" would split
@@ -397,25 +311,8 @@ Upgrade_Tengine() {
           { echo "${CFAILURE}tengine-${NEW_tengine_ver}.tar.gz is corrupted, re-downloading...${CEND}"; rm -f "tengine-${NEW_tengine_ver}.tar.gz"; wget -c https://tengine.taobao.org/download/tengine-${NEW_tengine_ver}.tar.gz > /dev/null 2>&1; }
         download_openssl
         src_url="https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${pcre_ver}/pcre2-${pcre_ver}.tar.gz" && Download_src
-        src_url="https://github.com/openresty/luajit2/archive/refs/tags/v${luajit2_ver}.tar.gz" && Download_src "luajit2-${luajit2_ver}.tar.gz"
-        src_url="https://github.com/openresty/lua-resty-core/archive/refs/tags/v${lua_resty_core_ver}.tar.gz" && Download_src "lua-resty-core-${lua_resty_core_ver}.tar.gz"
-        src_url="https://github.com/openresty/lua-resty-lrucache/archive/refs/tags/v${lua_resty_lrucache_ver}.tar.gz" && Download_src "lua-resty-lrucache-${lua_resty_lrucache_ver}.tar.gz"
-        src_url="https://github.com/openresty/lua-cjson/archive/refs/tags/${lua_cjson_ver}.tar.gz" && Download_src "lua-cjson-${lua_cjson_ver}.tar.gz"
-        src_url="https://github.com/google/ngx_brotli/archive/refs/heads/master.tar.gz" && Download_src "ngx_brotli-master.tar.gz"
-        src_url="https://github.com/google/brotli/archive/refs/tags/v${brotli_ver}.tar.gz" && Download_src "brotli-${brotli_ver}.tar.gz"
         tar xzf openssl-${openssl_ver}.tar.gz       || { fail_msg "Tengine upgrade (extract openssl)"; }
         tar xzf pcre2-${pcre_ver}.tar.gz             || { fail_msg "Tengine upgrade (extract pcre2)"; }
-        tar xzf "ngx_brotli-master.tar.gz"          || { fail_msg "Tengine upgrade (extract ngx_brotli)"; }
-        rm -rf ngx_brotli
-        if [ -d ngx_brotli-master ]; then
-          mv ngx_brotli-master ngx_brotli || { fail_msg "Tengine upgrade (repack ngx_brotli)"; }
-        elif [ ! -d ngx_brotli ]; then
-          fail_msg "Tengine upgrade (ngx_brotli directory not found)"
-        fi
-        tar xzf "brotli-${brotli_ver}.tar.gz"       || { fail_msg "Tengine upgrade (extract brotli)"; }
-        rm -rf ngx_brotli/deps/brotli
-        mkdir -p ngx_brotli/deps
-        mv brotli-${brotli_ver} ngx_brotli/deps/brotli || { fail_msg "Tengine upgrade (install brotli into ngx_brotli/deps)"; }
         echo "Download [${CMSG}tengine-${NEW_tengine_ver}.tar.gz${CEND}] successfully! "
         break
       else
@@ -465,80 +362,16 @@ Upgrade_Tengine() {
     # lua-resty-core and lua-resty-lrucache are Lua libraries, not Nginx modules
     # They are installed separately below via make install
 
-    # Build LuaJIT and install lua deps if not present or outdated
-    local luajit_reason=""
-    luajit_reason=$(_lib_rebuild_reason "${luajit2_ver}" "/usr/local/lib/libluajit-5.1.so" _luajit2_installed_ver)
-    if [ ! -e "/usr/local/lib/libluajit-5.1.so" ] || [ -n "${luajit_reason}" ]; then
-      if [ -n "${luajit_reason}" ]; then
-        echo "${CWARNING}LuaJIT rebuild required (${luajit_reason}); rebuilding...${CEND}"
-      fi
-      src_url="https://github.com/openresty/luajit2/archive/refs/tags/v${luajit2_ver}.tar.gz" && Download_src "luajit2-${luajit2_ver}.tar.gz"
-      tar xzf "luajit2-${luajit2_ver}.tar.gz" || { fail_msg "Tengine upgrade (extract luajit2)"; }
-      pushd "luajit2-${luajit2_ver}"
-      make && make install || { fail_msg "LuaJIT build (luajit2)"; }
-      echo "${luajit2_ver}" > /usr/local/lib/.lnmp-luajit2.version
-      popd > /dev/null
-      rm -rf "luajit2-${luajit2_ver}"
-      ldconfig
-    fi
-
-    src_url="https://github.com/openresty/lua-resty-core/archive/refs/tags/v${lua_resty_core_ver}.tar.gz" && Download_src "lua-resty-core-${lua_resty_core_ver}.tar.gz"
-    tar xzf "lua-resty-core-${lua_resty_core_ver}.tar.gz" || { fail_msg "Tengine upgrade (extract lua-resty-core)"; }
-    pushd "lua-resty-core-${lua_resty_core_ver}"
-    make install LUA_LIB_DIR=/usr/local/lib/lua/5.1 || { fail_msg "Lua resty-core install"; }
-    echo "${lua_resty_core_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-resty-core.version
-    popd > /dev/null
-    if [ -f "/usr/local/lib/lua/5.1/resty/core.lua" ] && [ ! -e "/usr/local/lib/lua/5.1/resty/core/init.lua" ]; then
-        cp "/usr/local/lib/lua/5.1/resty/core.lua" "/usr/local/lib/lua/5.1/resty/core/init.lua"
-    fi
-    rm -rf "lua-resty-core-${lua_resty_core_ver}"
-
-    src_url="https://github.com/openresty/lua-resty-lrucache/archive/refs/tags/v${lua_resty_lrucache_ver}.tar.gz" && Download_src "lua-resty-lrucache-${lua_resty_lrucache_ver}.tar.gz"
-    tar xzf "lua-resty-lrucache-${lua_resty_lrucache_ver}.tar.gz" || { fail_msg "Tengine upgrade (extract lua-resty-lrucache)"; }
-    pushd "lua-resty-lrucache-${lua_resty_lrucache_ver}"
-    make install LUA_LIB_DIR=/usr/local/lib/lua/5.1 || { fail_msg "Lua resty-lrucache install"; }
-    echo "${lua_resty_lrucache_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-resty-lrucache.version
-    popd > /dev/null
-    rm -rf "lua-resty-lrucache-${lua_resty_lrucache_ver}"
-
-    # Build lua-cjson (Lua C module for JSON support)
-    local cjson_reason=""
-    cjson_reason=$(_lib_rebuild_reason "${lua_cjson_ver}" "/usr/local/lib/lua/5.1/cjson.so" _lua_cjson_installed_ver)
-    if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] || [ -n "${cjson_reason}" ]; then
-      if [ -n "${cjson_reason}" ]; then
-        echo "${CWARNING}lua-cjson rebuild required (${cjson_reason}); rebuilding...${CEND}"
-      fi
-      tar xzf "lua-cjson-${lua_cjson_ver}.tar.gz" || { fail_msg "Tengine upgrade (extract lua-cjson)"; }
-      pushd "lua-cjson-${lua_cjson_ver}"
-      sed -i 's@^LUA_INCLUDE_DIR.*@&/luajit-2.1@' Makefile
-      make -j"$(nproc)" && make install || { fail_msg "lua-cjson build"; }
-      [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] && { fail_msg "lua-cjson"; }
-      echo "${lua_cjson_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-cjson.version
-      popd > /dev/null
-      rm -rf "lua-cjson-${lua_cjson_ver}"
-    fi
+    ensure_luajit y || { fail_msg "Tengine upgrade (LuaJIT)"; }
+    ensure_lua_resty y || { fail_msg "Tengine upgrade (Lua libraries)"; }
+    ensure_lua_cjson y || { fail_msg "Tengine upgrade (lua-cjson)"; }
 
     # Download lua-nginx-module for Tengine build
     src_url="https://github.com/openresty/lua-nginx-module/archive/refs/tags/v${lua_nginx_module_ver}.tar.gz" && Download_src "lua-nginx-module-${lua_nginx_module_ver}.tar.gz"
     tar xzf "lua-nginx-module-${lua_nginx_module_ver}.tar.gz" || { fail_msg "Tengine upgrade (extract lua-nginx-module)"; }
 
-    export LUAJIT_LIB=/usr/local/lib
-    export LUAJIT_INC=/usr/local/include/luajit-2.1
-
-    # Build brotli static library for ngx_brotli
-    if [ -d "ngx_brotli/deps/brotli" ]; then
-      pushd ngx_brotli/deps/brotli > /dev/null
-      mkdir -p out
-      pushd out > /dev/null
-      # Plain Release build (-O3, portable codegen); the former -march=native
-      # baked the build host's CPU features in and risked SIGILL after a VPS
-      # live migration onto older hardware. Same rationale as web-common.sh.
-      cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
-        -DCMAKE_INSTALL_PREFIX=./installed .. || { fail_msg "Tengine upgrade (brotli cmake configure)"; }
-      cmake --build . --config Release --target brotlienc || { fail_msg "Tengine upgrade (brotli build)"; }
-      popd > /dev/null
-      popd > /dev/null
-    fi
+    ensure_brotli y y || { fail_msg "Tengine upgrade (brotli)"; }
+    export_lua_env
 
     ./configure ${tengine_configure_args} || { fail_msg "Tengine upgrade (configure)"; }
     # See the nginx call above: compile_check reads $1 by design.
@@ -598,23 +431,8 @@ Upgrade_OpenResty() {
           { echo "${CFAILURE}openresty-${NEW_openresty_ver}.tar.gz is corrupted, re-downloading...${CEND}"; rm -f "openresty-${NEW_openresty_ver}.tar.gz"; wget -c https://openresty.org/download/openresty-${NEW_openresty_ver}.tar.gz > /dev/null 2>&1; }
         download_openssl
         src_url="https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${pcre_ver}/pcre2-${pcre_ver}.tar.gz" && Download_src
-        src_url="https://github.com/openresty/lua-cjson/archive/refs/tags/${lua_cjson_ver}.tar.gz" && Download_src "lua-cjson-${lua_cjson_ver}.tar.gz"
-        src_url="https://github.com/google/ngx_brotli/archive/refs/heads/master.tar.gz" && Download_src "ngx_brotli-master.tar.gz"
-        src_url="https://github.com/google/brotli/archive/refs/tags/v${brotli_ver}.tar.gz" && Download_src "brotli-${brotli_ver}.tar.gz"
         tar xzf openssl-${openssl_ver}.tar.gz       || { fail_msg "OpenResty upgrade (extract openssl)"; }
         tar xzf pcre2-${pcre_ver}.tar.gz             || { fail_msg "OpenResty upgrade (extract pcre2)"; }
-        tar xzf "lua-cjson-${lua_cjson_ver}.tar.gz" || { fail_msg "OpenResty upgrade (extract lua-cjson)"; }
-        tar xzf "ngx_brotli-master.tar.gz"          || { fail_msg "OpenResty upgrade (extract ngx_brotli)"; }
-        rm -rf ngx_brotli
-        if [ -d ngx_brotli-master ]; then
-          mv ngx_brotli-master ngx_brotli || { fail_msg "OpenResty upgrade (repack ngx_brotli)"; }
-        elif [ ! -d ngx_brotli ]; then
-          fail_msg "OpenResty upgrade (ngx_brotli directory not found)"
-        fi
-        tar xzf "brotli-${brotli_ver}.tar.gz"       || { fail_msg "OpenResty upgrade (extract brotli)"; }
-        rm -rf ngx_brotli/deps/brotli
-        mkdir -p ngx_brotli/deps
-        mv brotli-${brotli_ver} ngx_brotli/deps/brotli || { fail_msg "OpenResty upgrade (install brotli into ngx_brotli/deps)"; }
         echo "Download [${CMSG}openresty-${NEW_openresty_ver}.tar.gz${CEND}] successfully! "
         break
       else
@@ -635,37 +453,8 @@ Upgrade_OpenResty() {
     tar xzf openresty-${NEW_openresty_ver}.tar.gz || { fail_msg "OpenResty upgrade (extract openresty)"; }
     _ensure_lua_package_path "${openresty_install_dir}/nginx/conf/nginx.conf"
 
-    # Build brotli static library for ngx_brotli
-    if [ -d "ngx_brotli/deps/brotli" ]; then
-      pushd ngx_brotli/deps/brotli > /dev/null
-      mkdir -p out
-      pushd out > /dev/null
-      # Plain Release build (-O3, portable codegen); the former -march=native
-      # baked the build host's CPU features in and risked SIGILL after a VPS
-      # live migration onto older hardware. Same rationale as web-common.sh.
-      cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
-        -DCMAKE_INSTALL_PREFIX=./installed .. || { fail_msg "OpenResty upgrade (brotli cmake configure)"; }
-      cmake --build . --config Release --target brotlienc || { fail_msg "OpenResty upgrade (brotli build)"; }
-      popd > /dev/null
-      popd > /dev/null
-    fi
-
-    # Build lua-cjson (Lua C module for JSON support)
-    local cjson_reason=""
-    cjson_reason=$(_lib_rebuild_reason "${lua_cjson_ver}" "/usr/local/lib/lua/5.1/cjson.so" _lua_cjson_installed_ver)
-    if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] || [ -n "${cjson_reason}" ]; then
-      if [ -n "${cjson_reason}" ]; then
-        echo "${CWARNING}lua-cjson rebuild required (${cjson_reason}); rebuilding...${CEND}"
-      fi
-      tar xzf "lua-cjson-${lua_cjson_ver}.tar.gz" || { fail_msg "OpenResty upgrade (extract lua-cjson)"; }
-      pushd "lua-cjson-${lua_cjson_ver}"
-      sed -i 's@^LUA_INCLUDE_DIR.*@&/luajit-2.1@' Makefile
-      make -j"$(nproc)" && make install || { fail_msg "lua-cjson build"; }
-      [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] && { fail_msg "lua-cjson"; }
-      echo "${lua_cjson_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-cjson.version
-      popd > /dev/null
-      rm -rf "lua-cjson-${lua_cjson_ver}"
-    fi
+    ensure_brotli y y || { fail_msg "OpenResty upgrade (brotli)"; }
+    ensure_lua_cjson y || { fail_msg "OpenResty upgrade (lua-cjson)"; }
 
     pushd openresty-${NEW_openresty_ver}
     make clean || true

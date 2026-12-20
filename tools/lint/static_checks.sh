@@ -357,5 +357,33 @@ if [ "$deb_common" -eq 0 ] || [ "$ubu_common" -eq 0 ]; then
 fi
 [ "$unnec_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
+echo "== 14. web-build helpers stay shared, not copied [HARD] =="
+# Install and upgrade used to carry separate LuaJIT/Lua/brotli blocks. The
+# helpers in include/web-build.sh are the single implementation; a regression
+# that copies the blocks back would silently diverge again.
+web_ok=1
+for f in include/web-common.sh include/upgrade_web.sh; do
+  grep -q '^[[:space:]]*\. include/web-build.sh' "$f" || {
+    echo "  $f does not source include/web-build.sh"
+    web_ok=0
+  }
+done
+for fn in ensure_luajit ensure_lua_resty ensure_lua_cjson ensure_brotli; do
+  grep -q "$fn" include/web-common.sh || {
+    echo "  include/web-common.sh does not use $fn"
+    web_ok=0
+  }
+  grep -q "$fn" include/upgrade_web.sh || {
+    echo "  include/upgrade_web.sh does not use $fn"
+    web_ok=0
+  }
+done
+if grep -qE 'luajit_reason|resty_core_reason|lrucache_reason|cjson_reason' include/web-common.sh include/upgrade_web.sh; then
+  echo "  duplicated Lua rebuild blocks are back:"
+  grep -nE 'luajit_reason|resty_core_reason|lrucache_reason|cjson_reason' include/web-common.sh include/upgrade_web.sh | sed 's/^/      /'
+  web_ok=0
+fi
+[ "$web_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
 echo ""
 [ "$FAIL" -eq 0 ] && { echo "STATIC CHECKS: PASS"; exit 0; } || { echo "STATIC CHECKS: FAIL"; exit 1; }

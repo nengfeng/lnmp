@@ -3,6 +3,8 @@
 # BLOG:  https://github.com/nengfeng/lnmp
 # Description: Common functions for Nginx/Tengine/OpenResty installation
 
+. include/web-build.sh
+
 # Generate proxy.conf
 # Usage: generate_proxy_conf install_dir
 generate_proxy_conf() {
@@ -163,114 +165,18 @@ install_web_server() {
   local src_name=${server_type}-${server_ver}
   local conf_dir=${install_dir}
 
-  # Build LuaJIT first (required by lua-nginx-module). Rebuild if either
-  # library or headers are missing (partial uninstall), or if the installed
-  # version differs from versions.txt.
-  local luajit_reason=""
-  luajit_reason=$(_lib_rebuild_reason "${luajit2_ver}" "/usr/local/lib/libluajit-5.1.so" _luajit2_installed_ver)
-  if [ ! -e "/usr/local/lib/libluajit-5.1.so" ] || [ ! -f "/usr/local/include/luajit-2.1/luajit.h" ] || [ -n "${luajit_reason}" ]; then
-    if [ -n "${luajit_reason}" ]; then
-      echo "${CWARNING}LuaJIT rebuild required (${luajit_reason}); rebuilding...${CEND}"
-    fi
-    _extract_tar "luajit2-${luajit2_ver}.tar.gz" "luajit2-${luajit2_ver}" || fail_msg "${server_type}"
-    pushd "luajit2-${luajit2_ver}" > /dev/null
-    make -j"$(nproc)" && make install || fail_msg "LuaJIT"
-    echo "${luajit2_ver}" > /usr/local/lib/.lnmp-luajit2.version
-    popd > /dev/null
-    rm -rf "luajit2-${luajit2_ver}"
-    ldconfig
-  fi
-  # Always export: lua-nginx-module auto-discovery only knows luajit-2.0 paths,
-  # without these env vars configure fails on luajit-2.1 when lib already exists
-  export LUAJIT_LIB=/usr/local/lib
-  export LUAJIT_INC=/usr/local/include/luajit-2.1
+  ensure_luajit || fail_msg "${server_type}"
 
   _extract_tar "pcre2-${pcre_ver}.tar.gz" || fail_msg "${server_type}"
   _extract_tar "${src_name}.tar.gz" || fail_msg "${server_type}"
   _extract_tar "openssl-${openssl_ver}.tar.gz" || fail_msg "${server_type}"
   _extract_tar "lua-nginx-module-${lua_nginx_module_ver}.tar.gz" || fail_msg "${server_type}"
 
-  # Install lua-resty-core (pure Lua library)
-  local resty_core_reason=""
-  resty_core_reason=$(_lib_rebuild_reason "${lua_resty_core_ver}" "/usr/local/lib/lua/5.1/resty/core.lua" _lua_resty_core_installed_ver)
-  if [ ! -e "/usr/local/lib/lua/5.1/resty/core.lua" ] || [ -n "${resty_core_reason}" ]; then
-    if [ -n "${resty_core_reason}" ]; then
-      echo "${CWARNING}lua-resty-core rebuild required (${resty_core_reason}); rebuilding...${CEND}"
-    fi
-    _extract_tar "lua-resty-core-${lua_resty_core_ver}.tar.gz" || fail_msg "${server_type}"
-    pushd "lua-resty-core-${lua_resty_core_ver}" > /dev/null
-    make install LUA_LIB_DIR=/usr/local/lib/lua/5.1 || fail_msg "lua-resty-core"
-    echo "${lua_resty_core_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-resty-core.version
-    popd > /dev/null
-    rm -rf "lua-resty-core-${lua_resty_core_ver}"
-  fi
-  # Create resty/core/init.lua so require("resty.core") works
-  # Lua require("resty.core") searches resty/core.so then resty/core/init.lua
-  if [ -f "/usr/local/lib/lua/5.1/resty/core.lua" ] && [ ! -e "/usr/local/lib/lua/5.1/resty/core/init.lua" ]; then
-    cp "/usr/local/lib/lua/5.1/resty/core.lua" "/usr/local/lib/lua/5.1/resty/core/init.lua"
-  fi
-  # Install lua-resty-lrucache (pure Lua library)
-  local lrucache_reason=""
-  lrucache_reason=$(_lib_rebuild_reason "${lua_resty_lrucache_ver}" "/usr/local/lib/lua/5.1/resty/lrucache.lua" _lua_resty_lrucache_installed_ver)
-  if [ ! -e "/usr/local/lib/lua/5.1/resty/lrucache.lua" ] || [ -n "${lrucache_reason}" ]; then
-    if [ -n "${lrucache_reason}" ]; then
-      echo "${CWARNING}lua-resty-lrucache rebuild required (${lrucache_reason}); rebuilding...${CEND}"
-    fi
-    _extract_tar "lua-resty-lrucache-${lua_resty_lrucache_ver}.tar.gz" || fail_msg "${server_type}"
-    pushd "lua-resty-lrucache-${lua_resty_lrucache_ver}" > /dev/null
-    make install LUA_LIB_DIR=/usr/local/lib/lua/5.1
-    echo "${lua_resty_lrucache_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-resty-lrucache.version
-    popd > /dev/null
-    rm -rf "lua-resty-lrucache-${lua_resty_lrucache_ver}"
-  fi
-  # Build lua-cjson (Lua C module for JSON support)
-  local cjson_reason=""
-  cjson_reason=$(_lib_rebuild_reason "${lua_cjson_ver}" "/usr/local/lib/lua/5.1/cjson.so" _lua_cjson_installed_ver)
-  if [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] || [ -n "${cjson_reason}" ]; then
-    if [ -n "${cjson_reason}" ]; then
-      echo "${CWARNING}lua-cjson rebuild required (${cjson_reason}); rebuilding...${CEND}"
-    fi
-    _extract_tar "lua-cjson-${lua_cjson_ver}.tar.gz" || fail_msg "${server_type}"
-    pushd "lua-cjson-${lua_cjson_ver}" > /dev/null
-    sed -i 's@^LUA_INCLUDE_DIR.*@&/luajit-2.1@' Makefile
-    make -j"$(nproc)" && make install
-    [ ! -e "/usr/local/lib/lua/5.1/cjson.so" ] && fail_msg "lua-cjson"
-    echo "${lua_cjson_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-cjson.version
-    popd > /dev/null
-    rm -rf "lua-cjson-${lua_cjson_ver}"
-  fi
-  # ngx_brotli: download, extract, build brotli static library
-  if [ ! -d "ngx_brotli" ]; then
-    if [ -f "ngx_brotli-master.tar.gz" ]; then
-      tar xzf ngx_brotli-master.tar.gz
-      rm -rf ngx_brotli
-      mv ngx_brotli-master ngx_brotli
-    fi
-    if [ -f "brotli-${brotli_ver}.tar.gz" ]; then
-      tar xzf brotli-${brotli_ver}.tar.gz
-      rm -rf ngx_brotli/deps/brotli
-      mkdir -p ngx_brotli/deps
-      mv brotli-${brotli_ver} ngx_brotli/deps/brotli
-    fi
-    if [ -d "ngx_brotli/deps/brotli" ]; then
-      pushd ngx_brotli/deps/brotli > /dev/null
-      mkdir -p out
-      pushd out > /dev/null
-      # Plain Release build (-O3, portable codegen). The former custom flags
-      # (-march=native -mtune=native) baked the build host's CPU features into
-      # the nginx binary: a VPS live-migrated onto older hardware then dies
-      # with SIGILL. Upstream's Release defaults are portable and within noise
-      # of the tuned build.
-      cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
-        -DCMAKE_INSTALL_PREFIX=./installed ..
-      # The brotli static library is required by --add-module=../ngx_brotli in the
-      # configure call below; failing here names the culprit instead of letting it
-      # surface as an unrelated nginx link error.
-      cmake --build . --config Release --target brotlienc || fail_msg "ngx_brotli"
-      popd > /dev/null
-      popd > /dev/null
-    fi
-  fi
+  ensure_lua_resty || fail_msg "${server_type}"
+  ensure_lua_cjson || fail_msg "${server_type}"
+
+  ensure_brotli || fail_msg "${server_type}"
+  export_lua_env
 
   pushd ${src_name} > /dev/null
   
@@ -283,10 +189,6 @@ install_web_server() {
   fi
   
   [ ! -d "${install_dir}" ] && mkdir -p ${install_dir}
-
-  # Set Lua package paths for lua-nginx-module
-  export LUA_PATH="/usr/local/lib/lua/5.1/?.lua;/usr/local/lib/lua/5.1/?/init.lua;/usr/local/share/lua/5.1/?.lua;/usr/local/share/lua/5.1/?/init.lua;;"
-  export LUA_CPATH="/usr/local/lib/lua/5.1/?.so;;"
 
   ./configure --prefix=${install_dir} --user=${run_user} --group=${run_group} \
     --with-http_stub_status_module --with-http_v2_module \
