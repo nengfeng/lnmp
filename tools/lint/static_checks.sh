@@ -385,5 +385,27 @@ if grep -qE 'luajit_reason|resty_core_reason|lrucache_reason|cjson_reason' inclu
 fi
 [ "$web_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
+echo "== 15. download/verify core stays shared, not copied [HARD] =="
+# include/download.sh and download_sources.sh used to carry separate pinned
+# address / accelerator / wget retry blocks. dc_transfer is the single
+# implementation; a copied block would diverge again.
+dc_ok=1
+for f in include/download.sh download_sources.sh; do
+  grep -q 'download_core.sh' "$f" || {
+    echo "  $f does not source include/download_core.sh"
+    dc_ok=0
+  }
+  grep -q 'dc_transfer' "$f" || {
+    echo "  $f does not use dc_transfer"
+    dc_ok=0
+  }
+done
+if grep -qE '_pinned_done|_prefer_pinned|gh_direct_speed_probe' include/download.sh download_sources.sh; then
+  echo "  duplicated pinned/accelerator download blocks are back:"
+  grep -nE '_pinned_done|_prefer_pinned|gh_direct_speed_probe' include/download.sh download_sources.sh | sed 's/^/      /'
+  dc_ok=0
+fi
+[ "$dc_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
 echo ""
 [ "$FAIL" -eq 0 ] && { echo "STATIC CHECKS: PASS"; exit 0; } || { echo "STATIC CHECKS: FAIL"; exit 1; }

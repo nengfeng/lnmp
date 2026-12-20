@@ -104,6 +104,11 @@ if [ -f "${SCRIPT_DIR}/include/pin_checksums.sh" ]; then
 else
   echo "Warning: ${SCRIPT_DIR}/include/pin_checksums.sh not found; the checksums pinned in the repository will NOT be used" >&2
 fi
+if [ -f "${SCRIPT_DIR}/include/download_core.sh" ]; then
+  . "${SCRIPT_DIR}/include/download_core.sh"
+else
+  echo "Warning: ${SCRIPT_DIR}/include/download_core.sh not found; download helpers are unavailable" >&2
+fi
 
 # 日志函数
 log() {
@@ -497,28 +502,6 @@ verify_checksum() {
 # ============================================
 # 下载文件
 # ============================================
-# Quick HEAD-like probe for mirror lag / missing files. wget exit 8 is an HTTP
-# error response (including 404). Without this, mirrors that do not yet have a
-# new release can consume many retries before fallback starts.
-url_available() {
-  local url=$1
-  wget -q --spider --timeout=15 --tries=1 "$url" 2>/dev/null
-  return $?
-}
-
-# Probe archive integrity after a successful download. A mirror or accelerator
-# can return 200 with an HTML error page that is non-empty; the size check
-# alone is not enough.
-_archive_integrity_ok() {
-  local file_name="$1"
-  case "${file_name}" in
-    *.tar.gz|*.tgz) command -v gzip  >/dev/null 2>&1 && gzip -t "${file_name}" 2>/dev/null ;;
-    *.tar.xz)       command -v xz    >/dev/null 2>&1 && xz -t "${file_name}" 2>/dev/null ;;
-    *.tar.bz2)      command -v bzip2 >/dev/null 2>&1 && bzip2 -t "${file_name}" 2>/dev/null ;;
-    *) return 0 ;;
-  esac
-}
-
 download_file() {
   local url=$1
   local filename=$2
@@ -530,51 +513,44 @@ download_file() {
 
   pushd "${SRC_DIR}" > /dev/null
 
-  # Fail fast only for HTTP error responses (wget exit >= 8, e.g. 404). Keep
-  # transient network/DNS/TLS probe failures (exit 4-7) on the normal wget
-  # retry path below, matching include/download.sh.
-  local probe_rc=0
-  if command -v wget >/dev/null 2>&1; then
-    url_available "$url" || probe_rc=$?
-  fi
-  if [ ${probe_rc} -ge 8 ]; then
-    log WARN "Source returned HTTP error (wget exit ${probe_rc}): ${url}"
-    popd > /dev/null
-    return 1
-  fi
-
-
   # 检查文件是否已存在
   if [ -f "${filename}" ]; then
-    local filesize=$(stat -c%s "${filename}" 2>/dev/null || echo "0")
-    if [ "$filesize" -gt 0 ]; then
+    local filesize
+    filesize=$(stat -c%s "${filename}" 2>/dev/null || echo "0")
+    if [ "${filesize}" -gt 0 ]; then
       log INFO "File already exists: ${filename} (${filesize} bytes)"
 
       # 完整性探测：上次中断留下的截断文件不能当作完整缓存
-      local probe_failed=n
-      case "${filename}" in
-        *.tar.gz|*.tgz)   command -v gzip  >/dev/null 2>&1 && ! gzip  -t "${filename}" 2>/dev/null && probe_failed=y ;;
-        *.tar.xz)         command -v xz    >/dev/null 2>&1 && ! xz    -t "${filename}" 2>/dev/null && probe_failed=y ;;
-        *.tar.bz2)        command -v bzip2 >/dev/null 2>&1 && ! bzip2 -t "${filename}" 2>/dev/null && probe_failed=y ;;
-      esac
-      if [[ "${probe_failed}" == y ]]; then
+      if ! dc_archive_integrity_ok "${filename}"; then
         log WARN "Existing file is corrupted (truncated?), re-downloading: ${filename}"
         rm -f "${filename}" "${filename}.part"
       else
         rm -f "${filename}.part"
 
-      # 如果有校验码，验证已存在的文件
-      if [[ -n "$checksum_url" ]] && [ -n "$checksum_type" ] && [[ "$VERIFY_CHECKSUM" == "yes" ]]; then
-        local checksum_file="${filename}.${checksum_type}"
-        if [ ! -f "$checksum_file" ]; then
-          if download_checksum "$checksum_url" "$checksum_type" "$filename"; then
-            if verify_checksum "$filename" "$checksum_file" "$checksum_type" "$filename"; then
-              log INFO "Existing file verified successfully"
-            else
-              log WARN "Existing file failed verification, re-downloading..."
+        # 如果有校验码，验证已存在的文件
+        if [ -n "${checksum_url}" ] && [ -n "${checksum_type}" ] && [ "${VERIFY_CHECKSUM}" = "yes" ]; then
+          local checksum_file="${filename}.${checksum_type}"
+          if [ ! -f "${checksum_file}" ]; then
+            if download_checksum "$checksum_url" "$checksum_type" "$filename"; then
+              if verify_checksum "$filename" "$checksum_file" "$checksum_type" "$filename"; then
+                log INFO "Existing file verified successfully"
+              else
+                log WARN "Existing file failed verification, re-downloading..."
+                rm -f "$filename" "$checksum_file"
+                if download_file "$url" "$filename" "$checksum_url" "$checksum_type"; then
+                  popd > /dev/null
+                  return 0
+                else
+                  popd > /dev/null
+                  return 1
+                fi
+              fi
+            fi
+          else
+            # 校验码文件已在：校验失败则删掉重下
+            if ! verify_checksum "$filename" "$checksum_file" "$checksum_type" "$filename"; then
+              log WARN "Existing file failed checksum verification, re-downloading..."
               rm -f "$filename" "$checksum_file"
-              # Re-download (if-guard: a failure must not trip set -e and
-              # abort the whole script — only this component should fail)
               if download_file "$url" "$filename" "$checksum_url" "$checksum_type"; then
                 popd > /dev/null
                 return 0
@@ -584,246 +560,6 @@ download_file() {
               fi
             fi
           fi
-        else
-          # 校验码文件已在：校验失败则删掉重下（原来只告警就放行，坏文件会一路带进编译）
-          if ! verify_checksum "$filename" "$checksum_file" "$checksum_type" "$filename"; then
-            log WARN "Existing file failed checksum verification, re-downloading..."
-            rm -f "$filename" "$checksum_file"
-            # if-guard: a failure must not trip set -e and abort the whole
-            # script — only this component should fail
-            if download_file "$url" "$filename" "$checksum_url" "$checksum_type"; then
-              popd > /dev/null
-              return 0
-            else
-              popd > /dev/null
-              return 1
-            fi
-          fi
-        fi
-      fi
-
-      popd > /dev/null
-      return 0
-      fi
-    fi
-  fi
-  
-  log INFO "Downloading: ${url}"
-
-  # 下载到 .part 临时文件：最终文件名只会在完整下载后才出现；
-  # 失败时保留 .part 以便下次 -c 断点续传。
-  # 注意：无 pipefail 时 $? 是 tee 的退出码，必须用 PIPESTATUS[0]
-  # 判定 wget 的真实退出码（tee 几乎总是成功，会吞掉下载错误）。
-  local part_file="${filename}.part"
-  # 还没有任何文件。0 曾在这里表示"不用下载"，而下面唯一的 wget 又用
-  # "! part 存在 && wget_rc != 0" 做闸门——非 GitHub 源根本不进固定 IP 分支，
-  # wget_rc 保持 0，于是 wget 一次都没被调用，脚本却报 "wget exit code: 0"。
-  # 现在改回它本来的含义：wget 的退出码，未执行为 0 但不再参与"要不要下载"。
-  local wget_rc=0
-
-  # 境外还是境内，决定谁先走。
-  #
-  # 境内：GitHub 域名可能被污染、单流被限速，固定 IP/加速器值得先上；
-  # 境外：GitHub 直连通常又快又稳，先绕路只会多花解析和探测的时间，
-  #       万一主机在代理后面还多一层不确定。所以境外先走普通下载，
-  #       固定 IP 只在直连失败后当救援用。
-  local _prefer_pinned="n"
-  if command -v gh_direct_preferred >/dev/null 2>&1 && gh_direct_preferred; then
-    _prefer_pinned="y"
-  fi
-
-  # 境内首选：固定未被污染的 IP 直连 GitHub（并行分块）。
-  #
-  # 先测速，再决定用固定 IP 直连还是加速器。
-  #
-  # 测的是固定 IP 路径的并行吞吐，不是单流速度：境内的限速是按流算的，
-  # 单流 22 KB/s 而八路并行能到 176 KB/s，用单流数字做闸门会把快的那条路
-  # 误判成慢的，然后把能直连的机会白白让出去。
-  #
-  # 这不改变信任模型：校验和优先用仓库里钉死的期望值（component_checksums.txt），
-  # 走加速器时校验和仍然从 GitHub 取——固定 IP + TLS 证书验证，两边不同源，
-  # 循环校验不会出现。加速器只负责搬运字节。
-  if [ "${_prefer_pinned}" = "y" ] \
-     && [[ "$url" == "https://github.com/"* || "$url" == "https://raw.githubusercontent.com/"* ]]; then
-    local _gh_pinned_speed _gh_accel_url _gh_accel_speed _gh_min_kbps _gh_min_speed
-    _gh_min_kbps="${GITHUB_SPEED_MIN_KBPS:-256}"
-    _gh_min_speed=$(( _gh_min_kbps * 1024 ))
-    _gh_pinned_speed=""
-    if command -v gh_direct_speed_probe >/dev/null 2>&1; then
-      _gh_pinned_speed=$(gh_direct_speed_probe "${url}" "${GH_DIRECT_SPEED_SAMPLE_BYTES:-524288}" "${GH_DIRECT_SPEED_TEST_SECONDS:-8}" || true)
-    fi
-    if [ -n "${GITHUB_ACCELERATOR_URL:-}" ] && [ -n "$_gh_pinned_speed" ] && [ "$_gh_pinned_speed" -lt "$_gh_min_speed" ]; then
-      # 每个加速器都测一遍，用最快的那个。加速器会下线，只配一个就是单点故障。
-      if command -v gh_fastest_accelerator >/dev/null 2>&1; then
-        # 速度随 URL 一起返回：调用方是命令替换（子 shell），子 shell 里设的
-        # 变量带不出来——父进程读到 0，就会以为加速器比直连还慢而拒绝切换。
-        local _gh_accel_info
-        _gh_accel_info=$(gh_fastest_accelerator "${url}" "${_gh_min_speed}" || true)
-        _gh_accel_url="${_gh_accel_info%% *}"
-        _gh_accel_speed="${_gh_accel_info##* }"
-        case "$_gh_accel_speed" in
-          ''|*[!0-9]*) _gh_accel_speed=0 ;;
-        esac
-      else
-        _gh_accel_url="${GITHUB_ACCELERATOR_URL%/}/${url}"
-        _gh_accel_speed=$(gh_url_speed "${_gh_accel_url}" "${GH_DIRECT_SPEED_SAMPLE_BYTES:-524288}" "${GH_DIRECT_SPEED_TEST_SECONDS:-8}" || true)
-      fi
-      # 只在加速器确实更快时才切换。切到更慢的那个只会更慢。
-      if [ -n "$_gh_accel_url" ] && [ "${_gh_accel_speed:-0}" -ge "$_gh_pinned_speed" ]; then
-        log WARN "Pinned path looks slow (${_gh_pinned_speed} B/s < ${_gh_min_speed} B/s); switching to accelerator (${_gh_accel_speed:-0} B/s): ${_gh_accel_url}"
-        url="${_gh_accel_url}"
-        # 记下这个包是加速器给的——后面校验和不能也来自加速器，
-        # 否则 SHA256 就是拿它自己跟它自己比，被篡改的包一样能过。
-        GH_TARBALL_SOURCE="accelerator"
-      elif [ -n "$_gh_accel_url" ]; then
-        log INFO "Pinned path is slow (${_gh_pinned_speed} B/s) but the accelerator is slower still (${_gh_accel_speed:-0} B/s); staying on the pinned path"
-      fi
-    fi
-
-    # 固定 IP 直连（并行分块）。只有上面没有把来源换成加速器时才走这里。
-    if [[ "${url}" == "https://github.com/"* || "${url}" == "https://raw.githubusercontent.com/"* ]]; then
-      if gh_direct_download "${url}" "${part_file}"; then
-        log INFO "Fetched through a pinned address (no poisoned DNS involved)"
-        wget_rc=0
-      else
-        rm -f "${part_file}"
-        wget_rc=1
-      fi
-    fi
-  fi
-
-  # 是否还需要走 wget，只看文件在不在：固定 IP 已经拿到时 part 非空，跳过；
-  # 其余情况（包括非 GitHub 源，固定 IP 分支根本没进）一律交给 wget。
-  # 不能再用 wget_rc 当闸门：它的初始值 0 会让这条唯一的通用下载路径
-  # 在非 GitHub 源上被整段跳过。
-  if [ ! -s "${part_file}" ]; then
-    wget --progress=bar:force -c "${url}" -O "${part_file}" 2>&1 | tee -a "${LOG_FILE}"
-    wget_rc=${PIPESTATUS[0]}
-  fi
-
-  # 8: wget 的 HTTP 错误；22: curl 的 HTTP 错误。两者都表示这个地址没有
-  # 那个文件，重试没有意义。
-  if [ ${wget_rc} -eq 8 ] || [ ${wget_rc} -eq 22 ]; then
-    log WARN "Download source returned HTTP error; skipping retries: ${url}"
-    [ -f "${part_file}" ] && [ ! -s "${part_file}" ] && rm -f "${part_file}"
-    popd > /dev/null
-    return 1
-  fi
-
-  # 境外救援：直连失败（DNS 被污染、代理异常）时，再试一次固定 IP。
-  # 境内不会走到这里——那边固定 IP 本来就是首选，上面已经试过。
-  if [ ${wget_rc} -ne 0 ] && [ "$_prefer_pinned" != "y" ] \
-     && [[ "$url" == "https://github.com/"* || "$url" == "https://raw.githubusercontent.com/"* ]] \
-     && command -v gh_direct_download >/dev/null 2>&1; then
-    log WARN "Direct download failed; retrying through a pinned address: ${url}"
-    if gh_direct_download "${url}" "${part_file}"; then
-      log INFO "Fetched through a pinned address (direct path failed)"
-      wget_rc=0
-    else
-      rm -f "${part_file}"
-    fi
-  fi
-  if [ ${wget_rc} -eq 0 ] && [ -s "${part_file}" ]; then
-    mv -f "${part_file}" "${filename}"
-    if [ -f "${filename}" ]; then
-      local filesize=$(stat -c%s "${filename}" 2>/dev/null || echo "0")
-      if [ "$filesize" -gt 0 ]; then
-        log INFO "Downloaded: ${filename} (${filesize} bytes)"
-
-        # 下载并验证校验码
-        # Reject downloads that are not valid archives even when the server
-        # returned 200. Without this, HTML error pages from mirrors/accelerators
-        # can be accepted as long as the byte size looks plausible.
-        if ! _archive_integrity_ok "${filename}"; then
-          log WARN "Downloaded file failed integrity probe (server may have returned an error page): ${filename}"
-          rm -f "${filename}"
-          popd > /dev/null
-          return 1
-        fi
-
-        if [[ -n "$checksum_url" ]] && [ -n "$checksum_type" ] && [[ "$VERIFY_CHECKSUM" == "yes" ]]; then
-          local checksum_ok=0
-          local pinned_sum
-          pinned_sum=$(gh_pinned_checksum "$filename" 2>/dev/null || true)
-          if [ -n "$pinned_sum" ]; then
-            # 仓库里钉住了这个文件的期望值——用它，网络只负责取字节。
-            # 期望值因此不依赖任何网络源，加速器无法同时提供包和校验和。
-            local actual_sum
-            actual_sum=$(sha256sum "$filename" | awk '{print $1}')
-            if [ "$actual_sum" = "$pinned_sum" ]; then
-              log INFO "Verified against the checksum pinned in the repository"
-              checksum_ok=1
-            else
-              log ERROR "Checksum does not match the value pinned in the repository"
-              log ERROR "  expected: ${pinned_sum}"
-              log ERROR "  actual:   ${actual_sum}"
-              log ERROR "  if the version moved, refresh the pin with update_checksums.sh"
-              rm -f "$filename" "${filename}.${checksum_type}"
-              popd > /dev/null
-              return 1
-            fi
-          fi
-          if [ "$checksum_ok" -eq 0 ] && download_checksum "$checksum_url" "$checksum_type" "$filename"; then
-            # 包和校验和都来自同一个加速器时，这个 SHA256 是拿它自己跟它自己比，
-            # 被篡改的包一样能通过——那就等于没有校验。
-            #
-            # 这个判断必须在"校验通过"之前做。同源的时候校验**恰恰是**通过的，
-            # 所以把它挂在"校验失败"之后的那条路径上永远也不会触发：之前这条
-            # 拒绝逻辑写在了 checksum_ok -eq 0 的后面，而循环校验通过时
-            # checksum_ok 正好是 1。
-            if [ "${GH_TARBALL_SOURCE:-github}" = "accelerator" ] \
-               && [ "${GH_CHECKSUM_SOURCE:-github}" = "accelerator" ]; then
-              log ERROR "Refusing a checksum that came from the same accelerator as the tarball: it verifies nothing"
-              rm -f "$filename" "${filename}.${checksum_type}"
-              popd > /dev/null
-              return 1
-            fi
-            if verify_checksum "$filename" "${filename}.${checksum_type}" "$checksum_type" "$filename"; then
-              checksum_ok=1
-            else
-              log ERROR "Checksum verification failed, removing corrupted file"
-              rm -f "$filename" "${filename}.${checksum_type}"
-              popd > /dev/null
-              return 1
-            fi
-          fi
-
-          # 第二道同样的防线。上面那道在"校验通过"之前判，这一道在之后；
-          # 两者同源的情况在上面已经被拒了，这里只是不再依赖那一个判断。
-          if [ "$checksum_ok" -eq 0 ] && [ "${GH_TARBALL_SOURCE:-github}" = "accelerator" ] \
-             && [ "${GH_CHECKSUM_SOURCE:-github}" = "accelerator" ]; then
-            log ERROR "Refusing a checksum that came from the same accelerator as the tarball: it verifies nothing"
-            rm -f "$filename" "${filename}.${checksum_type}"
-            popd > /dev/null
-            return 1
-          fi
-
-          if [ "$checksum_ok" -eq 0 ] && [[ "${url}" == "https://github.com/"* ]] && [[ -n "${GITHUB_ACCELERATOR_URL}" ]]; then
-            local accelerator_checksum="${GITHUB_ACCELERATOR_URL%/}/${checksum_url}"
-            log WARN "Official checksum unavailable, trying accelerator: ${accelerator_checksum}"
-            if download_checksum "$accelerator_checksum" "$checksum_type" "$filename"; then
-              if [ "${GH_TARBALL_SOURCE:-github}" = "accelerator" ]; then
-                log ERROR "Refusing a checksum that came from the same accelerator as the tarball: it verifies nothing"
-                rm -f "$filename" "${filename}.${checksum_type}"
-                popd > /dev/null
-                return 1
-              fi
-              if ! verify_checksum "$filename" "${filename}.${checksum_type}" "$checksum_type" "$filename"; then
-                log ERROR "Checksum verification failed, removing corrupted file"
-                rm -f "$filename" "${filename}.${checksum_type}"
-                popd > /dev/null
-                return 1
-              fi
-              checksum_ok=1
-            fi
-          fi
-
-          if [ "$checksum_ok" -eq 0 ]; then
-            log ERROR "Could not download checksum file, treating as verification failure"
-            rm -f "$filename"
-            popd > /dev/null
-            return 1
-          fi
         fi
 
         popd > /dev/null
@@ -832,17 +568,112 @@ download_file() {
     fi
   fi
 
-  if [ -s "${part_file}" ]; then
-    log ERROR "Failed to download: ${url} (partial data kept for resume; wget exit code: ${wget_rc})"
-  else
-    log ERROR "Failed to download: ${url} (no data received; wget exit code: ${wget_rc})"
+  log INFO "Downloading: ${url}"
+
+  local part_file="${filename}.part"
+  local rc=0
+  dc_transfer "${url}" "${part_file}" "${LOG_FILE}" 1 || rc=$?
+
+  if [ "${rc}" -eq 8 ]; then
+    log WARN "Download source returned HTTP error; skipping retries: ${url}"
+    rm -f "${part_file}"
+    popd > /dev/null
+    return 1
   fi
-  # 清理空的 .part 文件；非空则保留供断点续传
-  [ -f "${part_file}" ] && [ ! -s "${part_file}" ] && rm -f "${part_file}"
-  # 清理可能存在的空文件
-  [ -f "${filename}" ] && [ ! -s "${filename}" ] && rm -f "${filename}"
+  if [ "${rc}" -ne 0 ] || [ ! -s "${part_file}" ]; then
+    log ERROR "Failed to download: ${url} (wget exit code: ${rc})"
+    [ -f "${part_file}" ] && [ ! -s "${part_file}" ] && rm -f "${part_file}"
+    [ -f "${filename}" ] && [ ! -s "${filename}" ] && rm -f "${filename}"
+    popd > /dev/null
+    return 1
+  fi
+
+  mv -f "${part_file}" "${filename}"
+  log INFO "Downloaded: ${filename} ($(stat -c%s "${filename}" 2>/dev/null || echo 0) bytes)"
+
+  if ! dc_archive_integrity_ok "${filename}"; then
+    log WARN "Downloaded file failed integrity probe (server may have returned an error page): ${filename}"
+    rm -f "${filename}"
+    popd > /dev/null
+    return 1
+  fi
+
+  if [ -n "${checksum_url}" ] && [ -n "${checksum_type}" ] && [ "${VERIFY_CHECKSUM}" = "yes" ]; then
+    local checksum_ok=0
+    local pinned_sum
+    pinned_sum=$(gh_pinned_checksum "$filename" 2>/dev/null || true)
+    if [ -n "$pinned_sum" ]; then
+      local actual_sum
+      actual_sum=$(sha256sum "$filename" | awk '{print $1}')
+      if [ "$actual_sum" = "$pinned_sum" ]; then
+        log INFO "Verified against the checksum pinned in the repository"
+        checksum_ok=1
+      else
+        log ERROR "Checksum does not match the value pinned in the repository"
+        log ERROR "  expected: ${pinned_sum}"
+        log ERROR "  actual:   ${actual_sum}"
+        log ERROR "  if the version moved, refresh the pin with update_checksums.sh"
+        rm -f "$filename" "${filename}.${checksum_type}"
+        popd > /dev/null
+        return 1
+      fi
+    fi
+    if [ "$checksum_ok" -eq 0 ] && download_checksum "$checksum_url" "$checksum_type" "$filename"; then
+      if [ "${GH_TARBALL_SOURCE:-github}" = "accelerator" ] \
+         && [ "${GH_CHECKSUM_SOURCE:-github}" = "accelerator" ]; then
+        log ERROR "Refusing a checksum that came from the same accelerator as the tarball: it verifies nothing"
+        rm -f "$filename" "${filename}.${checksum_type}"
+        popd > /dev/null
+        return 1
+      fi
+      if verify_checksum "$filename" "${filename}.${checksum_type}" "$checksum_type" "$filename"; then
+        checksum_ok=1
+      else
+        log ERROR "Checksum verification failed, removing corrupted file"
+        rm -f "$filename" "${filename}.${checksum_type}"
+        popd > /dev/null
+        return 1
+      fi
+    fi
+
+    if [ "$checksum_ok" -eq 0 ] && [ "${GH_TARBALL_SOURCE:-github}" = "accelerator" ] \
+       && [ "${GH_CHECKSUM_SOURCE:-github}" = "accelerator" ]; then
+      log ERROR "Refusing a checksum that came from the same accelerator as the tarball: it verifies nothing"
+      rm -f "$filename" "${filename}.${checksum_type}"
+      popd > /dev/null
+      return 1
+    fi
+
+    if [ "$checksum_ok" -eq 0 ] && [[ "$url" == "https://github.com/"* ]] && [[ -n "${GITHUB_ACCELERATOR_URL}" ]]; then
+      local accelerator_checksum="${GITHUB_ACCELERATOR_URL%/}/${checksum_url}"
+      log WARN "Official checksum unavailable, trying accelerator: ${accelerator_checksum}"
+      if download_checksum "$accelerator_checksum" "$checksum_type" "$filename"; then
+        if [ "${GH_TARBALL_SOURCE:-github}" = "accelerator" ]; then
+          log ERROR "Refusing a checksum that came from the same accelerator as the tarball: it verifies nothing"
+          rm -f "$filename" "${filename}.${checksum_type}"
+          popd > /dev/null
+          return 1
+        fi
+        if ! verify_checksum "$filename" "${filename}.${checksum_type}" "$checksum_type" "$filename"; then
+          log ERROR "Checksum verification failed, removing corrupted file"
+          rm -f "$filename" "${filename}.${checksum_type}"
+          popd > /dev/null
+          return 1
+        fi
+        checksum_ok=1
+      fi
+    fi
+
+    if [ "$checksum_ok" -eq 0 ]; then
+      log ERROR "Could not download checksum file, treating as verification failure"
+      rm -f "$filename"
+      popd > /dev/null
+      return 1
+    fi
+  fi
+
   popd > /dev/null
-  return 1
+  return 0
 }
 
 # ============================================

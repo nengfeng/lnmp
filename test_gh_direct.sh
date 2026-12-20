@@ -224,12 +224,13 @@ fi
 # --------------------------------------------------------------------------
 echo
 echo "Pinned checksum lookup:"
+pinned_file=$(awk 'NR==1{print $2}' "${current_dir}/component_checksums.txt")
 cp "${current_dir}/component_checksums.txt" "${tmp}/"
 (
   cd "${tmp}"
   # Deliberately sourced from a relative path in a different directory.
   . "${current_dir}/include/pin_checksums.sh"
-  sum=$(gh_pinned_checksum "openssl-3.5.9.tar.gz" || true)
+  sum=$(gh_pinned_checksum "${pinned_file}" || true)
   if [ -n "$sum" ]; then
     echo "  ok    the pinned checksum is found from another directory"
   else

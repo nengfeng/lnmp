@@ -1438,6 +1438,13 @@ else
   ko "web-build helper tests failed"
 fi
 
+echo "== download core helpers (include/download_core.sh) =="
+if bash "$ROOT/tools/test_download_core.sh"; then
+  ok "download-core helper tests passed"
+else
+  ko "download-core helper tests failed"
+fi
+
 echo ""
 echo "Offline tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && { echo "ALL PASS"; exit 0; } || { echo "FAILURES"; exit 1; }
