@@ -734,278 +734,145 @@ config_my_cnf_memory() {
   fi
 }
 
-# Generate my.cnf for MySQL 8.x
-# Usage: generate_my_cnf_mysql8 install_dir data_dir
-generate_my_cnf_mysql8() {
-  local install_dir=$1
-  local data_dir=$2
-  
-  cat > /etc/my.cnf << EOF
-[client]
-port = 3306
-socket = /tmp/mysql.sock
-default-character-set = utf8mb4
+# Generate my.cnf for MySQL/MariaDB.
+# The common body lives once; engine-specific lines are selected by a case.
+# LNMP_MY_CNF_TARGET overrides the output path for offline tests.
+generate_my_cnf() {
+  local engine=$1 install_dir=$2 data_dir=$3
+  local client_mysql_section="" auth_plugin_line="" collation_line=""
+  local query_cache_lines="" binlog_format_line="" binlog_expire_lines=""
+  local explicit_timestamp_line="" default_storage_comment=""
+  local innodb_thread_line="" innodb_log_lines=""
 
-[mysql]
-prompt="MySQL [\\d]> "
-no-auto-rehash
-
-[mysqld]
-port = 3306
-socket = /tmp/mysql.sock
-
-basedir = ${install_dir}
-datadir = ${data_dir}
-pid-file = ${data_dir}/mysql.pid
-user = mysql
-bind-address = 127.0.0.1
-server-id = 1
-
-init-connect = 'SET NAMES utf8mb4'
-character-set-server = utf8mb4
-collation-server = utf8mb4_0900_ai_ci
-
-skip-name-resolve
-local_infile = 0
-#skip-networking
-back_log = 150
-
-max_connections = 100
-max_connect_errors = 100
-open_files_limit = 65535
-table_open_cache = 400
-max_allowed_packet = 32M
-binlog_cache_size = 1M
-max_heap_table_size = 16M
-tmp_table_size = 16M
-
-read_buffer_size = 128K
-read_rnd_buffer_size = 256K
-sort_buffer_size = 512K
-join_buffer_size = 512K
-key_buffer_size = 4M
-
-thread_cache_size = 8
-
-ft_min_word_len = 4
-
-log_bin = mysql-bin
-binlog_expire_logs_seconds = 604800
-
-log_error = ${data_dir}/mysql-error.log
-slow_query_log = 1
-long_query_time = 1
-slow_query_log_file = ${data_dir}/mysql-slow.log
-
-performance_schema = 0
-explicit_defaults_for_timestamp
-
-#lower_case_table_names = 1
-
-skip-external-locking
-
-default_storage_engine = InnoDB
-#default-storage-engine = MyISAM
-innodb_file_per_table = 1
-innodb_open_files = 500
-innodb_buffer_pool_size = 64M
-innodb_write_io_threads = 4
-innodb_read_io_threads = 4
-innodb_thread_concurrency = 0
-innodb_purge_threads = 1
-innodb_flush_log_at_trx_commit = 2
-# Note: Value 2 may lose up to 1 second of data on crash. For production, use 1 for full ACID compliance.
-# This default will be adjusted by config_my_cnf_scenario() based on server_scenario setting
-innodb_log_buffer_size = 2M
-innodb_redo_log_capacity = 2G
-innodb_max_dirty_pages_pct = 75
-innodb_lock_wait_timeout = 120
-
-bulk_insert_buffer_size = 8M
-myisam_sort_buffer_size = 8M
-myisam_max_sort_file_size = 10G
-
-interactive_timeout = 1800
-wait_timeout = 1800
-
-[mysqldump]
-quick
-max_allowed_packet = 32M
-
-[myisamchk]
-key_buffer_size = 8M
-sort_buffer_size = 8M
-read_buffer = 4M
-write_buffer = 4M
-EOF
-}
-
-# Generate my.cnf for MySQL 8.0 (with binlog_format and log_file_size)
-# Usage: generate_my_cnf_mysql80 install_dir data_dir
-generate_my_cnf_mysql80() {
-  local install_dir=$1
-  local data_dir=$2
-  
-  cat > /etc/my.cnf << EOF
-[client]
-port = 3306
-socket = /tmp/mysql.sock
-default-character-set = utf8mb4
-
-[mysql]
-prompt="MySQL [\\d]> "
-no-auto-rehash
-
-[mysqld]
-port = 3306
-socket = /tmp/mysql.sock
-default_authentication_plugin = mysql_native_password
-
-basedir = ${install_dir}
-datadir = ${data_dir}
-pid-file = ${data_dir}/mysql.pid
-user = mysql
-bind-address = 127.0.0.1
-server-id = 1
-
-init-connect = 'SET NAMES utf8mb4'
-character-set-server = utf8mb4
-collation-server = utf8mb4_0900_ai_ci
-
-skip-name-resolve
-local_infile = 0
-#skip-networking
-back_log = 150
-
-max_connections = 100
-max_connect_errors = 100
-open_files_limit = 65535
-table_open_cache = 400
-max_allowed_packet = 32M
-binlog_cache_size = 1M
-max_heap_table_size = 16M
-tmp_table_size = 16M
-
-read_buffer_size = 128K
-read_rnd_buffer_size = 256K
-sort_buffer_size = 512K
-join_buffer_size = 512K
-key_buffer_size = 4M
-
-thread_cache_size = 8
-
-ft_min_word_len = 4
-
-log_bin = mysql-bin
-binlog_format = mixed
-binlog_expire_logs_seconds = 604800
-
-log_error = ${data_dir}/mysql-error.log
-slow_query_log = 1
-long_query_time = 1
-slow_query_log_file = ${data_dir}/mysql-slow.log
-
-performance_schema = 0
-explicit_defaults_for_timestamp
-
-#lower_case_table_names = 1
-
-skip-external-locking
-
-default_storage_engine = InnoDB
-#default-storage-engine = MyISAM
-innodb_file_per_table = 1
-innodb_open_files = 500
-innodb_buffer_pool_size = 64M
-innodb_write_io_threads = 4
-innodb_read_io_threads = 4
-innodb_thread_concurrency = 0
-innodb_purge_threads = 1
-innodb_flush_log_at_trx_commit = 2
-# Note: Value 2 may lose up to 1 second of data on crash. For production, use 1 for full ACID compliance.
-# This default will be adjusted by config_my_cnf_scenario() based on server_scenario setting
-innodb_log_buffer_size = 2M
-innodb_log_file_size = 32M
-innodb_log_files_in_group = 3
-innodb_max_dirty_pages_pct = 75
-innodb_lock_wait_timeout = 120
-
-bulk_insert_buffer_size = 8M
-myisam_sort_buffer_size = 8M
-myisam_max_sort_file_size = 10G
-
-interactive_timeout = 1800
-wait_timeout = 1800
-
-[mysqldump]
-quick
-max_allowed_packet = 32M
-
-[myisamchk]
-key_buffer_size = 8M
-sort_buffer_size = 8M
-read_buffer = 4M
-write_buffer = 4M
-EOF
-}
-
-# Generate my.cnf for MariaDB
-# Usage: generate_my_cnf_mariadb install_dir data_dir
-generate_my_cnf_mariadb() {
-  local install_dir=$1
-  local data_dir=$2
-  
-  cat > /etc/my.cnf << EOF
-[client]
-port = 3306
-socket = /tmp/mysql.sock
-default-character-set = utf8mb4
-
-[mysqld]
-port = 3306
-socket = /tmp/mysql.sock
-
-basedir = ${install_dir}
-datadir = ${data_dir}
-pid-file = ${data_dir}/mysql.pid
-user = mysql
-bind-address = 127.0.0.1
-server-id = 1
-
-init-connect = 'SET NAMES utf8mb4'
-character-set-server = utf8mb4
-
-skip-name-resolve
-local_infile = 0
-#skip-networking
-back_log = 150
-
-max_connections = 100
-max_connect_errors = 100
-open_files_limit = 65535
-table_open_cache = 400
-max_allowed_packet = 32M
-binlog_cache_size = 1M
-max_heap_table_size = 16M
-tmp_table_size = 16M
-
-read_buffer_size = 128K
-read_rnd_buffer_size = 256K
-sort_buffer_size = 512K
-join_buffer_size = 512K
-key_buffer_size = 4M
-
-thread_cache_size = 8
-
-query_cache_type = 1
+  case "${engine}" in
+    mysql8)
+      client_mysql_section='[mysql]
+prompt="MySQL [\d]> "
+no-auto-rehash'
+      collation_line='collation-server = utf8mb4_0900_ai_ci'
+      binlog_expire_lines='binlog_expire_logs_seconds = 604800'
+      explicit_timestamp_line='explicit_defaults_for_timestamp'
+      default_storage_comment=$'#default-storage-engine = MyISAM\n'
+      innodb_thread_line=$'innodb_thread_concurrency = 0\n'
+      innodb_log_lines='innodb_redo_log_capacity = 2G'
+      ;;
+    mysql80)
+      client_mysql_section='[mysql]
+prompt="MySQL [\d]> "
+no-auto-rehash'
+      auth_plugin_line='default_authentication_plugin = mysql_native_password'
+      collation_line='collation-server = utf8mb4_0900_ai_ci'
+      binlog_format_line=$'binlog_format = mixed\n'
+      binlog_expire_lines='binlog_expire_logs_seconds = 604800'
+      explicit_timestamp_line='explicit_defaults_for_timestamp'
+      default_storage_comment=$'#default-storage-engine = MyISAM\n'
+      innodb_thread_line=$'innodb_thread_concurrency = 0\n'
+      innodb_log_lines='innodb_log_file_size = 32M
+innodb_log_files_in_group = 3'
+      ;;
+    mariadb)
+      query_cache_lines='query_cache_type = 1
 query_cache_size = 8M
-query_cache_limit = 2M
+query_cache_limit = 2M'
+      binlog_format_line=$'binlog_format = mixed\n'
+      binlog_expire_lines='expire_logs_days = 7'
+      innodb_log_lines='innodb_log_file_size = 32M'
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+
+  local cnf_file="${LNMP_MY_CNF_TARGET:-/etc/my.cnf}"
+  CLIENT_MYSQL="$client_mysql_section" \
+  AUTH_PLUGIN="$auth_plugin_line" \
+  COLLATION="$collation_line" \
+  QUERY_CACHE="$query_cache_lines" \
+  BINLOG_FORMAT="$binlog_format_line" \
+  BINLOG_EXPIRE="$binlog_expire_lines" \
+  EXPLICIT_TIMESTAMP="$explicit_timestamp_line" \
+  DEFAULT_STORAGE_COMMENT="$default_storage_comment" \
+  INNODB_THREAD="$innodb_thread_line" \
+  INNODB_LOG="$innodb_log_lines" \
+  awk '
+    function repl(s, token, val, i) {
+      while ((i = index(s, token)) > 0) {
+        s = substr(s, 1, i - 1) val substr(s, i + length(token))
+      }
+      return s
+    }
+    {
+      line = $0
+      line = repl(line, "@CLIENT_MYSQL@", ENVIRON["CLIENT_MYSQL"])
+      line = repl(line, "@AUTH_PLUGIN@", ENVIRON["AUTH_PLUGIN"])
+      line = repl(line, "@COLLATION@", ENVIRON["COLLATION"])
+      line = repl(line, "@QUERY_CACHE@", ENVIRON["QUERY_CACHE"])
+      line = repl(line, "@BINLOG_FORMAT@", ENVIRON["BINLOG_FORMAT"])
+      line = repl(line, "@BINLOG_EXPIRE@", ENVIRON["BINLOG_EXPIRE"])
+      line = repl(line, "@EXPLICIT_TIMESTAMP@", ENVIRON["EXPLICIT_TIMESTAMP"])
+      line = repl(line, "@DEFAULT_STORAGE_COMMENT@", ENVIRON["DEFAULT_STORAGE_COMMENT"])
+      line = repl(line, "@INNODB_THREAD@", ENVIRON["INNODB_THREAD"])
+      line = repl(line, "@INNODB_LOG@", ENVIRON["INNODB_LOG"])
+      if (line == "") {
+        if (!prev_blank) print ""
+        prev_blank = 1
+      } else {
+        print line
+        prev_blank = 0
+      }
+    }
+  ' <<EOF > "${cnf_file}"
+[client]
+port = 3306
+socket = /tmp/mysql.sock
+default-character-set = utf8mb4
+
+@CLIENT_MYSQL@
+
+[mysqld]
+port = 3306
+socket = /tmp/mysql.sock
+@AUTH_PLUGIN@
+
+basedir = ${install_dir}
+datadir = ${data_dir}
+pid-file = ${data_dir}/mysql.pid
+user = mysql
+bind-address = 127.0.0.1
+server-id = 1
+
+init-connect = 'SET NAMES utf8mb4'
+character-set-server = utf8mb4
+@COLLATION@
+
+skip-name-resolve
+local_infile = 0
+#skip-networking
+back_log = 150
+
+max_connections = 100
+max_connect_errors = 100
+open_files_limit = 65535
+table_open_cache = 400
+max_allowed_packet = 32M
+binlog_cache_size = 1M
+max_heap_table_size = 16M
+tmp_table_size = 16M
+
+read_buffer_size = 128K
+read_rnd_buffer_size = 256K
+sort_buffer_size = 512K
+join_buffer_size = 512K
+key_buffer_size = 4M
+
+thread_cache_size = 8
+
+@QUERY_CACHE@
 
 ft_min_word_len = 4
 
 log_bin = mysql-bin
-binlog_format = mixed
-expire_logs_days = 7
+@BINLOG_FORMAT@@BINLOG_EXPIRE@
 
 log_error = ${data_dir}/mysql-error.log
 slow_query_log = 1
@@ -1013,23 +880,24 @@ long_query_time = 1
 slow_query_log_file = ${data_dir}/mysql-slow.log
 
 performance_schema = 0
+@EXPLICIT_TIMESTAMP@
 
 #lower_case_table_names = 1
 
 skip-external-locking
 
 default_storage_engine = InnoDB
-innodb_file_per_table = 1
+@DEFAULT_STORAGE_COMMENT@innodb_file_per_table = 1
 innodb_open_files = 500
 innodb_buffer_pool_size = 64M
 innodb_write_io_threads = 4
 innodb_read_io_threads = 4
-innodb_purge_threads = 1
+@INNODB_THREAD@innodb_purge_threads = 1
 innodb_flush_log_at_trx_commit = 2
 # Note: Value 2 may lose up to 1 second of data on crash. For production, use 1 for full ACID compliance.
 # This default will be adjusted by config_my_cnf_scenario() based on server_scenario setting
 innodb_log_buffer_size = 2M
-innodb_log_file_size = 32M
+@INNODB_LOG@
 innodb_max_dirty_pages_pct = 75
 innodb_lock_wait_timeout = 120
 
@@ -1052,8 +920,9 @@ write_buffer = 4M
 EOF
 }
 
-# Generate my.cnf for MySQL 5.7 (with query_cache like MariaDB)
-# Usage: generate_my_cnf_mysql57 install_dir data_dir
+generate_my_cnf_mysql8() { generate_my_cnf mysql8 "$@"; }
+generate_my_cnf_mysql80() { generate_my_cnf mysql80 "$@"; }
+generate_my_cnf_mariadb() { generate_my_cnf mariadb "$@"; }
 
 # Setup MySQL/MariaDB service
 # Usage: setup_db_service install_dir data_dir

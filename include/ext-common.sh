@@ -44,6 +44,77 @@ declare -A EXT_FLAGS=(
   [xdebug]=pecl_xdebug
 )
 
+# Ordered list used by the install/uninstall menus and by the batch runners.
+# Associative arrays have no stable order; iterating EXT_SCRIPTS directly made
+# installation order depend on the shell's hash order.
+EXT_ORDER=(
+  ioncube
+  imagick
+  fileinfo
+  imap
+  ldap
+  phalcon
+  yaf
+  redis
+  memcached
+  memcache
+  mongodb
+  pgsql
+  swoole
+  xdebug
+)
+
+# Menu label overrides; extensions without an entry use their key.
+declare -A EXT_LABEL=(
+  [pgsql]="pgsql (requires PostgreSQL)"
+)
+
+ext_label() {
+  printf '%s' "${EXT_LABEL[$1]:-$1}"
+}
+
+ext_count() {
+  printf '%s\n' "${#EXT_ORDER[@]}"
+}
+
+# Print the extension name for a 1-based menu number.
+ext_name_at() {
+  local n=$1
+  [[ "${n}" =~ ^[0-9]+$ ]] || return 1
+  [ "${n}" -ge 1 ] && [ "${n}" -le "${#EXT_ORDER[@]}" ] || return 1
+  printf '%s\n' "${EXT_ORDER[$((n - 1))]}"
+}
+
+# Print the numbered extension menu. $1 is "Install" or "Uninstall".
+ext_print_menu() {
+  local verb=${1:-Install} i ext
+  for i in "${!EXT_ORDER[@]}"; do
+    ext=${EXT_ORDER[$i]}
+    printf '\t%s%2d%s. %s %s\n' "${CMSG}" "$((i + 1))" "${CEND}" "${verb}" "$(ext_label "${ext}")"
+  done
+}
+
+# Set extension flags from a space-separated list of menu numbers.
+ext_set_from_numbers() {
+  local nums=${1//,/ } n ext flag
+  for n in ${nums}; do
+    ext=$(ext_name_at "${n}") || continue
+    flag=${EXT_FLAGS[$ext]:-}
+    [ -n "${flag}" ] && printf -v "${flag}" 1
+  done
+}
+
+# Set extension flags from a comma/space-separated list of names.
+ext_set_from_names() {
+  local names=$1 name flag
+  local -a _names=()
+  read -ra _names <<< "${names//,/ }"
+  for name in "${_names[@]}"; do
+    flag=${EXT_FLAGS[$name]:-}
+    [ -n "${flag}" ] && printf -v "${flag}" 1
+  done
+}
+
 # Install a single PHP extension
 # Usage: install_php_ext <ext_name>
 install_php_ext() {
@@ -108,7 +179,7 @@ ext_enabled() {
 # Usage: install_enabled_exts [log_prefix]
 install_enabled_exts() {
   local rc=0
-  for ext in "${!EXT_SCRIPTS[@]}"; do
+  for ext in "${EXT_ORDER[@]}"; do
     if ext_enabled "$ext"; then
       install_php_ext "$ext"
       rc=$?
@@ -121,7 +192,7 @@ install_enabled_exts() {
 # Uninstall all enabled PHP extensions
 # Usage: uninstall_enabled_exts
 uninstall_enabled_exts() {
-  for ext in "${!EXT_SCRIPTS[@]}"; do
+  for ext in "${EXT_ORDER[@]}"; do
     if ext_enabled "$ext"; then
       uninstall_php_ext "$ext"
     fi

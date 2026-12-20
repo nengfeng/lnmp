@@ -557,6 +557,42 @@ _mkcnf "$work/c.cnf"; config_my_cnf_memory "$work/c.cnf" 2048 >/dev/null 2>&1
 _mkcnf "$work/c.cnf"; config_my_cnf_memory "$work/c.cnf" 8192 >/dev/null 2>&1
 [ "$(_grepval "$work/c.cnf" innodb_buffer_pool_size)" = "innodb_buffer_pool_size = 8G" ] && ok "8G box: no override (branches are <=2G only)" || ko "8G box was rewritten to [$(_grepval "$work/c.cnf" innodb_buffer_pool_size)]"
 
+echo "== generate_my_cnf (include/db-common.sh) =="
+# One common body + engine-specific snippets. These assertions pin the
+# differences that used to live in three near-identical heredocs, so a future
+# merge cannot silently drop an engine's required directive.
+_mycnf_gen(){ LNMP_MY_CNF_TARGET="$1" generate_my_cnf_"$2" /opt/mysql /data/mysql >/dev/null 2>&1; }
+_mycnf_gen "$work/my8.cnf" mysql8
+_mycnf_gen "$work/my80.cnf" mysql80
+_mycnf_gen "$work/maria.cnf" mariadb
+for _f in "$work/my8.cnf" "$work/my80.cnf" "$work/maria.cnf"; do
+  grep -q '^basedir = /opt/mysql$' "$_f" && grep -q '^datadir = /data/mysql$' "$_f" \
+    && ok "$(basename "$_f"): basedir/datadir rendered" \
+    || ko "$(basename "$_f"): basedir/datadir missing"
+done
+grep -q '^innodb_redo_log_capacity = 2G$' "$work/my8.cnf" \
+  && ! grep -q '^binlog_format = mixed$' "$work/my8.cnf" \
+  && ! grep -q '^default_authentication_plugin' "$work/my8.cnf" \
+  && ! grep -q '^query_cache_type' "$work/my8.cnf" \
+  && ok "mysql8 uses redo log and omits 8.0/MariaDB-only lines" \
+  || ko "mysql8 engine-specific lines are wrong"
+grep -q '^default_authentication_plugin = mysql_native_password$' "$work/my80.cnf" \
+  && grep -q '^binlog_format = mixed$' "$work/my80.cnf" \
+  && grep -q '^innodb_log_file_size = 32M$' "$work/my80.cnf" \
+  && grep -q '^innodb_log_files_in_group = 3$' "$work/my80.cnf" \
+  && ! grep -q '^innodb_redo_log_capacity' "$work/my80.cnf" \
+  && ok "mysql80 uses native auth, binlog_format and log files" \
+  || ko "mysql80 engine-specific lines are wrong"
+grep -q '^query_cache_type = 1$' "$work/maria.cnf" \
+  && grep -q '^expire_logs_days = 7$' "$work/maria.cnf" \
+  && ! grep -q '^binlog_expire_logs_seconds' "$work/maria.cnf" \
+  && ! grep -q '^\[mysql\]$' "$work/maria.cnf" \
+  && ! grep -q '^collation-server' "$work/maria.cnf" \
+  && ! grep -q '^explicit_defaults_for_timestamp$' "$work/maria.cnf" \
+  && ok "mariadb keeps query cache and its own expire/auth lines" \
+  || ko "mariadb engine-specific lines are wrong"
+unset _mycnf_gen
+
 echo "== config_php_fpm_pool (include/php-common.sh) =="
 _mkfpm(){ mkdir -p "$1/etc"; { echo "pm.max_children = 1"; echo "pm.start_servers = 1"; echo "pm.min_spare_servers = 1"; echo "pm.max_spare_servers = 1"; echo "rlimit_files = 1024"; } > "$1/etc/php-fpm.conf"; }
 _fpmval(){ grep -E "^$2" "$1/etc/php-fpm.conf" | head -1; }
@@ -1339,9 +1375,9 @@ grep -q '\[pgsql\]="pecl_pgsql.sh|Install_pecl_pgsql|Uninstall_pecl_pgsql"' "$RO
 grep -q '\[pgsql\]=pecl_pgsql' "$ROOT/include/ext-common.sh" \
   && ok "EXT_FLAGS maps pgsql to pecl_pgsql" \
   || ko "EXT_FLAGS is missing pgsql"
-grep -q 'pecl_pgsql=1' "$ROOT/uninstall.sh" \
-  && ok "uninstall.sh can select pgsql" \
-  || ko "uninstall.sh cannot select pgsql"
+grep -q 'ext_set_from_names "${php_extensions}"' "$ROOT/uninstall.sh" \
+  && ok "uninstall.sh can select pgsql through the registry" \
+  || ko "uninstall.sh cannot select pgsql through the registry"
 grep -q 'pecl_pgsql=1' "$ROOT/install.sh" \
   && ok "install.sh can select pgsql" \
   || ko "install.sh cannot select pgsql"
@@ -1351,6 +1387,41 @@ _flag_keys=$(bash -c 'current_dir="$1"; . "$2"; printf "%s\n" "${!EXT_FLAGS[@]}"
   && ok "EXT_SCRIPTS and EXT_FLAGS cover the same extensions" \
   || ko "extension registry mismatch: scripts=[${_ext_keys}] flags=[${_flag_keys}]"
 unset _ext_keys _flag_keys
+
+_ext_helpers_ok=$(bash -c '
+  current_dir="$1"
+  . "$2"
+  ext_set_from_numbers "2 8 9" || exit 1
+  [ "${pecl_imagick}" = 1 ] && [ "${pecl_redis}" = 1 ] && [ "${pecl_memcached}" = 1 ] || exit 2
+  [ "$(ext_name_at 1)" = "ioncube" ] || exit 3
+  [ "$(ext_name_at 14)" = "xdebug" ] || exit 4
+  [ "$(ext_count)" -eq 14 ] || exit 5
+  [ "${#EXT_SCRIPTS[@]}" -eq "$(ext_count)" ] || exit 8
+  declare -A _seen_ext=()
+  for ext in "${EXT_ORDER[@]}"; do
+    [ -z "${_seen_ext[$ext]:-}" ] || exit 9
+    _seen_ext[$ext]=1
+  done
+  for ((i = 1; i <= $(ext_count); i++)); do
+    ext=$(ext_name_at "$i")
+    [ -n "${EXT_SCRIPTS[$ext]:-}" ] || exit 10
+  done
+  ext_set_from_names "pgsql,swoole" || exit 6
+  [ "${pecl_pgsql}" = 1 ] && [ "${pecl_swoole}" = 1 ] || exit 7
+  ext_set_from_numbers "1,3" || exit 11
+  [ "${pecl_ioncube}" = 1 ] && [ "${pecl_fileinfo}" = 1 ] || exit 12
+  ext_set_from_names "redis, mongodb" || exit 13
+  [ "${pecl_mongodb}" = 1 ] || exit 14
+' _ "$ROOT" "$ROOT/include/ext-common.sh"; echo $?)
+[ "${_ext_helpers_ok}" = 0 ] \
+  && ok "extension menu helpers set flags from numbers and names" \
+  || ko "extension menu helper regression (exit ${_ext_helpers_ok})"
+_ext_menu=$(bash -c 'current_dir="$1"; . "$2"; ext_print_menu Install' _ "$ROOT" "$ROOT/include/ext-common.sh")
+echo "${_ext_menu}" | grep -q '14\. Install xdebug' \
+  && echo "${_ext_menu}" | grep -q '12\. Install pgsql' \
+  && ok "extension menu is generated from EXT_ORDER" \
+  || ko "extension menu output is wrong: ${_ext_menu}"
+unset _ext_helpers_ok _ext_menu
 
 echo "== upgrade.sh reports component failures through its exit status =="
 grep -q '^exit ${upgrade_failed}$' "$ROOT/upgrade.sh" \

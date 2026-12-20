@@ -106,21 +106,7 @@ while [ $# -gt 0 ]; do
       ;;
     --php_extensions)
       php_extensions=$2; shift 2
-      [ -n "$(echo ${php_extensions} | grep -w ioncube)" ] && pecl_ioncube=1
-      [ -n "$(echo ${php_extensions} | grep -w imagick)" ] && pecl_imagick=1
-  
-      [ -n "$(echo ${php_extensions} | grep -w fileinfo)" ] && pecl_fileinfo=1
-      [ -n "$(echo ${php_extensions} | grep -w imap)" ] && pecl_imap=1
-      [ -n "$(echo ${php_extensions} | grep -w ldap)" ] && pecl_ldap=1
-      [ -n "$(echo ${php_extensions} | grep -w phalcon)" ] && pecl_phalcon=1
-      [ -n "$(echo ${php_extensions} | grep -w yaf)" ] && pecl_yaf=1
-      [ -n "$(echo ${php_extensions} | grep -w redis)" ] && pecl_redis=1
-      [ -n "$(echo ${php_extensions} | grep -w memcached)" ] && pecl_memcached=1
-      [ -n "$(echo ${php_extensions} | grep -w memcache)" ] && pecl_memcache=1
-      [ -n "$(echo ${php_extensions} | grep -w mongodb)" ] && pecl_mongodb=1
-      [ -n "$(echo ${php_extensions} | grep -w pgsql)" ] && pecl_pgsql=1
-      [ -n "$(echo ${php_extensions} | grep -w swoole)" ] && pecl_swoole=1
-      [ -n "$(echo ${php_extensions} | grep -w xdebug)" ] && pecl_xdebug=1
+      ext_set_from_names "${php_extensions}"
       ;;
     --nodejs)
       nodejs_flag=y; shift 1
@@ -390,56 +376,25 @@ Uninstall_PHPext() {
 }
 
 Menu_PHPext() {
+  local invalid n
   while :; do
     echo 'Please select uninstall PHP extensions:'
     printf "%b" "\t${CMSG} 0${CEND}. Do not uninstall\n"
-    printf "%b" "\t${CMSG} 1${CEND}. Uninstall ioncube\n"
-    printf "%b" "\t${CMSG} 2${CEND}. Uninstall imagick\n"
-    printf "%b" "\t${CMSG} 3${CEND}. Uninstall fileinfo\n"
-    printf "%b" "\t${CMSG} 4${CEND}. Uninstall imap\n"
-    printf "%b" "\t${CMSG} 5${CEND}. Uninstall ldap\n"
-    printf "%b" "\t${CMSG} 6${CEND}. Uninstall phalcon\n"
-    printf "%b" "\t${CMSG} 7${CEND}. Uninstall yaf\n"
-    printf "%b" "\t${CMSG} 8${CEND}. Uninstall redis\n"
-    printf "%b" "\t${CMSG} 9${CEND}. Uninstall memcached\n"
-    printf "%b" "\t${CMSG}10${CEND}. Uninstall memcache\n"
-    printf "%b" "\t${CMSG}11${CEND}. Uninstall mongodb\n"
-    printf "%b" "\t${CMSG}12${CEND}. Uninstall swoole\n"
-    printf "%b" "\t${CMSG}13${CEND}. Uninstall xdebug\n"
-    printf "%b" "\t${CMSG}14${CEND}. Uninstall pgsql\n"
+    ext_print_menu Uninstall
     read -e -p "Please input a number:(Default 0 press Enter) " phpext_option
     phpext_option=${phpext_option:-0}
     [ "${phpext_option}" = '0' ] && break
-    array_phpext=()
-    # read -a, not ( ${phpext_option} ): an unquoted expansion would also
-    # split on glob characters the user might type (SC2206)
-    read -ra array_phpext <<< "${phpext_option}"
-    array_all=(1 2 3 4 5 6 7 8 9 10 11 12 13 14)
-    for v in ${array_phpext[@]}
-    do
-      [ -z "$(echo ${array_all[@]} | grep -w ${v})" ] && phpext_flag=1
+    phpext_option=${phpext_option//,/ }
+    invalid=0
+    for n in ${phpext_option}; do
+      ext_name_at "${n}" >/dev/null || invalid=1
     done
-    if [[ "${phpext_flag}" == 1 ]]; then
-      unset phpext_flag
-      echo; echo "${CWARNING}input error! Please only input number 0~14${CEND}"; echo
+    if [ "${invalid}" -eq 1 ]; then
+      echo; echo "${CWARNING}input error! Please only input number 0~$(ext_count)${CEND}"; echo
       continue
-    else
-      [ -n "$(echo ${array_phpext[@]} | grep -w 1)" ] && pecl_ioncube=1
-      [ -n "$(echo ${array_phpext[@]} | grep -w 2)" ] && pecl_imagick=1
-      [ -n "$(echo ${array_phpext[@]} | grep -w 3)" ] && pecl_fileinfo=1
-      [ -n "$(echo ${array_phpext[@]} | grep -w 4)" ] && pecl_imap=1
-      [ -n "$(echo ${array_phpext[@]} | grep -w 5)" ] && pecl_ldap=1
-      [ -n "$(echo ${array_phpext[@]} | grep -w 6)" ] && pecl_phalcon=1
-      [ -n "$(echo ${array_phpext[@]} | grep -w 7)" ] && pecl_yaf=1
-      [ -n "$(echo ${array_phpext[@]} | grep -w 8)" ] && pecl_redis=1
-      [ -n "$(echo ${array_phpext[@]} | grep -w 9)" ] && pecl_memcached=1
-      [ -n "$(echo ${array_phpext[@]} | grep -w 10)" ] && pecl_memcache=1
-      [ -n "$(echo ${array_phpext[@]} | grep -w 11)" ] && pecl_mongodb=1
-      [ -n "$(echo ${array_phpext[@]} | grep -w 12)" ] && pecl_swoole=1
-      [ -n "$(echo ${array_phpext[@]} | grep -w 13)" ] && pecl_xdebug=1
-      [ -n "$(echo ${array_phpext[@]} | grep -w 14)" ] && pecl_pgsql=1
-      break
     fi
+    ext_set_from_numbers "${phpext_option}"
+    break
   done
 }
 
