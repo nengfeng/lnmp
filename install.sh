@@ -45,7 +45,7 @@ pgsql_ver=""
 preflight_flag=n
 
 version() {
-  echo "version: 1.7.11"
+  echo "version: 1.7.12"
   echo "updated date: 2026-12-20"
 }
 
