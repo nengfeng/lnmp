@@ -99,6 +99,8 @@ Download_src() {
 
   local last_url=""
   local i url rc
+  DC_PINNED_ATTEMPTED="n"
+  DC_ACCELERATOR_CHOSEN="n"
   for i in "${!urls[@]}"; do
     url="${urls[i]}"
     last_url="${url}"
@@ -139,6 +141,24 @@ Download_src() {
       return 0
     fi
   done
+
+  # If every source failed without a pinned attempt (for example a 404 or an
+  # HTML error page that passed wget), make one last pinned attempt. This is
+  # the old Download_src rescue path; dc_transfer already tries pinned for the
+  # ordinary network failures, so skip it when that happened.
+  if [ "${DC_PINNED_ATTEMPTED}" != "y" ] && [ "${DC_ACCELERATOR_CHOSEN}" != "y" ] \
+     && [[ "${urls[0]}" == "https://github.com/"* || "${urls[0]}" == "https://raw.githubusercontent.com/"* ]] \
+     && command -v gh_direct_download >/dev/null 2>&1; then
+    echo "${CMSG}Direct sources failed; retrying through a pinned address...${CEND}"
+    rm -f "${file_name}"
+    if gh_direct_download "${urls[0]}" "${file_name}" \
+       && _archive_integrity_ok "${file_name}" \
+       && align_archive_top_dir "${file_name}" "${src_expected_dir:-}"; then
+      echo "[${CMSG}${file_name}${CEND}] fetched via a pinned address"
+      return 0
+    fi
+    rm -f "${file_name}"
+  fi
 
   # All sources failed
   echo ""

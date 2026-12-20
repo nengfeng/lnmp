@@ -106,6 +106,25 @@ WGET_FAIL_PAT=""
 grep -q "mirror.invalid" "$WGET_LOG" && grep -q "official.invalid" "$WGET_LOG" \
   && ok "both the mirror and the official URL were tried" || ko "one of the two sources was not tried"
 
+echo "== Download_src: HTTP error still gets one pinned rescue =="
+# dc_transfer returns 8 immediately on an HTTP error; Download_src must still
+# make the old final pinned attempt for a GitHub URL.
+_ghd_saved=$(declare -f gh_direct_download)
+gh_direct_download(){ printf 'x' | gzip > "$2"; echo "$1 $2" >> "$WGET_LOG"; return 0; }
+rm -f "$WGET_LOG" x.tar.gz
+WGET_FAIL_PAT="github.com"
+OUTIP_STATE=CA; GH_DIRECT_ENABLED=n
+src_url="https://github.com/owner/repo/archive/v1.tar.gz"; src_url_fallback=""; src_expected_dir=""
+Download_src x.tar.gz >/dev/null 2>&1
+_rc=$?
+WGET_FAIL_PAT=""
+unset OUTIP_STATE GH_DIRECT_ENABLED
+eval "$_ghd_saved"
+[ "$_rc" -eq 0 ] && [ -s x.tar.gz ] && grep -q 'github.com' "$WGET_LOG" \
+  && ok "HTTP error on GitHub still gets a pinned rescue" \
+  || ko "pinned rescue after HTTP error failed (rc=$_rc)"
+unset _ghd_saved
+
 echo "== allocator (init_allocator) =="
 cd "$current_dir"
 unset allocator_ldflag allocator_so allocator_name allocator_option

@@ -173,6 +173,8 @@ dc_transfer() {
   local attempt=1 rc
 
   GH_TARBALL_SOURCE="github"
+  : "${DC_PINNED_ATTEMPTED:=n}"
+  : "${DC_ACCELERATOR_CHOSEN:=n}"
 
   if command -v gh_direct_preferred >/dev/null 2>&1 && gh_direct_preferred; then
     prefer_pinned="y"
@@ -208,13 +210,15 @@ dc_transfer() {
         url="${accel_url}"
         is_github="n"
         GH_TARBALL_SOURCE="accelerator"
-            fi
+        DC_ACCELERATOR_CHOSEN="y"
+      fi
     fi
   fi
 
   # Pinned first when the network is in China (or the caller forced it).
   if [ "${is_github}" = "y" ] && [ "${prefer_pinned}" = "y" ] \
      && command -v gh_direct_download >/dev/null 2>&1; then
+    DC_PINNED_ATTEMPTED="y"
     if gh_direct_download "${url}" "${out}" && [ -s "${out}" ]; then
       echo "${CMSG:-}Fetched through a pinned address (no poisoned DNS involved)${CEND:-}"
       GH_TARBALL_SOURCE="github"
@@ -238,10 +242,10 @@ dc_transfer() {
     rc=${PIPESTATUS[0]}
 
     if [ "${rc}" -eq 8 ] || [ "${rc}" -eq 22 ]; then
-          return 8
+      return 8
     fi
     if [ "${rc}" -eq 0 ] && [ -s "${out}" ]; then
-          if dc_is_accelerator_url "${url}"; then
+      if dc_is_accelerator_url "${url}"; then
         GH_TARBALL_SOURCE="accelerator"
       else
         GH_TARBALL_SOURCE="github"
@@ -260,9 +264,10 @@ dc_transfer() {
 
   # Overseas rescue: the direct path failed, try the pinned address once.
   if [ "${is_github}" = "y" ] && command -v gh_direct_download >/dev/null 2>&1; then
+    DC_PINNED_ATTEMPTED="y"
     rm -f "${out}"
     if gh_direct_download "${url}" "${out}" && [ -s "${out}" ]; then
-          GH_TARBALL_SOURCE="github"
+      GH_TARBALL_SOURCE="github"
       return 0
     fi
     rm -f "${out}"

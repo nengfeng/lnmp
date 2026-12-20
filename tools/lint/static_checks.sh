@@ -405,6 +405,10 @@ if grep -qE '_pinned_done|_prefer_pinned|gh_direct_speed_probe' include/download
   grep -nE '_pinned_done|_prefer_pinned|gh_direct_speed_probe' include/download.sh download_sources.sh | sed 's/^/      /'
   dc_ok=0
 fi
+grep -q 'Direct sources failed; retrying through a pinned address' include/download.sh || {
+  echo "  include/download.sh lost the final pinned rescue for HTTP/HTML failures"
+  dc_ok=0
+}
 [ "$dc_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
 echo "== 16. DB install/upgrade callbacks are explicit [HARD] =="
