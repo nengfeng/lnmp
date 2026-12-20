@@ -247,11 +247,18 @@ check_latest "OpenResty" "$openresty_ver" \
 # MySQL
 check_latest "MySQL 9.7" "$mysql97_ver" \
   "https://dev.mysql.com/downloads/mysql/9.7.html" \
-  'mysql-\K9\.\d+\.\d+' "sort -V | tail -1" mysql97_ver
+  'mysql-\K9\.7\.\d+(\.\d+)?' "sort -V | tail -1" mysql97_ver
+
+# MySQL Innovation release (year.month). Experimental, not LTS. This tracks
+# only the 26.10 series; a 26.11+ release needs a new experimental option and
+# source entry instead of silently relabeling 26.10.
+check_latest "MySQL 26.10 (Innovation)" "$mysql2610_ver" \
+  "https://dev.mysql.com/downloads/mysql/26.10.html" \
+  'mysql-\K26\.10\.\d+(\.\d+)?' "sort -V | tail -1" mysql2610_ver
 
 check_latest "MySQL 8.4" "$mysql84_ver" \
   "https://dev.mysql.com/downloads/mysql/8.4.html" \
-  'mysql-\K8\.4\.\d+' "sort -V | tail -1" mysql84_ver
+  'mysql-\K8\.4\.\d+(\.\d+)?' "sort -V | tail -1" mysql84_ver
 
 check_latest "MySQL 8.0" "$mysql80_ver" \
   "https://dev.mysql.com/downloads/mysql/8.0.html" \

@@ -10,7 +10,7 @@
 - 支持 TLS 1.2/1.3、HTTP/2、OCSP Stapling、HSTS Preload
 
 ### 数据库
-- MySQL 8.0 / 8.4 / 9.7
+- MySQL 8.0 / 8.4 / 9.7 / 26.10（26.10 为 Innovation 测试版，非 LTS，仅支持二进制安装）
 - MariaDB 10.11 / 11.4 / 11.8 / 12.3
 - PostgreSQL 16 / 17 / 18
 
@@ -34,7 +34,7 @@ vim options.conf
 
 主要配置项：
 - `nginx_option`: Web 服务器 (1=Nginx, 2=Tengine, 3=OpenResty)
-- `db_option`: 数据库 (1=MySQL 9.7, 2=MySQL 8.4, 3=MySQL 8.0, 4=MariaDB 12.3, 5=MariaDB 11.8, 6=MariaDB 11.4, 7=MariaDB 10.11, 8=PostgreSQL)
+- `db_option`: 数据库 (1=MySQL 9.7, 2=MySQL 8.4, 3=MySQL 8.0, 4=MariaDB 12.3, 5=MariaDB 11.8, 6=MariaDB 11.4, 7=MariaDB 10.11, 8=PostgreSQL, 9=MySQL 26.10 Innovation 测试版，仅二进制)
 - `php_option`: PHP 版本 (1=8.3, 2=8.4, 3=8.5, 4=8.6)
 - `allocator_option`: 内存分配器 (1=无, 2=tcmalloc, 3=jemalloc，默认 jemalloc)
 - `server_scenario`: 服务器场景 (vps=资源受限, dedicated=独立服务器)
@@ -75,7 +75,7 @@ vim options.conf
 | `--phpcache_option` | `1-2` | opcode 缓存：1=opcache（默认）、2=APCu |
 | `--php_extensions` | 扩展名列表 | 逗号或空格分隔，可选：ioncube、imagick、fileinfo、imap、ldap、phalcon、yaf、redis、memcached、memcache、mongodb、swoole、xdebug |
 | `--nodejs` | - | 安装 Node.js（已安装则跳过） |
-| `--db_option` | `1-8` | 数据库，取值见上文「主要配置项」中的 `db_option` |
+| `--db_option` | `1-9` | 数据库，取值见上文「主要配置项」中的 `db_option` |
 | `--dbrootpwd` | 密码 | 数据库超级密码，MySQL/MariaDB 的 `root` 与 PostgreSQL 的 `postgres` 共用；不可含 `+`、`\|`、`&` |
 | `--dbinstallmethod` | `1-2` | MySQL/MariaDB 安装方式：1=二进制包（默认）、2=源码编译；ARM 上强制 2 |
 | `--pgsqlinstallmethod` | `1-2` | PostgreSQL 安装方式：1=APT 源（默认）、2=源码编译 |

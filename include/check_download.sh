@@ -395,7 +395,7 @@ checkDownload() {
   fi
 
   # Memory allocator (tcmalloc / jemalloc)
-  if [[ ${nginx_option} =~ ^[1-3]$ ]] || [[ "${db_option}" =~ ^[1-8]$ ]]; then
+  if [[ ${nginx_option} =~ ^[1-3]$ ]] || [[ "${db_option}" =~ ^[1-9]$ ]]; then
     case "${allocator_option:-3}" in
       2)
         echo "Download tcmalloc (gperftools)..."
@@ -473,7 +473,7 @@ checkDownload() {
   # ============================================
   # Database downloads
   # ============================================
-  if [[ "${db_option}" =~ ^[1-8]$ ]]; then
+  if [[ "${db_option}" =~ ^[1-9]$ ]]; then
     if [[ "${db_option}" == 3 ]] && [[ "${dbinstallmethod}" == "2" ]]; then
       # Only MySQL 8.0 source builds need an external boost (1.77.0); MySQL
       # 8.3+ bundles boost in the source and MariaDB's boost is optional, so
@@ -524,6 +524,19 @@ checkDownload() {
         src_url="https://cdn.mysql.com/Downloads/MySQL-8.0/${FILE_NAME}"
         Download_src
         verify_md5_with_retry "$FILE_NAME" "https://cdn.mysql.com/Downloads/MySQL-8.0/${FILE_NAME}.md5" "$src_url" || die_hard "Checksum verification failed for ${FILE_NAME}"
+        ;;
+      9)
+        # MySQL 26.10 Innovation (experimental, not LTS). Binary only: the
+        # source tarball uses the base 26.10 name, not the 4-component
+        # binary patch version.
+        [[ "${dbinstallmethod}" == "1" ]] || die_hard "MySQL 26.10 experimental option supports binary install only"
+        local _mysql2610_series
+        _mysql2610_series=$(echo "${mysql2610_ver}" | awk -F. '{print $1"."$2}')
+        echo "Download MySQL ${_mysql2610_series} binary (experimental)..."
+        FILE_NAME=mysql-${mysql2610_ver}-linux-${mysql_binary_glibc_tag}-$(uname -m).tar.xz
+        src_url="https://cdn.mysql.com/Downloads/MySQL-${_mysql2610_series}/${FILE_NAME}"
+        Download_src
+        verify_md5_with_retry "$FILE_NAME" "https://cdn.mysql.com/Downloads/MySQL-${_mysql2610_series}/${FILE_NAME}.md5" "$src_url" || die_hard "Checksum verification failed for ${FILE_NAME}"
         ;;
       [4-7])
         case "${db_option}" in

@@ -1223,6 +1223,7 @@ _pf(){  # _pf <component> <expected version>
 _pf mysql97     "${mysql97_ver}"
 _pf mysql84     "${mysql84_ver}"
 _pf mysql80     "${mysql80_ver}"
+_pf mysql2610   "${mysql2610_ver}"
 _pf mysql-src   "${mysql97_ver}"
 _pf mysql84-src "${mysql84_ver}"
 _pf mysql80-src "${mysql80_ver}"

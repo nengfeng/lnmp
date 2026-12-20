@@ -210,6 +210,7 @@ get_version() {
     mysql97)        ver=${VERSIONS[mysql97_ver]} ;;
     mysql84)        ver=${VERSIONS[mysql84_ver]} ;;
     mysql80)        ver=${VERSIONS[mysql80_ver]} ;;
+    mysql2610)      ver=${VERSIONS[mysql2610_ver]} ;;
     mysql-src)      ver=${VERSIONS[mysql97_ver]} ;;
     mysql84-src)    ver=${VERSIONS[mysql84_ver]} ;;
     mysql80-src)    ver=${VERSIONS[mysql80_ver]} ;;

@@ -153,6 +153,7 @@ Upgrade_DB() {
       ;;
     MySQL)
       case "${_db_series}" in
+        26.10) Latest_db_ver=${mysql2610_ver} ;;
         9.7) Latest_db_ver=${mysql97_ver} ;;
         8.4) Latest_db_ver=${mysql84_ver} ;;
         8.0) Latest_db_ver=${mysql80_ver} ;;

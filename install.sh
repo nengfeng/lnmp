@@ -63,7 +63,7 @@ Show_Help() {
                               imagick,fileinfo,imap,ldap,phalcon,
                               yaf,redis,memcached,memcache,mongodb,swoole,xdebug
   --nodejs                    Install Nodejs
-  --db_option [1-8]           Install DB version
+  --db_option [1-9]           Install DB version
   --dbinstallmethod [1-2]     DB install method, default: 1 binary install
   --pgsqlinstallmethod [1-2]  PostgreSQL install method, default: 1 APT repository
   --pgsql_ver [version]       PostgreSQL version, default: latest (18.x)
@@ -166,16 +166,17 @@ parse_args() {
         ;;
       --db_option)
         db_option=$2; shift 2
-        if [[ "${db_option}" =~ ^[1-8]$ ]]; then
+        if [[ "${db_option}" =~ ^[1-9]$ ]]; then
           if [[ "${db_option}" == 8 ]]; then
             [ -e "${pgsql_install_dir}/bin/psql" ] && { echo "${CWARNING}PostgreSQL already installed! ${CEND}"; unset db_option; }
           else
             [ -d "${db_install_dir}/support-files" ] && { echo "${CWARNING}MySQL already installed! ${CEND}"; unset db_option; }
           fi
         else
-          echo "${CWARNING}db_option input error! Please only input number 1~8${CEND}"
+          echo "${CWARNING}db_option input error! Please only input number 1~9${CEND}"
           exit 1
         fi
+        [[ "${db_option}" == 9 ]] && echo "${CWARNING}MySQL 26.10 is an Innovation release for testing only; it is not an LTS branch and supports binary install only.${CEND}"
         ;;
       --dbrootpwd)
         dbrootpwd=$2; dbpostgrespwd="${dbrootpwd}"; shift 2
@@ -408,7 +409,12 @@ if [[ ${ARG_NUM} == 0 ]]; then
     printf "%b" "	${CMSG}6${CEND}. Install MariaDB-11.4\n"
     printf "%b" "	${CMSG}7${CEND}. Install MariaDB-10.11\n"
     printf "%b" "	${CMSG}8${CEND}. Install PostgreSQL\n"
-    select_number "Please input a number" db_option 1 8 1
+    printf "%b" "	${CMSG}9${CEND}. Install MySQL-26.10 (Innovation, experimental)\n"
+    select_number "Please input a number" db_option 1 9 1
+
+    if [[ "${db_option}" == 9 ]]; then
+      echo "${CWARNING}MySQL 26.10 is an Innovation release for testing only; it is not an LTS branch and supports binary install only.${CEND}"
+    fi
 
     if [[ "${db_option}" == 8 ]]; then
       check_installed file "${pgsql_install_dir}/bin/psql" "PostgreSQL" || unset db_option
@@ -443,6 +449,14 @@ if [[ ${ARG_NUM} == 0 ]]; then
           server_scenario='dedicated'
         fi
         sed -i "s@^server_scenario=.*@server_scenario=${server_scenario}@" ./options.conf
+      fi
+
+      # MySQL 26.10 is an experimental binary-only option.
+      if [[ "${db_option}" == 9 ]]; then
+        if [[ "${dbinstallmethod}" != 1 ]]; then
+          echo "${CWARNING}MySQL 26.10 experimental option supports binary install only; forcing dbinstallmethod=1.${CEND}"
+        fi
+        dbinstallmethod=1
       fi
 
       # PostgreSQL version
@@ -595,7 +609,7 @@ fi
 mphp_php_ver=""
 [ -n "${mphp_ver}" ] && mphp_php_ver=$(php_ver_for_tag "${mphp_ver}")
 
-[[ "${armplatform}" == "y" ]] && dbinstallmethod=2
+[[ "${armplatform}" == "y" && "${db_option}" != 9 ]] && dbinstallmethod=2
 # PostgreSQL non-interactive defaults (interactive menu sets these at runtime)
 [[ "${db_option}" == 8 && -z "${pgsql_ver}" ]] && pgsql_ver=${pgsql18_ver}
 # Check memory + disk BEFORE downloading: a box with <5GB free otherwise
@@ -655,7 +669,7 @@ startTime=$(date +%s)
 run_step Install_openSSL Install_openSSL
 
 # Memory allocator (tcmalloc / jemalloc / none)
-if [[ ${nginx_option} =~ ^[1-3]$ ]] || [[ "${db_option}" =~ ^[1-8]$ ]]; then
+if [[ ${nginx_option} =~ ^[1-3]$ ]] || [[ "${db_option}" =~ ^[1-9]$ ]]; then
   case "${allocator_option}" in
     2)
       . include/tcmalloc.sh
@@ -701,6 +715,10 @@ case "${db_option}" in
   8)
     . include/postgresql.sh
     run_step Install_PostgreSQL Install_PostgreSQL
+    ;;
+  9)
+    . include/mysql-26.10.sh
+    run_step Install_MySQL2610 Install_MySQL2610
     ;;
 esac
 
@@ -864,10 +882,10 @@ else
   echo "Total Install Time: ${CQUESTION}${installTimeMin}m ${installTimeSec}s${CEND}"
 fi
 [[ "${nginx_option}" =~ ^[1-3]$ ]] && printf "%b" "\n$(printf "%-32s" "Nginx install dir":)${CMSG}${web_install_dir}${CEND}\n"
-    [[ "${db_option}" =~ ^[1-7]$ ]] && printf "%b" "\n$(printf "%-32s" "Database install dir:")${CMSG}${db_install_dir}${CEND}\n"
-    [[ "${db_option}" =~ ^[1-7]$ ]] && echo "$(printf "%-32s" "Database data dir:")${CMSG}${db_data_dir}${CEND}"
-    [[ "${db_option}" =~ ^[1-7]$ ]] && echo "$(printf "%-32s" "Database user:")${CMSG}root${CEND}"
-    [[ "${db_option}" =~ ^[1-7]$ ]] && echo "$(printf "%-32s" "Database password:")${CMSG}${dbrootpwd}${CEND}"
+    [[ "${db_option}" =~ ^[1-79]$ ]] && printf "%b" "\n$(printf "%-32s" "Database install dir:")${CMSG}${db_install_dir}${CEND}\n"
+    [[ "${db_option}" =~ ^[1-79]$ ]] && echo "$(printf "%-32s" "Database data dir:")${CMSG}${db_data_dir}${CEND}"
+    [[ "${db_option}" =~ ^[1-79]$ ]] && echo "$(printf "%-32s" "Database user:")${CMSG}root${CEND}"
+    [[ "${db_option}" =~ ^[1-79]$ ]] && echo "$(printf "%-32s" "Database password:")${CMSG}${dbrootpwd}${CEND}"
 [[ "${db_option}" == 8 ]] && printf "%b" "\n$(printf "%-32s" "PostgreSQL install dir:")${CMSG}${pgsql_install_dir}${CEND}\n"
 [[ "${db_option}" == 8 ]] && echo "$(printf "%-32s" "PostgreSQL data dir:")${CMSG}${pgsql_data_dir}${CEND}"
 [[ "${db_option}" == 8 ]] && echo "$(printf "%-32s" "PostgreSQL user:")${CMSG}postgres${CEND}"
