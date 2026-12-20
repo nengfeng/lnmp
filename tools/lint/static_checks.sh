@@ -446,5 +446,23 @@ grep -q '_upgrade_db_apply "mysql"' include/upgrade_db.sh || {
 }
 [ "$db_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
+echo "== 17. redis config disables bundled modules [HARD] =="
+# Redis 8.12+ redis.conf loads ./modules/* Stack modules. The installer builds
+# core-only, so leaving those lines uncommented makes redis-server abort.
+redis_ok=1
+grep -q '^redis_disable_bundled_modules()' include/redis.sh || {
+  echo "  include/redis.sh has no redis_disable_bundled_modules helper"
+  redis_ok=0
+}
+grep -q 'redis_disable_bundled_modules "${redis_install_dir}/etc/redis.conf"' include/redis.sh || {
+  echo "  install path does not sanitize redis.conf"
+  redis_ok=0
+}
+grep -q 'redis_disable_bundled_modules "${redis_install_dir}/etc/redis.conf"' include/upgrade_redis.sh || {
+  echo "  upgrade path does not sanitize redis.conf"
+  redis_ok=0
+}
+[ "$redis_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
 echo ""
 [ "$FAIL" -eq 0 ] && { echo "STATIC CHECKS: PASS"; exit 0; } || { echo "STATIC CHECKS: FAIL"; exit 1; }

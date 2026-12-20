@@ -60,7 +60,14 @@ Upgrade_Redis() {
         popd > /dev/null
         exit 1
       fi
-      service_action start redis-server
+      # Redis 8.12+ configs load bundled Stack modules that this installer does
+      # not build; comment them out before starting the new binary.
+      redis_disable_bundled_modules "${redis_install_dir}/etc/redis.conf"
+      if ! service_action start redis-server || ! svc_is_active redis-server; then
+        echo "${CFAILURE}Redis failed to start after upgrade; see: systemctl status redis-server${CEND}"
+        popd > /dev/null
+        exit 1
+      fi
       popd > /dev/null
       echo "You have ${CMSG}successfully${CEND} upgrade from ${CWARNING}$OLD_redis_ver${CEND} to ${CWARNING}$NEW_redis_ver${CEND}"
       cleanup_src redis-$NEW_redis_ver

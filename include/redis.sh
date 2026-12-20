@@ -2,6 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # BLOG:  https://github.com/nengfeng/lnmp
 
+# Redis 8.12+ ships a redis.conf that loads the bundled Redis Stack modules
+# from ./modules/. This installer builds core-only and does not install those
+# modules, so the server aborts at startup with "Can't load module". Comment
+# out only the bundled ./modules/ paths; user loadmodule lines are preserved.
+redis_disable_bundled_modules() {
+  local conf=$1
+  [ -f "${conf}" ] || return 0
+  sed -i 's@^\([[:space:]]*\)\(loadmodule[[:space:]][[:space:]]*\./modules/\)@\1# \2@' "${conf}"
+}
+
 Install_redis_server() {
   pushd ${current_dir}/src > /dev/null
   tar xzf redis-${redis_ver}.tar.gz
@@ -29,6 +39,7 @@ Install_redis_server() {
     sed -i 's@daemonize no@daemonize yes@' ${redis_install_dir}/etc/redis.conf
     sed -i "s@^# bind 127.0.0.1@bind 127.0.0.1@" ${redis_install_dir}/etc/redis.conf
     [ -z "$(grep ^maxmemory ${redis_install_dir}/etc/redis.conf)" ] && sed -i "s@maxmemory <bytes>@maxmemory <bytes>\nmaxmemory $(expr $Mem / 8)000000@" ${redis_install_dir}/etc/redis.conf
+    redis_disable_bundled_modules "${redis_install_dir}/etc/redis.conf"
     success_msg "Redis-server"
     popd > /dev/null
     cleanup_src redis-${redis_ver}
@@ -39,7 +50,10 @@ Install_redis_server() {
     /bin/cp ../systemd/redis-server.service /lib/systemd/system/
     sed -i "s@/usr/local/redis@${redis_install_dir}@g" /lib/systemd/system/redis-server.service
     service_action enable redis-server
-    service_action start redis-server
+    if ! service_action start redis-server || ! svc_is_active redis-server; then
+      echo "${CFAILURE}Redis-server failed to start; see: systemctl status redis-server${CEND}"
+      fail_msg "Redis-server"
+    fi
   else
     rm -rf ${redis_install_dir}
     fail_msg "Redis-server"

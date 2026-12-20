@@ -1464,6 +1464,28 @@ else
   ko "download-core helper tests failed"
 fi
 
+echo "== redis config: bundled modules are disabled =="
+# Redis 8.12+ redis.conf loads ./modules/* Stack modules. The installer builds
+# core-only, so those lines must be commented out or redis-server aborts.
+_redis_cfg_ok=$(bash -c '
+  . "$1/include/redis.sh"
+  conf=$2
+  cat > "$conf" <<EOF
+loadmodule ./modules/redisbloom/redisbloom.so
+loadmodule ./modules/redisearch/redisearch.so
+loadmodule /opt/custom/custom.so
+EOF
+  redis_disable_bundled_modules "$conf" || exit 1
+  grep -q "^# loadmodule ./modules/redisbloom/" "$conf" || exit 2
+  grep -q "^# loadmodule ./modules/redisearch/" "$conf" || exit 3
+  grep -q "^loadmodule /opt/custom/custom.so$" "$conf" || exit 4
+  redis_disable_bundled_modules "$conf" || exit 5
+' _ "$ROOT" "$work/redis.conf"; echo $?)
+[ "${_redis_cfg_ok}" = 0 ] \
+  && ok "redis config disables bundled modules and preserves user loadmodule" \
+  || ko "redis config module handling regression (exit ${_redis_cfg_ok})"
+unset _redis_cfg_ok
+
 echo "== db install helpers (include/db-common.sh) =="
 if bash "$ROOT/tools/test_db_install.sh"; then
   ok "db-install helper tests passed"
