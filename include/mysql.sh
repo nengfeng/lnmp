@@ -16,7 +16,7 @@
 #               argument (empty means "no external boost").
 Install_MySQL() {
   local mysql_ver=$1
-  cnf_func=$2  # Global variable used by install_db_common
+  local cnf_func=$2
   local reset_master=${3:-no}
   local boost_ver_use=${4-}
 
@@ -33,5 +33,6 @@ Install_MySQL() {
     "${init_func}" \
     "${cleanup_func}" \
     "setup_mysql_root" \
-    "${mysql_ver}" ""
+    "${mysql_ver}" "" \
+    "${cnf_func}" "${reset_master}"
 }

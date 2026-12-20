@@ -1445,6 +1445,20 @@ else
   ko "download-core helper tests failed"
 fi
 
+echo "== db install helpers (include/db-common.sh) =="
+if bash "$ROOT/tools/test_db_install.sh"; then
+  ok "db-install helper tests passed"
+else
+  ko "db-install helper tests failed"
+fi
+
+echo "== db upgrade helpers (include/upgrade_db.sh) =="
+if bash "$ROOT/tools/test_db_upgrade.sh"; then
+  ok "db-upgrade helper tests passed"
+else
+  ko "db-upgrade helper tests failed"
+fi
+
 echo ""
 echo "Offline tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && { echo "ALL PASS"; exit 0; } || { echo "FAILURES"; exit 1; }

@@ -407,5 +407,40 @@ if grep -qE '_pinned_done|_prefer_pinned|gh_direct_speed_probe' include/download
 fi
 [ "$dc_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
+echo "== 16. DB install/upgrade callbacks are explicit [HARD] =="
+# install_db_common used to read cnf_func from a global and reset_master/root_cmd
+# through Bash dynamic scoping. The callbacks are now explicit parameters, and
+# Upgrade_DB uses one apply function for both engines.
+db_ok=1
+if grep -q 'reset_master:-\${root_cmd:-}' include/db-common.sh; then
+  echo "  include/db-common.sh still reads reset_master/root_cmd through dynamic scoping"
+  db_ok=0
+fi
+grep -q '${cnf_func} ${install_dir} ${data_dir}' include/db-common.sh || {
+  echo "  include/db-common.sh does not call the explicit cnf_func"
+  db_ok=0
+}
+grep -q '${root_setup_func} ${install_dir} ${dbrootpwd} ${root_setup_arg}' include/db-common.sh || {
+  echo "  include/db-common.sh does not pass root_setup_arg explicitly"
+  db_ok=0
+}
+grep -q '"${cnf_func}" "${reset_master}"' include/mysql.sh || {
+  echo "  include/mysql.sh does not pass cnf_func/reset_master explicitly"
+  db_ok=0
+}
+grep -q '"generate_my_cnf_mariadb" "${root_cmd}"' include/mariadb.sh || {
+  echo "  include/mariadb.sh does not pass cnf_func/root_cmd explicitly"
+  db_ok=0
+}
+grep -q '_upgrade_db_apply "mariadb"' include/upgrade_db.sh || {
+  echo "  include/upgrade_db.sh has no MariaDB apply path"
+  db_ok=0
+}
+grep -q '_upgrade_db_apply "mysql"' include/upgrade_db.sh || {
+  echo "  include/upgrade_db.sh has no MySQL apply path"
+  db_ok=0
+}
+[ "$db_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
 echo ""
 [ "$FAIL" -eq 0 ] && { echo "STATIC CHECKS: PASS"; exit 0; } || { echo "STATIC CHECKS: FAIL"; exit 1; }

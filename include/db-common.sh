@@ -988,6 +988,12 @@ EOF
 #   init_func: initialization function name (callback; no arguments, paths come from options.conf)
 #   cleanup_func: cleanup function name (callback)
 #   root_setup_func: root setup function name (callback)
+#   mysql_ver/mariadb_ver: version for the selected engine (one is empty)
+#   cnf_func: my.cnf generator for this engine
+#   root_setup_arg: reset_master for MySQL, command name for MariaDB
+# Usage: install_db_common db_type install_dir data_dir method boost threads \
+#          init_func cleanup_func root_setup_func mysql_ver mariadb_ver \
+#          cnf_func root_setup_arg
 install_db_common() {
   local db_type=$1
   local install_dir=$2
@@ -1000,6 +1006,24 @@ install_db_common() {
   local root_setup_func=$9
   local mysql_ver=${10:-}
   local mariadb_ver=${11:-}
+  local cnf_func=${12:-}
+  local root_setup_arg=${13:-}
+
+  # Compatibility defaults for callers that predate the explicit parameters.
+  if [ -z "${cnf_func}" ]; then
+    if [ "${db_type}" = "mysql" ]; then
+      cnf_func="generate_my_cnf_mysql8"
+    else
+      cnf_func="generate_my_cnf_mariadb"
+    fi
+  fi
+  if [ -z "${root_setup_arg}" ]; then
+    if [ "${db_type}" = "mysql" ]; then
+      root_setup_arg="no"
+    else
+      root_setup_arg="mariadb"
+    fi
+  fi
 
   # Fix libaio symlink for Debian 13+ / Ubuntu 24.04+
   fix_libaio_symlink
@@ -1077,13 +1101,9 @@ install_db_common() {
   setup_db_service ${install_dir} ${data_dir} || rc=$?
   popd
 
-  # Call cnf generation (MySQL uses cnf_func, MariaDB uses generate_my_cnf_mariadb)
+  # Call the engine's my.cnf generator.
   if [ ${rc} -eq 0 ]; then
-    if [[ "${db_type}" == "mysql" ]]; then
-      ${cnf_func} ${install_dir} ${data_dir} || rc=$?
-    else
-      generate_my_cnf_mariadb ${install_dir} ${data_dir} || rc=$?
-    fi
+    ${cnf_func} ${install_dir} ${data_dir} || rc=$?
   fi
 
   if [ ${rc} -eq 0 ]; then
@@ -1107,7 +1127,7 @@ install_db_common() {
   # Setup root password
   if [ ${rc} -eq 0 ]; then
     add_to_path ${install_dir}/bin
-    ${root_setup_func} ${install_dir} ${dbrootpwd} ${reset_master:-${root_cmd:-}} || rc=$?
+    ${root_setup_func} ${install_dir} ${dbrootpwd} ${root_setup_arg} || rc=$?
   fi
 
   if [ ${rc} -ne 0 ]; then

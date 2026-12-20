@@ -26,5 +26,6 @@ Install_MariaDB() {
     "${init_func}" \
     "${cleanup_func}" \
     "setup_mariadb_root" \
-    "" "${mariadb_ver}"
+    "" "${mariadb_ver}" \
+    "generate_my_cnf_mariadb" "${root_cmd}"
 }

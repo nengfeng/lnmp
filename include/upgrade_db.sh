@@ -49,6 +49,120 @@ rollback_db_upgrade() {
   return 1
 }
 
+# Apply a downloaded MySQL/MariaDB binary tree and restore the dump.
+# Usage: _upgrade_db_apply <mysql|mariadb> <install_dir> <data_dir> \
+#          <archive_dir> <archive_file> <backup_file> <gz|xz>
+# The caller has already stopped nothing: this function stops the old server,
+# moves the old tree aside, initializes the new one, restores the dump and
+# resets the root accounts. Any failure rolls back to the *_old_<ts> tree.
+_upgrade_db_apply() {
+  local db_type=$1
+  local install_dir=$2
+  local data_dir=$3
+  local archive_dir=$4
+  local archive_file=$5
+  local backup_file=$6
+  local extract_flag=$7
+  local db_ts timeout safe_script root_cmd
+
+  rm -rf "${archive_dir}"
+  echo "Extracting ${archive_file}......"
+  if [ "${extract_flag}" = "xz" ]; then
+    if ! tar xJf "${archive_file}"; then
+      echo "${CFAILURE}Extract failed: ${archive_file} is corrupted or truncated! Nothing was changed, please delete it and retry.${CEND}"
+      return 1
+    fi
+  else
+    if ! tar xzf "${archive_file}"; then
+      echo "${CFAILURE}Extract failed: ${archive_file} is corrupted or truncated! Nothing was changed, please delete it and retry.${CEND}"
+      return 1
+    fi
+  fi
+
+  if [ "${db_type}" = "mariadb" ]; then
+    if [ ! -e "${archive_dir}/bin/mysqld" ] || [ ! -f "${archive_dir}/scripts/mysql_install_db" ]; then
+      echo "${CFAILURE}Extracted tree incomplete (missing bin/mysqld or scripts/mysql_install_db)! Nothing was changed.${CEND}"
+      return 1
+    fi
+  else
+    if [ ! -f "${archive_dir}/bin/mysqld" ]; then
+      echo "${CFAILURE}Extracted tree incomplete (missing bin/mysqld)! Nothing was changed.${CEND}"
+      return 1
+    fi
+  fi
+
+  svc_stop mysqld
+  timeout=60
+  while pidof mysqld mariadbd >/dev/null 2>&1; do
+    [ $((timeout--)) -le 0 ] && { echo "${CFAILURE}Timeout waiting for MySQL to stop${CEND}"; return 1; }
+    sleep 1
+  done
+
+  db_ts=$(date +"%Y%m%d_%H%M%S")
+  mv "${install_dir}" "${install_dir}_old_${db_ts}"
+  mv "${data_dir}" "${data_dir}_old_${db_ts}"
+  [ ! -d "${install_dir}" ] && mkdir -p "${install_dir}"
+  mkdir -p "${data_dir}"
+  chown mysql:mysql -R "${data_dir}"
+  mv "${archive_dir}"/* "${install_dir}"/
+
+  if [ "${db_type}" = "mariadb" ]; then
+    # Use mariadbd-safe for MariaDB 11.x+, mysqld_safe for older versions.
+    safe_script="${install_dir}/bin/mariadbd-safe"
+    [ ! -f "${safe_script}" ] && safe_script="${install_dir}/bin/mysqld_safe"
+    if [ -f "${safe_script}" ] && [ -n "${allocator_so}" ]; then
+      sed -i 's@executing mysqld_safe@executing mysqld_safe\nexport LD_PRELOAD=/usr/local/lib/'"${allocator_so}"'@' "${safe_script}"
+    fi
+    if ! "${install_dir}/scripts/mysql_install_db" --user=mysql --basedir="${install_dir}" --datadir="${data_dir}"; then
+      echo "${CFAILURE}mysql_install_db failed! Rolling back.${CEND}"
+      rollback_db_upgrade "${install_dir}" "${data_dir}" "${db_ts}"
+      return 1
+    fi
+  else
+    if [ -n "${allocator_so}" ] && [ -f "${install_dir}/bin/mysqld_safe" ]; then
+      sed -i 's@executing mysqld_safe@executing mysqld_safe\nexport LD_PRELOAD=/usr/local/lib/'"${allocator_so}"'@' "${install_dir}/bin/mysqld_safe"
+    fi
+    [ -f "${install_dir}/bin/mysqld_safe" ] && sed -i "s@/usr/local/mysql@${install_dir}@g" "${install_dir}/bin/mysqld_safe"
+    # Guarded: a failed initialize (broken binary, permission issue) would
+    # otherwise only surface as the later startup timeout - with the new tree
+    # half in place and no clear cause.
+    if ! "${install_dir}/bin/mysqld" --initialize-insecure --user=mysql --basedir="${install_dir}" --datadir="${data_dir}"; then
+      echo "${CFAILURE}mysqld initialization failed! Rolling back.${CEND}"
+      rollback_db_upgrade "${install_dir}" "${data_dir}" "${db_ts}"
+      return 1
+    fi
+    [ -e "${install_dir}/my.cnf" ] && rm -f "${install_dir}/my.cnf"
+    sed -i '/myisam_repair_threads/d' /etc/my.cnf
+  fi
+
+  chown mysql:mysql -R "${data_dir}"
+  svc_start mysqld
+  if ! wait_for_db_ready "${install_dir}"; then
+    echo "${CFAILURE}Database failed to start${CEND}"
+    rollback_db_upgrade "${install_dir}" "${data_dir}" "${db_ts}"
+    return 1
+  fi
+
+  echo "Restoring data from ${backup_file}......"
+  if ! "${install_dir}/bin/mysql" < "${backup_file}"; then
+    echo "${CFAILURE}Data restore failed!${CEND}"
+    rollback_db_upgrade "${install_dir}" "${data_dir}" "${db_ts}"
+    return 1
+  fi
+  svc_restart mysqld
+  "${install_dir}/bin/mysql" -uroot -p"${dbrootpwd}" -e "drop database test;" >/dev/null 2>&1
+  "${install_dir}/bin/mysql" -uroot -p"${dbrootpwd}" -e "reset master;" >/dev/null 2>&1
+
+  if [ "${db_type}" = "mariadb" ]; then
+    root_cmd="mysql"
+    [ -x "${install_dir}/bin/mariadb" ] && root_cmd="mariadb"
+    setup_mariadb_root "${install_dir}" "${dbrootpwd}" "${root_cmd}" y
+  else
+    setup_mysql_root "${install_dir}" "${dbrootpwd}" "" y
+  fi
+  return $?
+}
+
 Upgrade_DB() {
   # PostgreSQL has no automated upgrade path in this script. Detect it BEFORE
   # the MySQL/MariaDB probe below: db_install_dir is never assigned on a
@@ -213,121 +327,13 @@ Upgrade_DB() {
     echo "Press Ctrl+c to cancel or Press any key to continue..."
     char=$(get_char)
   fi
-  if [[ "${DB}" == MariaDB ]]; then
-      rm -rf ${DB_filename}
-      echo "Extracting ${db_archive_file}......"
-      if ! tar xzf "${db_archive_file}"; then
-        echo "${CFAILURE}Extract failed: ${db_archive_file} is corrupted or truncated! Nothing was changed, please delete it and retry.${CEND}"
-        return 1
-      fi
-      if [ ! -e "${DB_filename}/bin/mysqld" ] || [ ! -f "${DB_filename}/scripts/mysql_install_db" ]; then
-        echo "${CFAILURE}Extracted tree incomplete (missing bin/mysqld or scripts/mysql_install_db)! Nothing was changed.${CEND}"
-        return 1
-      fi
-      svc_stop mysqld
-      local timeout=60
-      while pidof mysqld mariadbd >/dev/null 2>&1; do
-        [ $((timeout--)) -le 0 ] && { echo "${CFAILURE}Timeout waiting for MySQL to stop${CEND}"; return 1; }
-        sleep 1
-      done
-      local db_ts=$(date +"%Y%m%d_%H%M%S")
-      mv ${mariadb_install_dir}{,_old_${db_ts}}
-      mv ${mariadb_data_dir}{,_old_${db_ts}}
-      [ ! -d "${mariadb_install_dir}" ] && mkdir -p ${mariadb_install_dir}
-      mkdir -p ${mariadb_data_dir};chown mysql:mysql -R ${mariadb_data_dir}
-      mv ${DB_filename}/* ${mariadb_install_dir}/
-      # Inject tcmalloc for MariaDB (use mariadbd-safe for 11.x+, mysqld_safe for older)
-      local safe_script="${mariadb_install_dir}/bin/mariadbd-safe"
-      [ ! -f "${safe_script}" ] && safe_script="${mariadb_install_dir}/bin/mysqld_safe"
-      [ -f "${safe_script}" ] && [ -n "${allocator_so}" ] && sed -i 's@executing mysqld_safe@executing mysqld_safe\nexport LD_PRELOAD=/usr/local/lib/'"${allocator_so}"'@' ${safe_script}
-      if ! ${mariadb_install_dir}/scripts/mysql_install_db --user=mysql --basedir=${mariadb_install_dir} --datadir=${mariadb_data_dir}; then
-        echo "${CFAILURE}mysql_install_db failed! Rolling back.${CEND}"
-        rollback_db_upgrade ${mariadb_install_dir} ${mariadb_data_dir} ${db_ts}
-        return 1
-      fi
-      chown mysql:mysql -R ${mariadb_data_dir}
-      svc_start mysqld
-      if ! wait_for_db_ready ${mariadb_install_dir}; then
-        echo "${CFAILURE}Database failed to start${CEND}"
-        rollback_db_upgrade ${mariadb_install_dir} ${mariadb_data_dir} ${db_ts}
-        return 1
-      fi
-      echo "Restoring data from ${DB_backup_file}......"
-      if ! ${mariadb_install_dir}/bin/mysql < "${DB_backup_file}"; then
-        echo "${CFAILURE}Data restore failed!${CEND}"
-        rollback_db_upgrade ${mariadb_install_dir} ${mariadb_data_dir} ${db_ts}
-        return 1
-      fi
-      svc_restart mysqld
-      ${mariadb_install_dir}/bin/mysql -uroot -p"${dbrootpwd}" -e "drop database test;" >/dev/null 2>&1
-      ${mariadb_install_dir}/bin/mysql -uroot -p"${dbrootpwd}" -e "reset master;" >/dev/null 2>&1
-      # No mysql_upgrade: this is a dump+restore (logical) upgrade, so every
-      # table is rebuilt by the new server, and MariaDB 10.4+ upgrades its
-      # schema automatically on startup. mysql_upgrade is unneeded here.
-      # Reset root user permissions (including root@'127.0.0.1')
-      local root_cmd="mysql"
-      [ -x "${mariadb_install_dir}/bin/mariadb" ] && root_cmd="mariadb"
-      setup_mariadb_root ${mariadb_install_dir} ${dbrootpwd} ${root_cmd} y
-      [ $? -eq 0 ] &&  echo "You have ${CMSG}successfully${CEND} upgrade from ${CMSG}${OLD_db_ver}${CEND} to ${CMSG}${NEW_db_ver}${CEND}"
-    elif [[ "${DB}" == MySQL ]]; then
-      rm -rf ${DB_filename}
-      echo "Extracting ${db_archive_file}......"
-      if ! tar xJf "${db_archive_file}"; then
-        echo "${CFAILURE}Extract failed: ${db_archive_file} is corrupted or truncated! Nothing was changed, please delete it and retry.${CEND}"
-        return 1
-      fi
-      if [ ! -f "${DB_filename}/bin/mysqld" ]; then
-        echo "${CFAILURE}Extracted tree incomplete (missing bin/mysqld)! Nothing was changed.${CEND}"
-        return 1
-      fi
-      svc_stop mysqld
-      local timeout=60
-      while pidof mysqld >/dev/null 2>&1; do
-        [ $((timeout--)) -le 0 ] && { echo "${CFAILURE}Timeout waiting for MySQL to stop${CEND}"; return 1; }
-        sleep 1
-      done
-      local db_ts=$(date +"%Y%m%d_%H%M%S")
-      mv ${mysql_install_dir}{,_old_${db_ts}}
-      mv ${mysql_data_dir}{,_old_${db_ts}}
-      [ ! -d "${mysql_install_dir}" ] && mkdir -p ${mysql_install_dir}
-      mkdir -p ${mysql_data_dir};chown mysql:mysql -R ${mysql_data_dir}
-      mv ${DB_filename}/* ${mysql_install_dir}/
-      [ -n "${allocator_so}" ] && sed -i 's@executing mysqld_safe@executing mysqld_safe\nexport LD_PRELOAD=/usr/local/lib/'"${allocator_so}"'@' ${mysql_install_dir}/bin/mysqld_safe
-      sed -i "s@/usr/local/mysql@${mysql_install_dir}@g" ${mysql_install_dir}/bin/mysqld_safe
-      # Guarded: a failed initialize (broken binary, permission issue) would
-      # otherwise only surface as the later startup timeout - with the new tree
-      # half in place and no clear cause.
-      if ! ${mysql_install_dir}/bin/mysqld --initialize-insecure --user=mysql --basedir=${mysql_install_dir} --datadir=${mysql_data_dir}; then
-        echo "${CFAILURE}mysqld initialization failed! Rolling back.${CEND}"
-        rollback_db_upgrade ${mysql_install_dir} ${mysql_data_dir} ${db_ts}
-        return 1
-      fi
-
-      chown mysql:mysql -R ${mysql_data_dir}
-      [ -e "${mysql_install_dir}/my.cnf" ] && rm -rf ${mysql_install_dir}/my.cnf
-      sed -i '/myisam_repair_threads/d' /etc/my.cnf
-      svc_start mysqld
-      if ! wait_for_db_ready ${mysql_install_dir}; then
-        echo "${CFAILURE}Database failed to start${CEND}"
-        rollback_db_upgrade ${mysql_install_dir} ${mysql_data_dir} ${db_ts}
-        return 1
-      fi
-      echo "Restoring data from ${DB_backup_file}......"
-      if ! ${mysql_install_dir}/bin/mysql < "${DB_backup_file}"; then
-        echo "${CFAILURE}Data restore failed!${CEND}"
-        rollback_db_upgrade ${mysql_install_dir} ${mysql_data_dir} ${db_ts}
-        return 1
-      fi
-      svc_restart mysqld
-      ${mysql_install_dir}/bin/mysql -uroot -p"${dbrootpwd}" -e "drop database test;" >/dev/null 2>&1
-      ${mysql_install_dir}/bin/mysql -uroot -p"${dbrootpwd}" -e "reset master;" >/dev/null 2>&1
-      # No mysql_upgrade: this is a dump+restore (logical) upgrade, so every
-      # table is rebuilt by the new server, and MySQL 8.0.16+ upgrades its
-      # schema automatically on startup. The binary is a no-op since 8.0.16
-      # and was removed entirely in 8.4.
-      # Reset root user permissions (including root@'127.0.0.1')
-      setup_mysql_root ${mysql_install_dir} ${dbrootpwd} "" y
-      [ $? -eq 0 ] &&  echo "You have ${CMSG}successfully${CEND} upgrade from ${CMSG}${OLD_db_ver}${CEND} to ${CMSG}${NEW_db_ver}${CEND}"
-    fi
+  if [ "${DB}" = "MariaDB" ]; then
+    _upgrade_db_apply "mariadb" "${mariadb_install_dir}" "${mariadb_data_dir}" \
+      "${DB_filename}" "${db_archive_file}" "${DB_backup_file}" "gz"
+  else
+    _upgrade_db_apply "mysql" "${mysql_install_dir}" "${mysql_data_dir}" \
+      "${DB_filename}" "${db_archive_file}" "${DB_backup_file}" "xz"
+  fi
+  [ $? -eq 0 ] && echo "You have ${CMSG}successfully${CEND} upgrade from ${CMSG}${OLD_db_ver}${CEND} to ${CMSG}${NEW_db_ver}${CEND}"
   popd > /dev/null
 }
