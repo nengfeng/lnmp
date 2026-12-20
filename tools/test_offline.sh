@@ -1178,8 +1178,8 @@ unset db_install_dir pgsql_install_dir
 echo "== offline prefetch covers every installable database version =="
 # The gap: sources.conf carried mariadb123/mariadb118 but nothing for 11.4 or
 # 10.11, mysql-src was pinned to 9.7, and one "postgresql" key resolved to
-# pgsql18_ver - so db_option 6/7, a source build of MySQL 8.4/8.0, and
-# pgsql_option 2/3 left nothing to pre-download, and an offline install then
+# pgsql19_ver - so db_option 6/7, a source build of MySQL 8.4/8.0, and
+# pgsql_option 2/3/4 left nothing to pre-download, and an offline install then
 # died on a missing source. The check is two-sided on purpose: a key with no
 # get_version case, or the reverse, only fails at download time.
 set +e
@@ -1241,8 +1241,9 @@ _pf mariadb-src     "${mariadb118_ver}"
 _pf mariadb114-src  "${mariadb114_ver}"
 _pf mariadb1011-src "${mariadb1011_ver}"
 
-# PostgreSQL source builds (db_option 8, pgsqlinstallmethod 2, pgsql_option 1-3)
-_pf postgresql   "${pgsql18_ver}"
+# PostgreSQL source builds (db_option 8, pgsqlinstallmethod 2, pgsql_option 1-4)
+_pf postgresql   "${pgsql19_ver}"
+_pf postgresql19 "${pgsql19_ver}"
 _pf postgresql18 "${pgsql18_ver}"
 _pf postgresql17 "${pgsql17_ver}"
 _pf postgresql16 "${pgsql16_ver}"

@@ -222,7 +222,8 @@ get_version() {
     mariadb-src)    ver=${VERSIONS[mariadb118_ver]} ;;
     mariadb114-src) ver=${VERSIONS[mariadb114_ver]} ;;
     mariadb1011-src) ver=${VERSIONS[mariadb1011_ver]} ;;
-    postgresql)     ver=${VERSIONS[pgsql18_ver]} ;;
+    postgresql)     ver=${VERSIONS[pgsql19_ver]} ;;
+    postgresql19)   ver=${VERSIONS[pgsql19_ver]} ;;
     postgresql18)   ver=${VERSIONS[pgsql18_ver]} ;;
     postgresql17)   ver=${VERSIONS[pgsql17_ver]} ;;
     postgresql16)   ver=${VERSIONS[pgsql16_ver]} ;;

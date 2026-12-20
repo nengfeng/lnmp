@@ -311,7 +311,7 @@ fi
 pgsql_json=$(curl -sL --connect-timeout 10 --max-time 20 \
   "https://www.postgresql.org/versions.json" 2>/dev/null)
 if [ -n "$pgsql_json" ]; then
-  for pg_major in 16 17 18; do
+  for pg_major in 16 17 18 19; do
     total=$((total + 1))
     pg_latest=$(echo "$pgsql_json" | python3 -c "
 import json,sys

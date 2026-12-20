@@ -26,6 +26,7 @@ mariadb118_ver=11.8.10
 mariadb114_ver=11.4.14
 mariadb1011_ver=10.11.20
 
+pgsql19_ver=19.0
 pgsql18_ver=18.7
 pgsql17_ver=17.12
 pgsql16_ver=16.16

@@ -12,7 +12,7 @@
 ### 数据库
 - MySQL 8.0 / 8.4 / 9.7 / 26.10（26.10 为 Innovation 测试版，非 LTS，仅支持二进制安装）
 - MariaDB 10.11 / 11.4 / 11.8 / 12.3
-- PostgreSQL 16 / 17 / 18
+- PostgreSQL 16 / 17 / 18 / 19
 
 ### PHP
 - PHP 8.3 / 8.4 / 8.5 / 8.6 (支持多版本共存)
@@ -81,7 +81,7 @@ vim options.conf
 | `--dbrootpwd` | 密码 | 数据库超级密码，MySQL/MariaDB 的 `root` 与 PostgreSQL 的 `postgres` 共用；不可含 `+`、`\|`、`&` |
 | `--dbinstallmethod` | `1-2` | MySQL/MariaDB 安装方式：1=二进制包（默认）、2=源码编译；ARM 上强制 2 |
 | `--pgsqlinstallmethod` | `1-2` | PostgreSQL 安装方式：1=APT 源（默认）、2=源码编译 |
-| `--pgsql_ver` | 版本号 | PostgreSQL 版本，默认取最新（18.x）；交互菜单给 18/17/16 |
+| `--pgsql_ver` | 版本号 | PostgreSQL 版本，默认取最新（19.x）；交互菜单给 19/18/17/16 |
 | `--pureftpd` | - | 安装 Pure-FTPd |
 | `--redis` | - | 安装 Redis |
 | `--memcached` | - | 安装 Memcached |

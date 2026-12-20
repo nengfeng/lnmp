@@ -66,7 +66,7 @@ Show_Help() {
   --db_option [1-9]           Install DB version
   --dbinstallmethod [1-2]     DB install method, default: 1 binary install
   --pgsqlinstallmethod [1-2]  PostgreSQL install method, default: 1 APT repository
-  --pgsql_ver [version]       PostgreSQL version, default: latest (18.x)
+  --pgsql_ver [version]       PostgreSQL version, default: latest (19.x)
   --dbrootpwd [password]      DB super password
   --pureftpd                  Install Pure-Ftpd
   --redis                     Install Redis
@@ -462,14 +462,16 @@ if [[ ${ARG_NUM} == 0 ]]; then
       # PostgreSQL version
       if [[ "${db_option}" == 8 ]]; then
         echo 'Please select a version of the PostgreSQL:'
-        printf "%b" "	${CMSG}1${CEND}. Install PostgreSQL-18\n"
-        printf "%b" "	${CMSG}2${CEND}. Install PostgreSQL-17\n"
-        printf "%b" "	${CMSG}3${CEND}. Install PostgreSQL-16\n"
-        select_number "Please input a number" pgsql_option 1 3 1
+        printf "%b" "	${CMSG}1${CEND}. Install PostgreSQL-19\n"
+        printf "%b" "	${CMSG}2${CEND}. Install PostgreSQL-18\n"
+        printf "%b" "	${CMSG}3${CEND}. Install PostgreSQL-17\n"
+        printf "%b" "	${CMSG}4${CEND}. Install PostgreSQL-16\n"
+        select_number "Please input a number" pgsql_option 1 4 1
         case "${pgsql_option}" in
-          1) pgsql_ver=${pgsql18_ver} ;;
-          2) pgsql_ver=${pgsql17_ver} ;;
-          3) pgsql_ver=${pgsql16_ver} ;;
+          1) pgsql_ver=${pgsql19_ver} ;;
+          2) pgsql_ver=${pgsql18_ver} ;;
+          3) pgsql_ver=${pgsql17_ver} ;;
+          4) pgsql_ver=${pgsql16_ver} ;;
         esac
 
         echo "Please choose installation of PostgreSQL:"
@@ -611,7 +613,7 @@ mphp_php_ver=""
 
 [[ "${armplatform}" == "y" && "${db_option}" != 9 ]] && dbinstallmethod=2
 # PostgreSQL non-interactive defaults (interactive menu sets these at runtime)
-[[ "${db_option}" == 8 && -z "${pgsql_ver}" ]] && pgsql_ver=${pgsql18_ver}
+[[ "${db_option}" == 8 && -z "${pgsql_ver}" ]] && pgsql_ver=${pgsql19_ver}
 # Check memory + disk BEFORE downloading: a box with <5GB free otherwise
 # downloads everything and dies mid-`make` with 'No space left on device',
 # unrelated to the real cause. Skipped in --preflight (that only validates
