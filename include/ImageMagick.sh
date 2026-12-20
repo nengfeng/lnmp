@@ -68,7 +68,11 @@ Install_ImageMagick() {
       return 1
     fi
     
-    tar xzf ${imagemagick_filename}
+    if ! ext_extract_src "${imagemagick_filename}" "${src_dir}"; then
+      echo "${CFAILURE}Failed to extract ${imagemagick_filename}${CEND}"
+      popd > /dev/null
+      return 1
+    fi
     #if [[ "${PM}" == 'yum' ]]; then
     #  yum -y install libwebp-devel
     #elif [[ "${PM}" == 'apt-get' ]]; then
@@ -107,7 +111,7 @@ Install_pecl_imagick() {
     phpExtensionDir=$(${php_install_dir}/bin/php-config --extension-dir)
 
     src_url=https://pecl.php.net/get/imagick-${imagick_ver}.tgz && Download_src
-    tar xzf imagick-${imagick_ver}.tgz
+    ext_extract_src "imagick-${imagick_ver}.tgz" "imagick-${imagick_ver}" || fail_msg "PHP imagick module"
     pushd imagick-${imagick_ver} > /dev/null
     
     # Set environment to find MagickWand-config

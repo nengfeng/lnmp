@@ -115,6 +115,17 @@ ext_set_from_names() {
   done
 }
 
+# Extract a source archive into a clean directory. A failed build leaves
+# generated *.dep/dependency files behind; extracting the next attempt on top
+# of them makes make chase stale paths (e.g. PHP 8.6's new
+# main/streams/php_stream_errors.h after a rollback to 8.5 headers).
+# Usage: ext_extract_src <archive> <top-dir>
+ext_extract_src() {
+  local archive=$1 dir=$2
+  rm -rf -- "${dir}"
+  tar xzf "${archive}"
+}
+
 # Install a single PHP extension
 # Usage: install_php_ext <ext_name>
 install_php_ext() {

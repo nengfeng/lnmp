@@ -6,7 +6,7 @@ Install_APCU() {
   if [ -e "${php_install_dir}/bin/phpize" ]; then
     pushd ${current_dir}/src > /dev/null
     phpExtensionDir=$(${php_install_dir}/bin/php-config --extension-dir)
-    tar xzf apcu-${apcu_ver}.tgz
+    ext_extract_src "apcu-${apcu_ver}.tgz" "apcu-${apcu_ver}" || fail_msg "PHP APCu module"
     pushd apcu-${apcu_ver} > /dev/null
     ${php_install_dir}/bin/phpize
     ./configure --with-php-config=${php_install_dir}/bin/php-config

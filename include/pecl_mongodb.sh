@@ -8,7 +8,7 @@ Install_pecl_mongodb() {
     phpExtensionDir=$(${php_install_dir}/bin/php-config --extension-dir)
 
     src_url=https://pecl.php.net/get/mongodb-${pecl_mongodb_ver}.tgz && Download_src
-    tar xzf mongodb-${pecl_mongodb_ver}.tgz
+    ext_extract_src "mongodb-${pecl_mongodb_ver}.tgz" "mongodb-${pecl_mongodb_ver}" || fail_msg "PHP mongodb module"
     pushd mongodb-${pecl_mongodb_ver} > /dev/null
     ${php_install_dir}/bin/phpize
     ./configure --with-php-config=${php_install_dir}/bin/php-config

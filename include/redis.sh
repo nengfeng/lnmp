@@ -14,7 +14,7 @@ redis_disable_bundled_modules() {
 
 Install_redis_server() {
   pushd ${current_dir}/src > /dev/null
-  tar xzf redis-${redis_ver}.tar.gz
+  ext_extract_src "redis-${redis_ver}.tar.gz" "redis-${redis_ver}" || fail_msg "Redis-server"
   pushd redis-${redis_ver} > /dev/null
   # Redis 8+ bundles the Redis Stack modules and its default 'make' builds them
   # too, which pulls in toolchains this installer neither provisions nor needs
@@ -84,11 +84,16 @@ Install_pecl_redis() {
     fi
 
     echo "Using phpredis ${_redis_ver} for PHP $(${php_install_dir}/bin/php-config --version)"
-    tar xzf "${_redis_tgz}"
-    pushd redis-${_redis_ver} > /dev/null
-    ${php_install_dir}/bin/phpize
-    ./configure --with-php-config=${php_install_dir}/bin/php-config
-    compile_and_install
+    ext_extract_src "${_redis_tgz}" "redis-${_redis_ver}" \
+      || fail_msg "extract ${_redis_tgz}"
+    pushd redis-${_redis_ver} > /dev/null \
+      || fail_msg "enter redis-${_redis_ver}"
+    if ! "${php_install_dir}/bin/phpize" \
+      || ! ./configure --with-php-config="${php_install_dir}/bin/php-config" \
+      || ! compile_and_install; then
+      popd > /dev/null
+      fail_msg "PHP Redis module"
+    fi
     popd > /dev/null
     if [ -f "${phpExtensionDir}/redis.so" ]; then
       echo 'extension=redis.so' > ${php_install_dir}/etc/php.d/05-redis.ini

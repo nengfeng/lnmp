@@ -8,7 +8,7 @@ Install_pecl_swoole() {
     phpExtensionDir=$(${php_install_dir}/bin/php-config --extension-dir)
 
     src_url=https://pecl.php.net/get/swoole-${swoole_ver}.tgz && Download_src
-    tar xzf swoole-${swoole_ver}.tgz
+    ext_extract_src "swoole-${swoole_ver}.tgz" "swoole-${swoole_ver}" || fail_msg "PHP swoole module"
     pushd swoole-${swoole_ver} > /dev/null
     ${php_install_dir}/bin/phpize
     ./configure --with-php-config=${php_install_dir}/bin/php-config --enable-openssl --with-openssl-dir=${openssl_install_dir} --enable-http2 --enable-swoole-json --enable-swoole-curl

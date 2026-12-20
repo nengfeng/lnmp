@@ -8,7 +8,7 @@ Install_memcached_server() {
   id -u memcached >/dev/null 2>&1
   [ $? -ne 0 ] && useradd -M -s /sbin/nologin memcached
 
-  tar xzf memcached-${memcached_ver}.tar.gz
+  ext_extract_src "memcached-${memcached_ver}.tar.gz" "memcached-${memcached_ver}" || fail_msg "memcached-server"
   pushd memcached-${memcached_ver} > /dev/null
   [ ! -d "${memcached_install_dir}" ] && mkdir -p ${memcached_install_dir}
   ./configure --prefix=${memcached_install_dir} --enable-sasl --enable-sasl-pwdb
@@ -33,7 +33,7 @@ Install_pecl_memcache() {
     pushd ${current_dir}/src > /dev/null
     phpExtensionDir=$(${php_install_dir}/bin/php-config --extension-dir)
 
-    tar xzf memcache-${pecl_memcache_ver}.tgz
+    ext_extract_src "memcache-${pecl_memcache_ver}.tgz" "memcache-${pecl_memcache_ver}" || fail_msg "PHP memcache module"
     pushd memcache-${pecl_memcache_ver} > /dev/null
     ${php_install_dir}/bin/phpize
     ./configure --with-php-config=${php_install_dir}/bin/php-config
@@ -55,7 +55,7 @@ Install_pecl_memcached() {
     pushd ${current_dir}/src > /dev/null
     phpExtensionDir=$(${php_install_dir}/bin/php-config --extension-dir)
     # php memcached extension
-    tar xzf libmemcached-${libmemcached_ver}.tar.gz
+    ext_extract_src "libmemcached-${libmemcached_ver}.tar.gz" "libmemcached-${libmemcached_ver}" || fail_msg "PHP memcached module"
     patch -d libmemcached-${libmemcached_ver} -p0 < libmemcached-build.patch
     pushd libmemcached-${libmemcached_ver} > /dev/null
     sed -i "s@lthread -pthread -pthreads@lthread -lpthread -pthreads@" ./configure
@@ -64,7 +64,7 @@ Install_pecl_memcached() {
     popd > /dev/null
     cleanup_src libmemcached-${libmemcached_ver}
 
-    tar xzf memcached-${pecl_memcached_ver}.tgz
+    ext_extract_src "memcached-${pecl_memcached_ver}.tgz" "memcached-${pecl_memcached_ver}" || fail_msg "PHP memcached module"
 
     # PHP 8.6 removed XtOffsetOf and zval_dtor; php-memcached 3.4.0 needs the
     # upstream PHP 8.6 compatibility patch. Newer releases may include it.

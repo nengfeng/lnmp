@@ -8,7 +8,7 @@ Install_pecl_yaf() {
     phpExtensionDir=$(${php_install_dir}/bin/php-config --extension-dir)
 
     src_url=https://pecl.php.net/get/yaf-${yaf_ver}.tgz && Download_src
-    tar xzf yaf-${yaf_ver}.tgz
+    ext_extract_src "yaf-${yaf_ver}.tgz" "yaf-${yaf_ver}" || fail_msg "PHP yaf module"
     pushd yaf-${yaf_ver} > /dev/null
     ${php_install_dir}/bin/phpize
     ./configure --with-php-config=${php_install_dir}/bin/php-config

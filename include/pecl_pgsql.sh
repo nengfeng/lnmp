@@ -11,6 +11,7 @@ Install_pecl_pgsql() {
     pushd ${current_dir}/src > /dev/null
     phpExtensionDir=$(${php_install_dir}/bin/php-config --extension-dir)
     PHP_detail_ver=$(${php_install_dir}/bin/php-config --version)
+    rm -rf "php-${PHP_detail_ver}/ext/pgsql" "php-${PHP_detail_ver}/ext/pdo_pgsql"
     tar xzf php-${PHP_detail_ver}.tar.gz
     pushd php-${PHP_detail_ver}/ext/pgsql > /dev/null
     ${php_install_dir}/bin/phpize

@@ -793,6 +793,7 @@ rm -rf "$_oi"
 echo "== _imagemagick_libs_broken (include/ImageMagick.sh) =="
 # libMagickCore links the system libzip; when the soname moves (4 -> 5) the
 # existing install is unusable and must be rebuilt, not skipped as "installed".
+. "$ROOT/include/ext-common.sh"
 . "$ROOT/include/ImageMagick.sh"
 _im="$work/imagemagick"; mkdir -p "$_im/lib"
 imagick_install_dir="$_im"
@@ -1514,6 +1515,36 @@ EOF
   && ok "redis config disables bundled modules and preserves user loadmodule" \
   || ko "redis config module handling regression (exit ${_redis_cfg_ok})"
 unset _redis_cfg_ok
+
+echo "== extension source extraction clears stale build state =="
+# A failed cross-version extension build (e.g. phpredis for PHP 8.6) leaves
+# generated *.dep files in src/. Re-extracting the same source directory for a
+# different PHP leaves make depending on headers that no longer exist, like
+# /usr/local/php/include/php/main/streams/php_stream_errors.h. Extraction must
+# start from a clean directory.
+_ex_src="$work/ext_extract_src"
+rm -rf "$_ex_src"
+mkdir -p "$_ex_src/build/pkg-1.0" "$_ex_src/work/pkg-1.0"
+printf 'fresh\n' > "$_ex_src/build/pkg-1.0/config.m4"
+tar czf "$_ex_src/pkg-1.0.tgz" -C "$_ex_src/build" pkg-1.0
+printf 'stale dep\n' > "$_ex_src/work/pkg-1.0/redis.dep"
+(
+  cd "$_ex_src/work" || exit 1
+  . "$ROOT/include/ext-common.sh"
+  ext_extract_src "../pkg-1.0.tgz" "pkg-1.0" || exit 2
+  [ ! -e "pkg-1.0/redis.dep" ] || exit 3
+  [ -f "pkg-1.0/config.m4" ] || exit 4
+); _ex_rc=$?
+[ "$_ex_rc" -eq 0 ] \
+  && ok "ext_extract_src removes stale build files before extracting" \
+  || ko "ext_extract_src kept stale files (exit ${_ex_rc})"
+grep -q 'ext_extract_src "${_redis_tgz}" "redis-${_redis_ver}"' "$ROOT/include/redis.sh" \
+  && ok "redis extracts phpredis into a clean directory" \
+  || ko "redis no longer cleans its source directory before extracting"
+grep -q '|| ! compile_and_install; then' "$ROOT/include/redis.sh" \
+  && ok "redis stops when phpize/configure/make fails" \
+  || ko "redis ignores a failed build step"
+unset _ex_src _ex_rc
 
 echo "== db install helpers (include/db-common.sh) =="
 if bash "$ROOT/tools/test_db_install.sh"; then

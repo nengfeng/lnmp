@@ -8,7 +8,7 @@ Install_pecl_phalcon() {
     phpExtensionDir=$(${php_install_dir}/bin/php-config --extension-dir)
 
     src_url=https://pecl.php.net/get/phalcon-${phalcon_ver}.tgz && Download_src
-    tar xzf phalcon-${phalcon_ver}.tgz
+    ext_extract_src "phalcon-${phalcon_ver}.tgz" "phalcon-${phalcon_ver}" || fail_msg "PHP phalcon module"
     pushd phalcon-${phalcon_ver} > /dev/null
     ${php_install_dir}/bin/phpize
     info_msg "It may take a few minutes... "

@@ -8,7 +8,7 @@ Install_pecl_xdebug() {
     phpExtensionDir=$(${php_install_dir}/bin/php-config --extension-dir)
 
     src_url=https://pecl.php.net/get/xdebug-${xdebug_ver}.tgz && Download_src
-    tar xzf xdebug-${xdebug_ver}.tgz
+    ext_extract_src "xdebug-${xdebug_ver}.tgz" "xdebug-${xdebug_ver}" || fail_msg "PHP xdebug module"
     pushd xdebug-${xdebug_ver} > /dev/null
     ${php_install_dir}/bin/phpize
     ./configure --with-php-config=${php_install_dir}/bin/php-config
