@@ -74,7 +74,7 @@ make(){
       echo fixture > "${WEB_LUAJIT_INC}/luajit.h"
       ;;
     */lua-resty-core-*)
-      mkdir -p "${WEB_LUA_LIB_DIR}/resty/core"
+      mkdir -p "${WEB_LUA_LIB_DIR}/resty"
       echo fixture > "${WEB_LUA_LIB_DIR}/resty/core.lua"
       ;;
     */lua-resty-lrucache-*)

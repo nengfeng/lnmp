@@ -102,6 +102,7 @@ ensure_lua_resty() {
     echo "${lua_resty_core_ver}" > "${WEB_LUA_LIB_DIR}/.lnmp-lua-resty-core.version"
     popd > /dev/null
     if [ -f "${WEB_LUA_LIB_DIR}/resty/core.lua" ] && [ ! -e "${WEB_LUA_LIB_DIR}/resty/core/init.lua" ]; then
+      mkdir -p "${WEB_LUA_LIB_DIR}/resty/core" || return 1
       cp "${WEB_LUA_LIB_DIR}/resty/core.lua" "${WEB_LUA_LIB_DIR}/resty/core/init.lua" || return 1
     fi
     rm -rf "${dir}"
