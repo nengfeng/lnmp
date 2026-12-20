@@ -533,77 +533,6 @@ EOF
 }
 
 # ============================================
-# Download Functions
-# ============================================
-
-# Download and verify file with MD5
-# Usage: download_verify url filename md5sum backup_url
-download_verify() {
-  local url=$1
-  local filename=$2
-  local expected_md5=$3
-  local backup_url=${4:-}
-  local try_count=0
-  
-  # Security: Use HTTPS with certificate verification
-  wget -c "${url}"
-
-  while [ "$(md5sum "${filename}" 2>/dev/null | awk '{print $1}')" != "${expected_md5}" ]; do
-    if [ -n "${backup_url}" ] && [ ${try_count} -ge 3 ]; then
-      wget -c "${backup_url}/${filename}"
-    else
-      wget -c "${url}"
-    fi
-    let "try_count++"
-    [[ "$(md5sum "${filename}" 2>/dev/null | awk '{print $1}')" == "${expected_md5}" || "${try_count}" == 6 ]] && break || continue
-  done
-  
-  if [[ "${try_count}" == 6 ]]; then
-    echo "${CFAILURE}${filename} download failed! ${CEND}"
-    return 1
-  fi
-  return 0
-}
-
-# ============================================
-# Utility Functions
-# ============================================
-
-# Check if command exists
-# Usage: command_exists git
-command_exists() {
-  command -v "$1" >/dev/null 2>&1
-}
-
-# Get memory size in MB
-get_memory_size() {
-  free -m | awk '/Mem:/ {print $2}'
-}
-
-# Get CPU core count
-get_cpu_count() {
-  grep -c processor /proc/cpuinfo
-}
-
-# Check if directory exists and create if not
-# Usage: ensure_dir /path/to/directory
-ensure_dir() {
-  [ ! -d "$1" ] && mkdir -p "$1"
-}
-
-# Check if file exists
-# Usage: file_exists /path/to/file
-file_exists() {
-  [ -f "$1" ]
-}
-
-# Get file size in bytes
-# Usage: get_file_size /path/to/file
-get_file_size() {
-  stat -c %s "$1" 2>/dev/null || echo 0
-}
-
-# ============================================
 # Compilation Functions
 # ============================================
 
@@ -849,22 +778,6 @@ svc_disable() {
   fi
 }
 
-# Enable and start a service
-# Usage: enable_service <service_name>
-enable_service() {
-  local service=$1
-  svc_enable "${service}"
-  svc_start "${service}"
-}
-
-# Stop and disable a service
-# Usage: disable_service <service_name>
-disable_service() {
-  local service=$1
-  svc_stop "${service}" yes
-  svc_disable "${service}"
-}
-
 # Check if a service is active/running
 # Usage: svc_is_active <service_name>
 # Returns: 0 if running, 1 if not
@@ -927,20 +840,6 @@ svc_daemon_reload() {
   fi
 }
 
-# Restart web server (nginx/php-fpm)
-# Usage: restart_web_services
-restart_web_services() {
-  svc_restart nginx yes
-  svc_restart php-fpm yes
-}
-
-# Reload web server (nginx/php-fpm)
-# Usage: reload_web_services
-reload_web_services() {
-  svc_reload nginx yes
-  svc_reload php-fpm yes
-}
-
 # ============================================
 # Path and Environment Functions
 # ============================================
@@ -981,16 +880,6 @@ add_lib_path() {
 # Usage: cleanup_src dir1 dir2 ...
 cleanup_src() {
   rm -rf "$@"
-}
-
-# Cleanup multiple versioned directories
-# Usage: cleanup_versions prefix- version1 version2
-cleanup_versions() {
-  local prefix=$1
-  shift
-  for ver in "$@"; do
-    rm -rf ${prefix}-${ver}
-  done
 }
 
 # Improve web directory permissions for enhanced security
@@ -1076,78 +965,4 @@ check_system_resources() {
   fi
   
   echo "${CSUCCESS}System resource check passed${CEND}"
-}
-
-# Check compilation dependencies
-# Usage: check_compilation_dependencies
-check_compilation_dependencies() {
-  echo "${CMSG}Checking compilation dependencies...${CEND}"
-  
-  local missing_deps=()
-  
-  # Check essential compilation tools
-  if ! command -v gcc >/dev/null 2>&1; then
-    missing_deps+=("gcc")
-  fi
-  
-  if ! command -v make >/dev/null 2>&1; then
-    missing_deps+=("make")
-  fi
-  
-  # Check for cmake (needed for MySQL/MariaDB)
-  if ! command -v cmake >/dev/null 2>&1; then
-    missing_deps+=("cmake")
-  fi
-  
-  # Check for wget/curl
-  if ! command -v wget >/dev/null 2>&1 && ! command -v curl >/dev/null 2>&1; then
-    missing_deps+=("wget or curl")
-  fi
-  
-  if [ ${#missing_deps[@]} -gt 0 ]; then
-    echo "${CFAILURE}Missing compilation dependencies:${CEND}"
-    for dep in "${missing_deps[@]}"; do
-      echo "  - $dep"
-    done
-    echo ""
-    echo "Install with:"
-    echo "  apt-get install -y gcc make cmake wget curl"
-    exit 1
-  fi
-  
-  echo "${CSUCCESS}Compilation dependencies check passed${CEND}"
-}
-
-# Compile with timeout and progress monitoring
-# Usage: compile_with_progress [timeout_seconds] [extra_make_args]
-compile_with_progress() {
-  local timeout=${1:-3600}  # Default 1 hour
-  local extra_args=${2:-}
-  local log_file="${current_dir:-.}/compile_$(date +%Y%m%d_%H%M%S).log"
-  
-  echo "${CMSG}Starting compilation (timeout: ${timeout}s)...${CEND}"
-  echo "Log file: ${log_file}"
-  
-  # Start compilation with timeout
-  local exit_status=0
-  if command -v timeout >/dev/null 2>&1; then
-    # Use timeout command if available
-    timeout ${timeout} make -j ${THREAD} ${extra_args} 2>&1 | tee "${log_file}"
-    exit_status=${PIPESTATUS[0]}
-  else
-    # Fallback without timeout
-    make -j ${THREAD} ${extra_args} 2>&1 | tee "${log_file}"
-    exit_status=${PIPESTATUS[0]}
-  fi
-  
-  if [ $exit_status -eq 0 ]; then
-    echo "${CSUCCESS}Compilation successful${CEND}"
-    make install 2>&1 | tee -a "${log_file}"
-    return ${PIPESTATUS[0]}
-  else
-    echo "${CFAILURE}Compilation failed${CEND}"
-    echo "Last 30 lines of log:"
-    tail -30 "${log_file}"
-    return 1
-  fi
 }

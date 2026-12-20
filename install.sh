@@ -61,7 +61,7 @@ Show_Help() {
   --phpcache_option [1-2]     Install PHP opcode cache, default: 1 opcache
   --php_extensions [ext name] Install PHP extensions, include ioncube,
                               imagick,fileinfo,imap,ldap,phalcon,
-                              yaf,redis,memcached,memcache,mongodb,swoole,xdebug
+                              yaf,redis,memcached,memcache,mongodb,pgsql,swoole,xdebug
   --nodejs                    Install Nodejs
   --db_option [1-9]           Install DB version
   --dbinstallmethod [1-2]     DB install method, default: 1 binary install
@@ -101,6 +101,7 @@ parse_php_extensions() {
   [ -n "$(echo ${exts} | grep -w memcached)" ] && pecl_memcached=1
   [ -n "$(echo ${exts} | grep -w memcache)" ] && pecl_memcache=1
   [ -n "$(echo ${exts} | grep -w mongodb)" ] && pecl_mongodb=1
+  [ -n "$(echo ${exts} | grep -w pgsql)" ] && pecl_pgsql=1
   [ -n "$(echo ${exts} | grep -w swoole)" ] && pecl_swoole=1
   [ -n "$(echo ${exts} | grep -w xdebug)" ] && pecl_xdebug=1
 }
@@ -122,6 +123,7 @@ set_php_ext_from_numbers() {
   [ -n "$(echo ${nums} | grep -w 11)" ] && pecl_mongodb=1
   [ -n "$(echo ${nums} | grep -w 12)" ] && pecl_swoole=1
   [ -n "$(echo ${nums} | grep -w 13)" ] && pecl_xdebug=1
+  [ -n "$(echo ${nums} | grep -w 14)" ] && pecl_pgsql=1
 }
 
 # Parse command-line arguments (pure bash, no eval)
@@ -542,6 +544,7 @@ if [[ ${ARG_NUM} == 0 ]]; then
     printf "%b" "	${CMSG}11${CEND}. Install mongodb\n"
     printf "%b" "	${CMSG}12${CEND}. Install swoole\n"
     printf "%b" "	${CMSG}13${CEND}. Install xdebug\n"
+    printf "%b" "	${CMSG}14${CEND}. Install pgsql (when PostgreSQL is installed)\n"
     read -e -p "Please input numbers (Default '2 8 9', space-separated): " phpext_option
     phpext_option=${phpext_option:-'2 8 9'}
     if [ "${phpext_option}" != '0' ]; then
@@ -743,14 +746,12 @@ PHP_addons() {
       ;;
   esac
 
+  # pecl_pgsql depends on PostgreSQL; enable it in the unified registry when
+  # the server is present so install and uninstall use one extension list.
+  [ -e "${pgsql_install_dir}/bin/psql" ] && pecl_pgsql=1
+
   # Install all enabled PHP extensions (unified)
   run_step install_enabled_exts install_enabled_exts
-
-  # pecl_pgsql (special case: depends on PostgreSQL being installed)
-  if [ -e "${pgsql_install_dir}/bin/psql" ]; then
-    . include/pecl_pgsql.sh
-    run_step Install_pecl_pgsql Install_pecl_pgsql
-  fi
 }
 
 [ "${mphp_addons_flag}" != 'y' ] && PHP_addons

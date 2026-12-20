@@ -75,7 +75,7 @@ vim options.conf
 | `--mphp_ver` | `83`~`86` | 另装一个 PHP（83=8.3、84=8.4、85=8.5、86=8.6），装入 `${php_install_dir}` 拼上该值的目录，如 `php86` |
 | `--mphp_addons` | - | 只为 `--mphp_ver` 那套并行 PHP 安装扩展 |
 | `--phpcache_option` | `1-2` | opcode 缓存：1=opcache（默认）、2=APCu |
-| `--php_extensions` | 扩展名列表 | 逗号或空格分隔，可选：ioncube、imagick、fileinfo、imap、ldap、phalcon、yaf、redis、memcached、memcache、mongodb、swoole、xdebug |
+| `--php_extensions` | 扩展名列表 | 逗号或空格分隔，可选：ioncube、imagick、fileinfo、imap、ldap、phalcon、yaf、redis、memcached、memcache、mongodb、pgsql、swoole、xdebug |
 | `--nodejs` | - | 安装 Node.js（已安装则跳过） |
 | `--db_option` | `1-9` | 数据库，取值见上文「主要配置项」中的 `db_option` |
 | `--dbrootpwd` | 密码 | 数据库超级密码，MySQL/MariaDB 的 `root` 与 PostgreSQL 的 `postgres` 共用；不可含 `+`、`\|`、`&` |

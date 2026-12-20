@@ -3,6 +3,10 @@
 # BLOG:  https://github.com/nengfeng/lnmp
 
 Install_pecl_pgsql() {
+  if [ ! -x "${pgsql_install_dir}/bin/psql" ]; then
+    echo "${CWARNING}PostgreSQL is not installed; skipping PHP pgsql extension.${CEND}"
+    return 0
+  fi
   if [ -e "${php_install_dir}/bin/phpize" ]; then
     pushd ${current_dir}/src > /dev/null
     phpExtensionDir=$(${php_install_dir}/bin/php-config --extension-dir)

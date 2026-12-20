@@ -184,36 +184,39 @@ What Are You Doing?
     else
       case "${Upgrade_flag}" in
         1)
-          upgrade_target_installed "${nginx_install_dir}/sbin" "nginx" "Nginx" && Upgrade_Nginx
-          upgrade_target_installed "${tengine_install_dir}/sbin" "nginx" "Tengine" && Upgrade_Tengine
-          upgrade_target_installed "${openresty_install_dir}/nginx/sbin" "nginx" "OpenResty" && Upgrade_OpenResty
+          if upgrade_target_installed "${nginx_install_dir}/sbin" "nginx" "Nginx"; then Upgrade_Nginx || upgrade_failed=1; fi
+          if upgrade_target_installed "${tengine_install_dir}/sbin" "nginx" "Tengine"; then Upgrade_Tengine || upgrade_failed=1; fi
+          if upgrade_target_installed "${openresty_install_dir}/nginx/sbin" "nginx" "OpenResty"; then Upgrade_OpenResty || upgrade_failed=1; fi
           ;;
         2)
-          Upgrade_DB
+          Upgrade_DB || upgrade_failed=1
           ;;
         3)
-          upgrade_target_installed "${php_install_dir}/bin" "php" "PHP" && Upgrade_PHP
+          if upgrade_target_installed "${php_install_dir}/bin" "php" "PHP"; then Upgrade_PHP || upgrade_failed=1; fi
           ;;
         4)
-          upgrade_target_installed "${redis_install_dir}/bin" "redis-server" "Redis" && Upgrade_Redis
+          if upgrade_target_installed "${redis_install_dir}/bin" "redis-server" "Redis"; then Upgrade_Redis || upgrade_failed=1; fi
           ;;
         5)
-          upgrade_target_installed "${memcached_install_dir}/bin" "memcached" "Memcached" && Upgrade_Memcached
+          if upgrade_target_installed "${memcached_install_dir}/bin" "memcached" "Memcached"; then Upgrade_Memcached || upgrade_failed=1; fi
           ;;
         6)
-          Upgrade_phpMyAdmin
+          Upgrade_phpMyAdmin || upgrade_failed=1
           ;;
         7)
-          Upgrade_Script
+          Upgrade_Script || upgrade_failed=1
           ;;
         8)
-          [ -e "${HOME}/.acme.sh/acme.sh" ] && { "${HOME}/.acme.sh/acme.sh" --force --upgrade; "${HOME}/.acme.sh/acme.sh" --version; }
+          if [ -e "${HOME}/.acme.sh/acme.sh" ]; then
+            "${HOME}/.acme.sh/acme.sh" --force --upgrade || upgrade_failed=1
+            "${HOME}/.acme.sh/acme.sh" --version || upgrade_failed=1
+          fi
           ;;
         9)
-          Upgrade_Cacert
+          Upgrade_Cacert || upgrade_failed=1
           ;;
         q)
-          exit
+          exit ${upgrade_failed:-0}
           ;;
         *)
           echo "${CWARNING}Invalid option!${CEND}"
@@ -343,19 +346,23 @@ validate_failed=0
 [ -n "${NEW_phpmyadmin_ver}" ] && { validate_version "${NEW_phpmyadmin_ver}" "phpMyAdmin" || validate_failed=1; }
 [ "${validate_failed}" -eq 1 ] && exit 1
 
+upgrade_failed=0
 if [[ "${ARG_NUM}" == 0 ]]; then
   Menu
 else
-  [[ "${nginx_flag}" == "y" ]] && Upgrade_Nginx
-  [[ "${tengine_flag}" == "y" ]] && Upgrade_Tengine
-  [[ "${openresty_flag}" == "y" ]] && Upgrade_OpenResty
-  [[ "${db_flag}" == "y" ]] && Upgrade_DB
-  [[ "${php_flag}" == "y" ]] && Upgrade_PHP
-  [[ "${redis_flag}" == "y" ]] && Upgrade_Redis
-  [[ "${memcached_flag}" == "y" ]] && Upgrade_Memcached
-  [[ "${phpmyadmin_flag}" == "y" ]] && Upgrade_phpMyAdmin
-  [[ "${NEW_Script_ver}" == "latest" ]] && Upgrade_Script
-  [[ "${NEW_acme_ver}" == "latest" ]] && [ -e "${HOME}/.acme.sh/acme.sh" ] && { "${HOME}/.acme.sh/acme.sh" --force --upgrade; "${HOME}/.acme.sh/acme.sh" --version; }
-  [[ "${cacert_flag}" == "y" ]] && Upgrade_Cacert
+  [[ "${nginx_flag}" == "y" ]] && { Upgrade_Nginx || upgrade_failed=1; }
+  [[ "${tengine_flag}" == "y" ]] && { Upgrade_Tengine || upgrade_failed=1; }
+  [[ "${openresty_flag}" == "y" ]] && { Upgrade_OpenResty || upgrade_failed=1; }
+  [[ "${db_flag}" == "y" ]] && { Upgrade_DB || upgrade_failed=1; }
+  [[ "${php_flag}" == "y" ]] && { Upgrade_PHP || upgrade_failed=1; }
+  [[ "${redis_flag}" == "y" ]] && { Upgrade_Redis || upgrade_failed=1; }
+  [[ "${memcached_flag}" == "y" ]] && { Upgrade_Memcached || upgrade_failed=1; }
+  [[ "${phpmyadmin_flag}" == "y" ]] && { Upgrade_phpMyAdmin || upgrade_failed=1; }
+  [[ "${NEW_Script_ver}" == "latest" ]] && { Upgrade_Script || upgrade_failed=1; }
+  if [[ "${NEW_acme_ver}" == "latest" ]] && [ -e "${HOME}/.acme.sh/acme.sh" ]; then
+    "${HOME}/.acme.sh/acme.sh" --force --upgrade || upgrade_failed=1
+    "${HOME}/.acme.sh/acme.sh" --version || upgrade_failed=1
+  fi
+  [[ "${cacert_flag}" == "y" ]] && { Upgrade_Cacert || upgrade_failed=1; }
 fi
-exit 0
+exit ${upgrade_failed}

@@ -91,11 +91,6 @@ version_lt() {
   [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n1)" == "$1" ] && [ "$1" != "$2" ]
 }
 
-# Helper: get major.minor from version
-major_minor() {
-  echo "$1" | awk -F. '{print $1"."$2}'
-}
-
 # Helper: classify update type
 # For major version tracking: only first number is "major"
 # Returns: "same" "minor" "major" "older"

@@ -55,8 +55,3 @@ gh_pinned_checksum() {
   [ -n "$sum" ] || return 1
   printf '%s\n' "$sum"
 }
-
-# Is this file pinned in the repository?
-gh_is_pinned() {
-  gh_pinned_checksum "$1" >/dev/null 2>&1
-}

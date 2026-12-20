@@ -178,7 +178,6 @@ Upgrade_Nginx() {
         fi
         download_openssl
         src_url="https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${pcre_ver}/pcre2-${pcre_ver}.tar.gz" && Download_src
-        src_url="https://github.com/vision5/ngx_devel_kit/archive/refs/tags/v${ngx_devel_kit_ver}.tar.gz" && Download_src "ngx_devel_kit-${ngx_devel_kit_ver}.tar.gz"
         src_url="https://github.com/openresty/lua-nginx-module/archive/refs/tags/v${lua_nginx_module_ver}.tar.gz" && Download_src "lua-nginx-module-${lua_nginx_module_ver}.tar.gz"
         src_url="https://github.com/openresty/luajit2/archive/refs/tags/v${luajit2_ver}.tar.gz" && Download_src "luajit2-${luajit2_ver}.tar.gz"
         src_url="https://github.com/openresty/lua-resty-core/archive/refs/tags/v${lua_resty_core_ver}.tar.gz" && Download_src "lua-resty-core-${lua_resty_core_ver}.tar.gz"
@@ -190,7 +189,6 @@ Upgrade_Nginx() {
         # dies with a confusing "directory not found" instead of a clear cause.
         tar xzf openssl-${openssl_ver}.tar.gz       || { fail_msg "Nginx upgrade (extract openssl)"; }
         tar xzf pcre2-${pcre_ver}.tar.gz             || { fail_msg "Nginx upgrade (extract pcre2)"; }
-        tar xzf "ngx_devel_kit-${ngx_devel_kit_ver}.tar.gz"     || { fail_msg "Nginx upgrade (extract ngx_devel_kit)"; }
         tar xzf "lua-nginx-module-${lua_nginx_module_ver}.tar.gz" || { fail_msg "Nginx upgrade (extract lua-nginx-module)"; }
         tar xzf "lua-resty-core-${lua_resty_core_ver}.tar.gz"   || { fail_msg "Nginx upgrade (extract lua-resty-core)"; }
         tar xzf "lua-resty-lrucache-${lua_resty_lrucache_ver}.tar.gz" || { fail_msg "Nginx upgrade (extract lua-resty-lrucache)"; }
@@ -214,7 +212,8 @@ Upgrade_Nginx() {
         echo "${CWARNING}Nginx version does not exist! ${CEND}"
       fi
     else
-      exit 1
+      popd > /dev/null
+      return 0
     fi
   done
 
@@ -398,7 +397,6 @@ Upgrade_Tengine() {
           { echo "${CFAILURE}tengine-${NEW_tengine_ver}.tar.gz is corrupted, re-downloading...${CEND}"; rm -f "tengine-${NEW_tengine_ver}.tar.gz"; wget -c https://tengine.taobao.org/download/tengine-${NEW_tengine_ver}.tar.gz > /dev/null 2>&1; }
         download_openssl
         src_url="https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${pcre_ver}/pcre2-${pcre_ver}.tar.gz" && Download_src
-        src_url="https://github.com/openresty/lua-nginx-module/archive/refs/tags/v${lua_nginx_module_ver}.tar.gz" && Download_src "lua-nginx-module-${lua_nginx_module_ver}.tar.gz"
         src_url="https://github.com/openresty/luajit2/archive/refs/tags/v${luajit2_ver}.tar.gz" && Download_src "luajit2-${luajit2_ver}.tar.gz"
         src_url="https://github.com/openresty/lua-resty-core/archive/refs/tags/v${lua_resty_core_ver}.tar.gz" && Download_src "lua-resty-core-${lua_resty_core_ver}.tar.gz"
         src_url="https://github.com/openresty/lua-resty-lrucache/archive/refs/tags/v${lua_resty_lrucache_ver}.tar.gz" && Download_src "lua-resty-lrucache-${lua_resty_lrucache_ver}.tar.gz"
@@ -424,7 +422,8 @@ Upgrade_Tengine() {
         echo "${CWARNING}Tengine version does not exist! ${CEND}"
       fi
     else
-      exit 1
+      popd > /dev/null
+      return 0
     fi
   done
 
@@ -622,7 +621,8 @@ Upgrade_OpenResty() {
         echo "${CWARNING}OpenResty version does not exist! ${CEND}"
       fi
     else
-      exit 1
+      popd > /dev/null
+      return 0
     fi
   done
 

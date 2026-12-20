@@ -42,7 +42,7 @@ Show_Help() {
   --phpcache                    Uninstall PHP opcode cache
   --php_extensions [ext name]   Uninstall PHP extensions, include ioncube,
                                 imagick,fileinfo,imap,ldap,phalcon,
-                                yaf,redis,memcached,memcache,mongodb,swoole,xdebug
+                                yaf,redis,memcached,memcache,mongodb,pgsql,swoole,xdebug
   --pureftpd                    Uninstall PureFtpd
   --redis                       Uninstall Redis-server
   --memcached                   Uninstall Memcached-server
@@ -118,6 +118,7 @@ while [ $# -gt 0 ]; do
       [ -n "$(echo ${php_extensions} | grep -w memcached)" ] && pecl_memcached=1
       [ -n "$(echo ${php_extensions} | grep -w memcache)" ] && pecl_memcache=1
       [ -n "$(echo ${php_extensions} | grep -w mongodb)" ] && pecl_mongodb=1
+      [ -n "$(echo ${php_extensions} | grep -w pgsql)" ] && pecl_pgsql=1
       [ -n "$(echo ${php_extensions} | grep -w swoole)" ] && pecl_swoole=1
       [ -n "$(echo ${php_extensions} | grep -w xdebug)" ] && pecl_xdebug=1
       ;;
@@ -405,6 +406,7 @@ Menu_PHPext() {
     printf "%b" "\t${CMSG}11${CEND}. Uninstall mongodb\n"
     printf "%b" "\t${CMSG}12${CEND}. Uninstall swoole\n"
     printf "%b" "\t${CMSG}13${CEND}. Uninstall xdebug\n"
+    printf "%b" "\t${CMSG}14${CEND}. Uninstall pgsql\n"
     read -e -p "Please input a number:(Default 0 press Enter) " phpext_option
     phpext_option=${phpext_option:-0}
     [ "${phpext_option}" = '0' ] && break
@@ -412,14 +414,14 @@ Menu_PHPext() {
     # read -a, not ( ${phpext_option} ): an unquoted expansion would also
     # split on glob characters the user might type (SC2206)
     read -ra array_phpext <<< "${phpext_option}"
-    array_all=(1 2 3 4 5 6 7 8 9 10 11 12 13)
+    array_all=(1 2 3 4 5 6 7 8 9 10 11 12 13 14)
     for v in ${array_phpext[@]}
     do
       [ -z "$(echo ${array_all[@]} | grep -w ${v})" ] && phpext_flag=1
     done
     if [[ "${phpext_flag}" == 1 ]]; then
       unset phpext_flag
-      echo; echo "${CWARNING}input error! Please only input number 0~13${CEND}"; echo
+      echo; echo "${CWARNING}input error! Please only input number 0~14${CEND}"; echo
       continue
     else
       [ -n "$(echo ${array_phpext[@]} | grep -w 1)" ] && pecl_ioncube=1
@@ -435,6 +437,7 @@ Menu_PHPext() {
       [ -n "$(echo ${array_phpext[@]} | grep -w 11)" ] && pecl_mongodb=1
       [ -n "$(echo ${array_phpext[@]} | grep -w 12)" ] && pecl_swoole=1
       [ -n "$(echo ${array_phpext[@]} | grep -w 13)" ] && pecl_xdebug=1
+      [ -n "$(echo ${array_phpext[@]} | grep -w 14)" ] && pecl_pgsql=1
       break
     fi
   done

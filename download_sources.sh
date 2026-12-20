@@ -227,7 +227,7 @@ get_version() {
     postgresql18)   ver=${VERSIONS[pgsql18_ver]} ;;
     postgresql17)   ver=${VERSIONS[pgsql17_ver]} ;;
     postgresql16)   ver=${VERSIONS[pgsql16_ver]} ;;
-    php)            ver=${VERSIONS[php84_ver]} ;;
+    php)            ver=${VERSIONS[php85_ver]} ;;
     php83)          ver=${VERSIONS[php83_ver]} ;;
     php84)          ver=${VERSIONS[php84_ver]} ;;
     php85)          ver=${VERSIONS[php85_ver]} ;;
@@ -308,29 +308,6 @@ build_download_url() {
   filename="${filename//\{major\}/$major}"
   
   echo "${url}|${filename}"
-}
-
-# ============================================
-# 计算文件的校验码
-# ============================================
-compute_checksum() {
-  local file=$1
-  local type=$2
-  
-  case $type in
-    sha256)
-      sha256sum "$file" 2>/dev/null | awk '{print $1}'
-      ;;
-    sha1)
-      sha1sum "$file" 2>/dev/null | awk '{print $1}'
-      ;;
-    md5)
-      md5sum "$file" 2>/dev/null | awk '{print $1}'
-      ;;
-    *)
-      echo ""
-      ;;
-  esac
 }
 
 # ============================================
@@ -527,24 +504,6 @@ url_available() {
   local url=$1
   wget -q --spider --timeout=15 --tries=1 "$url" 2>/dev/null
   return $?
-}
-
-# Probe a URL's transfer speed with a short ranged curl sample.
-# Prints bytes/sec on success; non-zero exit if curl is unavailable or the
-# probe does not finish in time. Kept in sync with include/download.sh.
-_url_speed_curl() {
-  local url="$1"
-  local sample_bytes="${2:-${GITHUB_SPEED_SAMPLE_BYTES:-2097152}}"
-  local max_time="${3:-${GITHUB_SPEED_TEST_SECONDS:-10}}"
-  local range_end=$((sample_bytes - 1))
-
-  command -v curl >/dev/null 2>&1 || return 1
-
-  local raw
-  raw=$(curl --connect-timeout 5 -m "${max_time}" -sS -L -o /dev/null -r "0-${range_end}" -w '%{speed_download}' "${url}" 2>/dev/null || true)
-  [ -n "${raw}" ] || return 1
-
-  printf '%d\n' "${raw%.*}"
 }
 
 # Probe archive integrity after a successful download. A mirror or accelerator

@@ -102,23 +102,6 @@ setup_nginx_service() {
   service_action enable nginx
 }
 
-# Extract common build dependencies (PCRE2, OpenSSL)
-# Usage: extract_web_deps
-extract_web_deps() {
-  pushd ${current_dir}/src > /dev/null
-  tar xzf pcre2-${pcre_ver}.tar.gz
-  tar xzf openssl-${openssl_ver}.tar.gz
-  popd > /dev/null
-}
-
-# Cleanup build dependencies
-# Usage: cleanup_web_deps
-cleanup_web_deps() {
-  pushd ${current_dir}/src > /dev/null
-  rm -rf pcre2-${pcre_ver} openssl-${openssl_ver}
-  popd > /dev/null
-}
-
 # Close debug in gcc
 # Usage: close_gcc_debug source_dir
 close_gcc_debug() {
@@ -216,7 +199,7 @@ install_web_server() {
     fi
     _extract_tar "lua-resty-core-${lua_resty_core_ver}.tar.gz" || fail_msg "${server_type}"
     pushd "lua-resty-core-${lua_resty_core_ver}" > /dev/null
-    make install LUA_LIB_DIR=/usr/local/lib/lua/5.1 || fail_msg "lua-resty-lrucache" || fail_msg "lua-resty-core"
+    make install LUA_LIB_DIR=/usr/local/lib/lua/5.1 || fail_msg "lua-resty-core"
     echo "${lua_resty_core_ver}" > /usr/local/lib/lua/5.1/.lnmp-lua-resty-core.version
     popd > /dev/null
     rm -rf "lua-resty-core-${lua_resty_core_ver}"

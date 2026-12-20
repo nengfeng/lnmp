@@ -1317,6 +1317,49 @@ _gap=$(comm -23 <(echo "$_parser_opts") <(echo "$_readme_opts") | tr '\n' ' ')
 [ -z "${_gap}" ] && ok "README parameter table covers every parser option" || ko "parser options with no README row: ${_gap}"
 unset _parser_opts _help_opts _readme_opts _gap
 
+echo "== download_sources default PHP matches the install menu default =="
+# install.sh defaults the interactive menu to PHP 8.5 (option 3), so the
+# --common prefetch must resolve "php" to the same branch. It used to point at
+# php84_ver and silently pre-downloaded a version the default install did not
+# ask for.
+_php_default_var=php85_ver
+_php_default=${!_php_default_var}
+[ "$(get_version php)" = "${_php_default}" ] \
+  && ok "download_sources 'php' -> ${_php_default} (menu default)" \
+  || ko "download_sources 'php' -> [$(get_version php)], want [${_php_default}]"
+unset _php_default_var _php_default
+
+echo "== PHP extension registry covers pgsql for install and uninstall =="
+# pgsql was installed through a special case in install.sh but was absent from
+# EXT_SCRIPTS, so uninstall_enabled_exts never removed it and the uninstall
+# menu had no entry. Keep the registry and both menus in sync.
+grep -q '\[pgsql\]="pecl_pgsql.sh|Install_pecl_pgsql|Uninstall_pecl_pgsql"' "$ROOT/include/ext-common.sh" \
+  && ok "EXT_SCRIPTS has pgsql install+uninstall functions" \
+  || ko "EXT_SCRIPTS is missing pgsql"
+grep -q '\[pgsql\]=pecl_pgsql' "$ROOT/include/ext-common.sh" \
+  && ok "EXT_FLAGS maps pgsql to pecl_pgsql" \
+  || ko "EXT_FLAGS is missing pgsql"
+grep -q 'pecl_pgsql=1' "$ROOT/uninstall.sh" \
+  && ok "uninstall.sh can select pgsql" \
+  || ko "uninstall.sh cannot select pgsql"
+grep -q 'pecl_pgsql=1' "$ROOT/install.sh" \
+  && ok "install.sh can select pgsql" \
+  || ko "install.sh cannot select pgsql"
+_ext_keys=$(bash -c 'current_dir="$1"; . "$2"; printf "%s\n" "${!EXT_SCRIPTS[@]}" | sort' _ "$ROOT" "$ROOT/include/ext-common.sh")
+_flag_keys=$(bash -c 'current_dir="$1"; . "$2"; printf "%s\n" "${!EXT_FLAGS[@]}" | sort' _ "$ROOT" "$ROOT/include/ext-common.sh")
+[ "${_ext_keys}" = "${_flag_keys}" ] \
+  && ok "EXT_SCRIPTS and EXT_FLAGS cover the same extensions" \
+  || ko "extension registry mismatch: scripts=[${_ext_keys}] flags=[${_flag_keys}]"
+unset _ext_keys _flag_keys
+
+echo "== upgrade.sh reports component failures through its exit status =="
+grep -q '^exit ${upgrade_failed}$' "$ROOT/upgrade.sh" \
+  && ok "upgrade.sh exits with the accumulated failure status" \
+  || ko "upgrade.sh no longer exits with upgrade_failed"
+grep -q 'upgrade_failed=1' "$ROOT/upgrade.sh" \
+  && ok "upgrade.sh records component failures" \
+  || ko "upgrade.sh does not record component failures"
+
 echo ""
 echo "Offline tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && { echo "ALL PASS"; exit 0; } || { echo "FAILURES"; exit 1; }

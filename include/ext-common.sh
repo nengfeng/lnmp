@@ -21,6 +21,7 @@ declare -A EXT_SCRIPTS=(
   [memcached]="memcached.sh|Install_pecl_memcached|Uninstall_pecl_memcached"
   [memcache]="memcached.sh|Install_pecl_memcache|Uninstall_pecl_memcache"
   [mongodb]="pecl_mongodb.sh|Install_pecl_mongodb|Uninstall_pecl_mongodb"
+  [pgsql]="pecl_pgsql.sh|Install_pecl_pgsql|Uninstall_pecl_pgsql"
   [swoole]="pecl_swoole.sh|Install_pecl_swoole|Uninstall_pecl_swoole"
   [xdebug]="pecl_xdebug.sh|Install_pecl_xdebug|Uninstall_pecl_xdebug"
 )
@@ -38,6 +39,7 @@ declare -A EXT_FLAGS=(
   [memcached]=pecl_memcached
   [memcache]=pecl_memcache
   [mongodb]=pecl_mongodb
+  [pgsql]=pecl_pgsql
   [swoole]=pecl_swoole
   [xdebug]=pecl_xdebug
 )
