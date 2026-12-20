@@ -702,16 +702,15 @@ checkDownload() {
     src_expected_dir="redis-${pecl_redis_ver}"
     Download_src
     src_expected_dir=""
-    # PHP 8.6 removed legacy Zend aliases; use the fixed RC for that branch.
-    if { [ -n "${php_ver_to_use}" ] && php_ver_ge_86 "${php_ver_to_use}"; } \
-      || { [ -n "${mphp_php_ver}" ] && php_ver_ge_86 "${mphp_php_ver}"; }; then
-      echo "Download pecl_redis ${pecl_redis_php86_ver} (PHP 8.6+)..."
-      src_url="https://pecl.php.net/get/redis-${pecl_redis_php86_ver}.tgz"
-      src_url_fallback=""
-      src_expected_dir="redis-${pecl_redis_php86_ver}"
-      Download_src
-      src_expected_dir=""
-    fi
+    # Always fetch the PHP 8.6-compatible RC as well. The target PHP version
+    # is not always known at download time (e.g. multi-PHP or add-on runs),
+    # and include/redis.sh selects between the two at build time.
+    echo "Download pecl_redis ${pecl_redis_php86_ver} (PHP 8.6+)..."
+    src_url="https://pecl.php.net/get/redis-${pecl_redis_php86_ver}.tgz"
+    src_url_fallback=""
+    src_expected_dir="redis-${pecl_redis_php86_ver}"
+    Download_src
+    src_expected_dir=""
   fi
 
   # Memcached server

@@ -57,7 +57,20 @@ Install_pecl_redis() {
       _redis_ver="${pecl_redis_php86_ver}"
     fi
 
-    tar xzf redis-${_redis_ver}.tgz
+    local _redis_tgz="redis-${_redis_ver}.tgz"
+    if [ ! -s "${_redis_tgz}" ]; then
+      echo "${CWARNING}${_redis_tgz} not found; downloading it now.${CEND}"
+      if ! curl -fsSL --connect-timeout 10 --max-time 300 \
+        -o "${_redis_tgz}.tmp" \
+        "https://pecl.php.net/get/redis-${_redis_ver}.tgz"; then
+        rm -f "${_redis_tgz}.tmp"
+        fail_msg "download ${_redis_tgz}"
+      fi
+      mv -f "${_redis_tgz}.tmp" "${_redis_tgz}"
+    fi
+
+    echo "Using phpredis ${_redis_ver} for PHP $(${php_install_dir}/bin/php-config --version)"
+    tar xzf "${_redis_tgz}"
     pushd redis-${_redis_ver} > /dev/null
     ${php_install_dir}/bin/phpize
     ./configure --with-php-config=${php_install_dir}/bin/php-config
