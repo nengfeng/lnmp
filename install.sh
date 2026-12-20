@@ -478,7 +478,8 @@ if [[ ${ARG_NUM} == 0 ]]; then
         printf "%b" "	${CMSG}${_n}${CEND}. Install php-$(php_dotted_for_tag "${_tag}")
 "
       done
-      select_number "Please input a number" php_option 1 ${PHP_OPTION_MAX} 2
+      # Default to 8.5 (option 3): newest branch with broad extension support.
+      select_number "Please input a number" php_option 1 ${PHP_OPTION_MAX} 3
     fi
 
     # PHP opcode cache

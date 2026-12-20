@@ -57,7 +57,7 @@ vim options.conf
 
 交互式安装或通过命令行参数指定选项：
 ```bash
-./install.sh --nginx_option 1 --db_option 1 --php_option 2 --dbrootpwd "YourPassword"
+./install.sh --nginx_option 1 --db_option 1 --php_option 3 --dbrootpwd "YourPassword"
 ```
 
 ### 4. install.sh 命令行参数
