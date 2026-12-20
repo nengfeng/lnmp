@@ -357,7 +357,7 @@ installDepsUbuntu() {
 installDepsBySrc() {
   # PHP intl links the distro ICU via pkg-config (icu-uc/icu-i18n). libicu-dev
   # is in the package lists above; across the support window it ships ICU 72+
-  # (Debian 12) to 76+ (Debian 13), which PHP 8.3-8.5 are happy with. The old
+  # (Debian 12) to 76+ (Debian 13), which PHP 8.3-8.6 are happy with. The old
   # source build of icu4c existed for releases outside that window and is gone
   # -- icu-config no longer ships there either, so the old probe could only
   # ever answer "build from source". Refuse here, naming the package, rather

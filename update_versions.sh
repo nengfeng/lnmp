@@ -338,7 +338,7 @@ fi
 # --- PHP (web scraping tags atom for all active branches) ---
 php_atom=$(curl -sL --connect-timeout 10 --max-time 20 \
   "https://github.com/php/php-src/tags.atom" 2>/dev/null)
-for php_major in "8.3" "8.4" "8.5"; do
+for php_major in "8.3" "8.4" "8.5" "8.6"; do
   total=$((total + 1))
   php_latest=$(echo "$php_atom" | grep "<title>" | grep -vE "(alpha|beta|RC|rc|dev)" | \
     grep -oP "<title>(php-|PHP )\K${php_major}\.[0-9]+" | \

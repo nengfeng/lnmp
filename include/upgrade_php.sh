@@ -188,7 +188,7 @@ Upgrade_PHP() {
   if [ -z "${Latest_php_ver}" ]; then
     local _pma_minor="$(printf '%s' "${OLD_php_ver%.*}" | tr -d '.')"
     local _pma_var="php${_pma_minor}_ver"
-    Latest_php_ver="${!_pma_var:-8.3.20}"
+    Latest_php_ver="${!_pma_var:-8.3.38}"
   fi
   echo
   echo "Current PHP Version: ${CMSG}$OLD_php_ver${CEND}"

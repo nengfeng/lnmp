@@ -5,7 +5,7 @@
 
 # Install PHP (unified for all versions)
 # Usage: Install_PHP <php_ver> <php_with_ssl>
-#   php_ver:     e.g. php84_ver, php83_ver, php85_ver
+#   php_ver:     e.g. php84_ver, php83_ver, php85_ver, php86_ver
 #   php_with_ssl: SSL configure option from versions.txt
 Install_PHP() {
   local php_ver=$1

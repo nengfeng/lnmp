@@ -15,7 +15,7 @@
 - PostgreSQL 16 / 17 / 18
 
 ### PHP
-- PHP 8.3 / 8.4 / 8.5 (支持多版本共存)
+- PHP 8.3 / 8.4 / 8.5 / 8.6 (支持多版本共存)
 - 13 种 PECL 扩展 (Redis, Memcached, MongoDB, Swoole, Xdebug 等)
 
 > **注意**: gmagick (GraphicsMagick PHP 扩展) 已于 v1.4.12 移除。该扩展自 2018 年起停止维护，所有版本均为 RC 候选版，从未发布稳定版。建议使用 imagick (ImageMagick PHP 扩展) 替代，imagick 仍在积极维护中。
@@ -35,7 +35,7 @@ vim options.conf
 主要配置项：
 - `nginx_option`: Web 服务器 (1=Nginx, 2=Tengine, 3=OpenResty)
 - `db_option`: 数据库 (1=MySQL 9.7, 2=MySQL 8.4, 3=MySQL 8.0, 4=MariaDB 12.3, 5=MariaDB 11.8, 6=MariaDB 11.4, 7=MariaDB 10.11, 8=PostgreSQL)
-- `php_option`: PHP 版本 (1=8.3, 2=8.4, 3=8.5)
+- `php_option`: PHP 版本 (1=8.3, 2=8.4, 3=8.5, 4=8.6)
 - `allocator_option`: 内存分配器 (1=无, 2=tcmalloc, 3=jemalloc，默认 jemalloc)
 - `server_scenario`: 服务器场景 (vps=资源受限, dedicated=独立服务器)
 - `MIRROR_BASE_URL`: 下载镜像源 (默认清华镜像)
@@ -69,8 +69,8 @@ vim options.conf
 | `--version, -v, -V` | - | 显示版本信息后退出 |
 | `--help, -h` | - | 显示帮助后退出 |
 | `--nginx_option` | `1-3` | Web 服务器：1=Nginx、2=Tengine、3=OpenResty |
-| `--php_option` | `1-3` | PHP 版本：1=8.3、2=8.4、3=8.5 |
-| `--mphp_ver` | `83`~`85` | 另装一个 PHP（83=8.3、84=8.4、85=8.5），装入 `${php_install_dir}` 拼上该值的目录，如 `php84` |
+| `--php_option` | `1-4` | PHP 版本：1=8.3、2=8.4、3=8.5、4=8.6 |
+| `--mphp_ver` | `83`~`86` | 另装一个 PHP（83=8.3、84=8.4、85=8.5、86=8.6），装入 `${php_install_dir}` 拼上该值的目录，如 `php86` |
 | `--mphp_addons` | - | 只为 `--mphp_ver` 那套并行 PHP 安装扩展 |
 | `--phpcache_option` | `1-2` | opcode 缓存：1=opcache（默认）、2=APCu |
 | `--php_extensions` | 扩展名列表 | 逗号或空格分隔，可选：ioncube、imagick、fileinfo、imap、ldap、phalcon、yaf、redis、memcached、memcache、mongodb、swoole、xdebug |
@@ -421,7 +421,7 @@ PHP 从 8.0 开始完全内置 PCRE2，不再依赖系统 PCRE 库：
 | PHP 7.4 | 默认使用 PCRE2 |
 | PHP 8.0+ | 完全内置 PCRE2 |
 
-本项目 PHP 8.3/8.4/8.5 已内置 PCRE2，**不依赖系统 PCRE**。
+本项目 PHP 8.3/8.4/8.5/8.6 已内置 PCRE2，**不依赖系统 PCRE**。
 
 ## 常用命令
 

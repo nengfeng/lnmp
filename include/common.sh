@@ -10,9 +10,9 @@
 # 8.PHP_MINOR_MIN .. 8.PHP_MINOR_MAX。各脚本的校验/判断正则都引用这些常量，
 # 加一个版本（如 8.6）只需把两个 MAX 加 1，不必逐个改散落各处的
 # `^[1-N]$` / `^8[M-N]$` 正则。切勿改成空值：正则 `[1-]` 会静默失效。
-PHP_OPTION_MAX=3
+PHP_OPTION_MAX=4
 PHP_MINOR_MIN=3
-PHP_MINOR_MAX=5
+PHP_MINOR_MAX=6
 # Zend OPcache ships built-in since PHP 8.5 (no zend_extension .so to build);
 # include/zendopcache.sh applies the same rule to the runtime version by
 # matching "NOT ^8\.[0-4]\.".
@@ -23,7 +23,7 @@ PHP_OPCACHE_BUILTIN_MINOR=5
 # menus, mappings and install calls derive from here. Enforced by
 # tools/lint/static_checks.sh check 10.
 
-# Supported two-digit tags in menu order: "83 84 85"
+# Supported two-digit tags in menu order: "83 84 85 86"
 php_supported_tags() {
   local m out=""
   for (( m = 10#${PHP_MINOR_MIN}; m <= 10#${PHP_MINOR_MAX}; m++ )); do

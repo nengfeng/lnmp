@@ -32,6 +32,7 @@ pgsql16_ver=16.16
 php83_ver=8.3.38
 php84_ver=8.4.29
 php85_ver=8.5.14
+php86_ver=8.6.1
 
 # Nodejs
 nodejs_ver=20.20.2
