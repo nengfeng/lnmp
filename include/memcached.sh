@@ -65,6 +65,20 @@ Install_pecl_memcached() {
     cleanup_src libmemcached-${libmemcached_ver}
 
     tar xzf memcached-${pecl_memcached_ver}.tgz
+
+    # PHP 8.6 removed XtOffsetOf and zval_dtor; php-memcached 3.4.0 needs the
+    # upstream PHP 8.6 compatibility patch. Newer releases may include it.
+    local _php_ver _php_major _php_minor
+    _php_ver=$("${php_install_dir}/bin/php-config" --version)
+    _php_major="${_php_ver%%.*}"
+    _php_minor="${_php_ver#*.}"; _php_minor="${_php_minor%%.*}"
+    if [[ "${pecl_memcached_ver}" == "3.4.0" ]] \
+      && (( _php_major > 8 || (_php_major == 8 && _php_minor >= 6) )); then
+      if ! patch -d "memcached-${pecl_memcached_ver}" -p1 < "${current_dir}/src/memcached-php86.patch"; then
+        fail_msg "PHP memcached PHP 8.6 compatibility patch"
+      fi
+    fi
+
     pushd memcached-${pecl_memcached_ver} > /dev/null
     ${php_install_dir}/bin/phpize
     ./configure --with-php-config=${php_install_dir}/bin/php-config
