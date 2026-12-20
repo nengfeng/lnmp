@@ -122,9 +122,17 @@ ensure_luajit y >/dev/null 2>&1
   && ok "missing LuaJIT is fetched and rebuilt" \
   || ko "LuaJIT rebuild did not produce the marker/header"
 
+echo "== _web_fetch =="
+: > "$FETCH_LOG"
+echo fixture > cached.tar.gz
+_web_fetch cached.tar.gz "https://example.invalid/cached.tar.gz" >/dev/null 2>&1
+grep -q 'cached.tar.gz' "$FETCH_LOG" \
+  && ok "_web_fetch delegates cached archives to Download_src (integrity probe)" \
+  || ko "_web_fetch reused a cached file without probing it"
+
 echo "== ensure_lua_resty =="
 mkdir -p "${WEB_LUA_LIB_DIR}/resty"
-: > "${WEB_LUA_LIB_DIR}/resty/core.lua"; : > "${WEB_LUA_LIB_DIR}/resty/lrucache.lua"
+echo core > "${WEB_LUA_LIB_DIR}/resty/core.lua"; echo lru > "${WEB_LUA_LIB_DIR}/resty/lrucache.lua"
 echo "${lua_resty_core_ver}" > "${WEB_LUA_LIB_DIR}/.lnmp-lua-resty-core.version"
 echo "${lua_resty_lrucache_ver}" > "${WEB_LUA_LIB_DIR}/.lnmp-lua-resty-lrucache.version"
 : > "$MAKE_LOG"
@@ -132,6 +140,16 @@ ensure_lua_resty >/dev/null 2>&1
 [ $? -eq 0 ] && [ ! -s "$MAKE_LOG" ] \
   && ok "current resty libraries are reused" \
   || ko "current resty libraries were rebuilt or failed"
+
+# core.lua and the stamp can be present while resty/core/init.lua is missing
+# (partial uninstall/old tree). require("resty.core") needs init.lua, so it
+# must be recreated without rebuilding the library.
+rm -rf "${WEB_LUA_LIB_DIR}/resty/core"
+: > "$MAKE_LOG"
+ensure_lua_resty >/dev/null 2>&1
+[ $? -eq 0 ] && [ ! -s "$MAKE_LOG" ] && [ -s "${WEB_LUA_LIB_DIR}/resty/core/init.lua" ] \
+  && ok "missing resty/core/init.lua is recreated without rebuilding" \
+  || ko "resty/core/init.lua was not recreated when core.lua already existed"
 
 rm -f "${WEB_LUA_LIB_DIR}/resty/core.lua" "${WEB_LUA_LIB_DIR}/resty/lrucache.lua" \
       "${WEB_LUA_LIB_DIR}/.lnmp-lua-resty-core.version" "${WEB_LUA_LIB_DIR}/.lnmp-lua-resty-lrucache.version"

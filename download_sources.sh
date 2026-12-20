@@ -570,7 +570,12 @@ download_file() {
 
   log INFO "Downloading: ${url}"
 
+  # Each component download is independent: clear the shared rescue flags so
+  # an earlier component's pinned/accelerator attempt cannot suppress this
+  # one's pinned rescue.
   local part_file="${filename}.part"
+  DC_PINNED_ATTEMPTED="n"
+  DC_ACCELERATOR_CHOSEN="n"
   local rc=0
   dc_transfer "${url}" "${part_file}" "${LOG_FILE}" 1 || rc=$?
 

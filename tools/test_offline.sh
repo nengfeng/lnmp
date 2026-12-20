@@ -1514,7 +1514,15 @@ EOF
 [ "${_redis_cfg_ok}" = 0 ] \
   && ok "redis config disables bundled modules and preserves user loadmodule" \
   || ko "redis config module handling regression (exit ${_redis_cfg_ok})"
-unset _redis_cfg_ok
+_redis_upgrade_helper_ok=$(bash -c '
+  cd "$1" || exit 1
+  . include/upgrade_redis.sh
+  declare -F redis_disable_bundled_modules >/dev/null || exit 2
+' _ "$ROOT"; echo $?)
+[ "${_redis_upgrade_helper_ok}" = 0 ] \
+  && ok "upgrade_redis.sh loads the Redis helper it calls" \
+  || ko "upgrade_redis.sh does not load redis_disable_bundled_modules (exit ${_redis_upgrade_helper_ok})"
+unset _redis_cfg_ok _redis_upgrade_helper_ok
 
 echo "== extension source extraction clears stale build state =="
 # A failed cross-version extension build (e.g. phpredis for PHP 8.6) leaves

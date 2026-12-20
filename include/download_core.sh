@@ -263,7 +263,10 @@ dc_transfer() {
   done
 
   # Overseas rescue: the direct path failed, try the pinned address once.
-  if [ "${is_github}" = "y" ] && command -v gh_direct_download >/dev/null 2>&1; then
+  # Skip if the pinned path was already tried for this URL (mainland first
+  # attempt, or the speed probe's pinned fetch); retrying it only burns time.
+  if [ "${DC_PINNED_ATTEMPTED}" != "y" ] && [ "${is_github}" = "y" ] \
+     && command -v gh_direct_download >/dev/null 2>&1; then
     DC_PINNED_ATTEMPTED="y"
     rm -f "${out}"
     if gh_direct_download "${url}" "${out}" && [ -s "${out}" ]; then

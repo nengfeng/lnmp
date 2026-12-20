@@ -26,6 +26,7 @@ PREFER_PINNED_RC=1
 PINNED_SPEED=""
 ACCEL_URL=""
 ACCEL_SPEED=0
+PIN_RC=0
 
 wget(){
   echo "$*" >> "$WGET_LOG"
@@ -42,6 +43,7 @@ wget(){
 gh_direct_preferred(){ return "${PREFER_PINNED_RC}"; }
 gh_direct_download(){
   echo "$1 $2" >> "$PIN_LOG"
+  [ "${PIN_RC}" -eq 0 ] || return "${PIN_RC}"
   printf 'x' | gzip > "$2"
   return 0
 }
@@ -128,8 +130,20 @@ ACCEL_SPEED=0
   && ok "slow pinned path switches to a faster accelerator" \
   || ko "accelerator switch rc=${rc}, wget=[$(cat "$WGET_LOG")]"
 
+echo "== dc_transfer: pinned first failure is not retried as rescue =="
+: > "$WGET_LOG"; : > "$PIN_LOG"
+PREFER_PINNED_RC=0
+PIN_RC=1; WGET_RC=1
+dc_transfer "https://github.com/owner/repo/archive/v1.tar.gz" pinfail.tar.gz "$work/transfer.log" 1 >/dev/null 2>&1
+rc=$?
+PREFER_PINNED_RC=1; PIN_RC=0; WGET_RC=0
+[ "${rc}" -ne 0 ] && [ "$(wc -l < "$PIN_LOG")" -eq 1 ] \
+  && ok "failed pinned-first attempt is not repeated as an overseas rescue" \
+  || ko "pinned-first failure retried pinned (rc=${rc}, pin=$(wc -l < "$PIN_LOG"))"
+
 echo "== dc_transfer: pinned rescue =="
 : > "$WGET_LOG"; : > "$PIN_LOG"
+DC_PINNED_ATTEMPTED=n; DC_ACCELERATOR_CHOSEN=n
 WGET_RC=1
 dc_transfer "https://github.com/owner/repo/archive/v1.tar.gz" rescue.tar.gz "$work/transfer.log" 1 >/dev/null 2>&1
 rc=$?

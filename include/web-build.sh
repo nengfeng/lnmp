@@ -25,7 +25,9 @@ WEB_LUAJIT_INC="${WEB_LUAJIT_INC:-${WEB_LUA_PREFIX}/include/luajit-2.1}"
 # Usage: _web_fetch <filename> <url>
 _web_fetch() {
   local file=$1 url=$2
-  [ -s "${file}" ] && return 0
+  # Let Download_src own reuse as well: it probes cached archives for
+  # truncation/corruption and aligns the top-level dir. A bare `[ -s file ]`
+  # would hand a half-downloaded tarball straight to tar.
   src_url="${url}"
   Download_src "${file}"
 }
@@ -59,6 +61,7 @@ ensure_luajit() {
       _web_fetch "${file}" "https://github.com/openresty/luajit2/archive/refs/tags/v${luajit2_ver}.tar.gz" || return 1
     fi
     _web_require_archive "${file}" || return 1
+    rm -rf "${dir}"
     tar xzf "${file}" || return 1
     pushd "${dir}" > /dev/null || return 1
     if ! make -j"$(nproc)" || ! make install; then
@@ -93,6 +96,7 @@ ensure_lua_resty() {
       _web_fetch "${file}" "https://github.com/openresty/lua-resty-core/archive/refs/tags/v${lua_resty_core_ver}.tar.gz" || return 1
     fi
     _web_require_archive "${file}" || return 1
+    rm -rf "${dir}"
     tar xzf "${file}" || return 1
     pushd "${dir}" > /dev/null || return 1
     if ! make install LUA_LIB_DIR="${WEB_LUA_LIB_DIR}"; then
@@ -101,11 +105,14 @@ ensure_lua_resty() {
     fi
     echo "${lua_resty_core_ver}" > "${WEB_LUA_LIB_DIR}/.lnmp-lua-resty-core.version"
     popd > /dev/null
-    if [ -f "${WEB_LUA_LIB_DIR}/resty/core.lua" ] && [ ! -e "${WEB_LUA_LIB_DIR}/resty/core/init.lua" ]; then
-      mkdir -p "${WEB_LUA_LIB_DIR}/resty/core" || return 1
-      cp "${WEB_LUA_LIB_DIR}/resty/core.lua" "${WEB_LUA_LIB_DIR}/resty/core/init.lua" || return 1
-    fi
     rm -rf "${dir}"
+  fi
+  # Create resty/core/init.lua so require("resty.core") works, even when the
+  # resty/core.lua + version marker are already in place (partial uninstall).
+  # Lua require("resty.core") searches resty/core.so then resty/core/init.lua.
+  if [ -f "${WEB_LUA_LIB_DIR}/resty/core.lua" ] && [ ! -e "${WEB_LUA_LIB_DIR}/resty/core/init.lua" ]; then
+    mkdir -p "${WEB_LUA_LIB_DIR}/resty/core" || return 1
+    cp "${WEB_LUA_LIB_DIR}/resty/core.lua" "${WEB_LUA_LIB_DIR}/resty/core/init.lua" || return 1
   fi
 
   file="lua-resty-lrucache-${lua_resty_lrucache_ver}.tar.gz"
@@ -119,6 +126,7 @@ ensure_lua_resty() {
       _web_fetch "${file}" "https://github.com/openresty/lua-resty-lrucache/archive/refs/tags/v${lua_resty_lrucache_ver}.tar.gz" || return 1
     fi
     _web_require_archive "${file}" || return 1
+    rm -rf "${dir}"
     tar xzf "${file}" || return 1
     pushd "${dir}" > /dev/null || return 1
     if ! make install LUA_LIB_DIR="${WEB_LUA_LIB_DIR}"; then
@@ -149,6 +157,7 @@ ensure_lua_cjson() {
       _web_fetch "${file}" "https://github.com/openresty/lua-cjson/archive/refs/tags/${lua_cjson_ver}.tar.gz" || return 1
     fi
     _web_require_archive "${file}" || return 1
+    rm -rf "${dir}"
     tar xzf "${file}" || return 1
     pushd "${dir}" > /dev/null || return 1
     sed -i 's@^LUA_INCLUDE_DIR.*@&/luajit-2.1@' Makefile
@@ -199,6 +208,7 @@ ensure_brotli() {
   fi
 
   _web_require_archive "${brotli}" || return 1
+  rm -rf "brotli-${brotli_ver}"
   tar xzf "${brotli}" || return 1
   rm -rf ngx_brotli/deps/brotli
   mkdir -p ngx_brotli/deps || return 1
