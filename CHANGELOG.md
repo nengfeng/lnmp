@@ -10,6 +10,38 @@ user or a contributor, and leave pure release-housekeeping (`chore(release):`,
 checksum records, version bumps) out. Where a release carried a large volume of
 fixes, they are grouped by area rather than listed one by one.
 
+## [1.7.11] - 2026-12-20
+
+本版汇总 v1.7.10 之后的全部改动。纯 release housekeeping 与零散补丁版本 bump 不逐条列出。
+
+### 新增
+
+- **PHP 8.6 支持**：安装/升级窗口扩到 8.6，`php86_ver=8.6.1`；PHP 8.6 沿用内置 opcache；安装菜单默认改为 PHP 8.5。（d5bd56a/19acb0e）
+
+- **MySQL 4 段版本与 26.10 实验版**：9.7/8.4 改为跟踪 9.7.4.1 / 8.4.13.1；新增 MySQL 26.10.0.1（菜单 9，Innovation，仅二进制，非 LTS）。（8caf6db）
+
+- **PostgreSQL 19**：`pgsql19_ver=19.0`，默认选项改为 19，保留 18/17/16。（4a3b28f）
+
+- **PHP 8.6 扩展兼容**：memcached 3.4.0 应用上游 PHP 8.6 兼容补丁；phpredis 在 PHP >= 8.6 使用 6.4.0RC3，PHP < 8.6 仍用稳定版 6.3.0。（a1a476b/4ae6aab/01efbbd）
+
+- **依赖版本感知重编**：curl、freetype、libargon2、libsodium、libzip、OpenSSL、jemalloc、tcmalloc 及 LuaJIT / lua-resty-core / lua-resty-lrucache / lua-cjson 按 `versions.txt` 版本戳重编；ImageMagick 版本变化自动重编；`upgrade.sh --php` 构建前自动更新 OpenSSL/PHP 依赖。（bfcc61c/6c39717/c5906a8/57aa4a0）
+
+- **Nginx PGP key**：新增 Roman Arutyunyan 签名密钥。（7b23818）
+
+### 修复
+
+- **反向代理加固**：upstream host 白名单与端口归一化；证书/key 同时备份恢复；add/update/delete 在 `nginx -t`、reload、metadata 失败时回滚；拒绝覆盖非托管 vhost；4xx/5xx 视为可达；DNS-01 保留 email；Lua 模块每 worker 缓存；body 覆盖 `+json`/`+xml`/SVG 并跳过 SSE；HTTPS verify 要求 CA 包；`test` 输出状态码/响应头/body。（15077dc）
+
+- **PHP 升级 opcache / ImageMagick**：跨 minor 升级同步 opcache ini；ImageMagick 版本不一致时重编；tarball 保存名修正。（57aa4a0/a88e8dc）
+
+- **phpredis 下载**：始终下载 6.3.0 与 6.4.0RC3，缺失时自动补下载，避免选到 RC 但 tarball 不存在。（01efbbd）
+
+- **升级重建决策**：抽取 `upgrade_build_now`，统一 Nginx/Tengine/OpenResty 同版本重编提示。（a805e05）
+
+### 变更
+
+- **组件版本**：nginx 1.30.8→1.30.9；OpenSSL 3.5.9→3.5.10；curl 8.23.0→8.24.0；PCRE2 10.49→10.50；PHP 8.3.37→8.3.38、8.4.28→8.4.29、8.5.13→8.5.14；swoole 6.3.0→6.3.2；phalcon 5.24.1→5.24.2；Redis 8.12.0→8.12.2；memcached 1.6.46→1.6.47；PECL MongoDB 2.5.10→2.6.0；ImageMagick 7.1.2-13→7.1.2-38；MySQL 9.7→9.7.4.1、8.4→8.4.13.1。
+
 ## [1.7.10] - 2026-12-03
 
 本版汇总 v1.7.9 之后的全部改动。纯 release housekeeping（`chore(release):`、校验和记录、**组件版本 bump**——nginx 1.30.8 / OpenResty 1.31.9.1 / OpenSSL 3.5.10 / Redis 8.12.0 / memcached 1.6.46 / PECL MongoDB 2.5.10 / phalcon 5.24.1 / swoole 6.3.0 等 `versions.txt` 调整）不在此列。
