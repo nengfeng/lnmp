@@ -1302,6 +1302,38 @@ VERSIONS_FILE="$ROOT/versions.txt"
 load_versions >/dev/null 2>&1
 . "$ROOT/versions.txt"
 
+echo "== _ds_expand_row (download_sources.sh) =="
+_save_mirror="${MIRROR_BASE_URL:-}"; _save_acc="${GITHUB_ACCELERATOR_URL:-}"
+_save_ai="${SYS_ARCH_I:-}"; _save_an="${SYS_ARCH_N:-}"
+_save_am="${SYS_ARCH_M:-}"; _save_glibc="${GLIBC_TAG:-}"
+MIRROR_BASE_URL="https://mirror.test"; GITHUB_ACCELERATOR_URL="https://acc.test"
+SYS_ARCH_I=x86-64; SYS_ARCH_N=x64; SYS_ARCH_M=x86_64; GLIBC_TAG=glibc2.28
+_ds_row=$(_ds_expand_row 'demo|https://github.com/o/r/releases/download/v{ver}/demo-{arch_m}.tar.gz|${MIRROR_BASE_URL}/demo-{arch_m}.tar.gz|demo-{ver}-{arch_m}.tar.gz|${GITHUB_ACCELERATOR_URL}/sum/{ver}|sha256|${GITHUB_ACCELERATOR_URL}/fallback-{ver}.tgz|demo-{ver}')
+_ds_want='demo|https://github.com/o/r/releases/download/v{ver}/demo-x86_64.tar.gz|https://mirror.test/demo-x86_64.tar.gz|demo-{ver}-x86_64.tar.gz|https://acc.test/sum/{ver}|sha256|https://acc.test/fallback-{ver}.tgz|demo-{ver}'
+[ "$_ds_row" = "$_ds_want" ] \
+  && ok "_ds_expand_row expands mirror/arch tokens only in the expected fields" \
+  || ko "_ds_expand_row produced [$_ds_row]"
+_ds_row=$(_ds_expand_row 'plain|https://a/{ver}||file-{ver}.tgz||||')
+[ "$_ds_row" = 'plain|https://a/{ver}||file-{ver}.tgz||||' ] \
+  && ok "_ds_expand_row preserves empty fields" \
+  || ko "_ds_expand_row altered empty fields: [$_ds_row]"
+_ds_skip=y
+for _ds_bad in '# comment|x' '' 'no-pipe-line'; do
+  if _ds_expand_row "$_ds_bad" >/dev/null 2>&1; then _ds_skip=n; fi
+done
+[ "$_ds_skip" = y ] && ok "_ds_expand_row skips comments, blank and malformed rows" \
+  || ko "_ds_expand_row accepted a comment/blank/malformed row"
+_ds_row=$(_ds_expand_row "$(grep -m1 '^mariadb123|' "$ROOT/sources.conf")")
+if printf '%s' "$_ds_row" | grep -qE '\$\{MIRROR_BASE_URL\}|\{arch_[inm]\}|\{glibc_tag\}'; then
+  ko "real mariadb123 row still has unexpanded tokens: [$_ds_row]"
+else
+  ok "real sources.conf row expands mirror/arch tokens"
+fi
+MIRROR_BASE_URL="$_save_mirror"; GITHUB_ACCELERATOR_URL="$_save_acc"
+SYS_ARCH_I="$_save_ai"; SYS_ARCH_N="$_save_an"
+SYS_ARCH_M="$_save_am"; GLIBC_TAG="$_save_glibc"
+unset _save_mirror _save_acc _save_ai _save_an _save_am _save_glibc _ds_row _ds_want _ds_skip _ds_bad
+
 echo "== prefetch: a non-GitHub component actually reaches wget =="
 # Regression (9178bb1): download_file guarded its only wget call with
 # "! -s part && wget_rc -ne 0". wget_rc starts at 0 and a non-GitHub URL never
@@ -1536,6 +1568,13 @@ grep -qE "blowfish_secret'].*= '[^']{32}';" "$_pma/config.inc.php" \
 [ "$(stat -c %a "$_pma/upload")" = 755 ] && [ "$(stat -c %a "$_pma/README")" = 644 ] \
   && ok "phpMyAdmin permissions are normalised (755 dirs / 644 files)" || ko "phpMyAdmin permissions wrong"
 rm -rf "$_pma"
+
+echo "== vhost helpers (vhost.sh) =="
+if bash "$ROOT/tools/test_vhost.sh"; then
+  ok "vhost helper tests passed"
+else
+  ko "vhost helper tests failed"
+fi
 
 echo "== web-build helpers (include/web-build.sh) =="
 if bash "$ROOT/tools/test_web_build.sh"; then

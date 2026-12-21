@@ -35,7 +35,7 @@ container by CI; a local machine is where you run the fast checks below.
 These four commands are the merge gate. All must be clean.
 
 ```bash
-# 1. syntax + project-specific anti-regression rules (23 checks)
+# 1. syntax + project-specific anti-regression rules (26 checks)
 bash tools/lint/static_checks.sh
 
 # 2. offline logic tests (no network, no root needed)
@@ -132,6 +132,7 @@ tools/lint/static_checks.sh              project-specific anti-regression rules
 tools/lint/os_gate_checks.sh             supported-release policy gate
 tools/test_offline.sh                    offline logic tests (main entry point)
 tools/test_web_build.sh                  web-build helper unit tests
+tools/test_vhost.sh                      vhost template/cert helper unit tests
 tools/test_download_core.sh              download-core helper unit tests
 tools/test_db_install.sh                 DB install callback unit tests
 tools/test_db_upgrade.sh                 DB upgrade apply unit tests

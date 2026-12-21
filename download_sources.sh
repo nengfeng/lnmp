@@ -681,6 +681,24 @@ download_file() {
   return 0
 }
 
+# Normalize one sources.conf row: skip comments/blank/malformed lines and
+# expand mirror/architecture tokens. Prints the eight pipe-separated fields
+# (name|official|china|filename|checksum_url|checksum_type|fallback|rename).
+_ds_expand_row() {
+  local line=$1 name official_url china_url filename checksum_url checksum_type fallback rename
+  [[ -n "${line}" && "${line}" != \#* && "${line}" == *"|"* ]] || return 1
+  IFS='|' read -r name official_url china_url filename checksum_url checksum_type fallback rename <<< "${line}"
+  local base="s|\${MIRROR_BASE_URL}|${MIRROR_BASE_URL}|g;s|\${GITHUB_ACCELERATOR_URL}|${GITHUB_ACCELERATOR_URL}|g"
+  local arch="s/{arch_i}/${SYS_ARCH_I}/g;s/{arch_n}/${SYS_ARCH_N}/g;s/{arch_m}/${SYS_ARCH_M}/g;s/{glibc_tag}/${GLIBC_TAG}/g"
+  official_url=$(printf '%s' "${official_url}" | sed "${base};${arch}")
+  china_url=$(printf '%s' "${china_url}" | sed "${base};${arch}")
+  filename=$(printf '%s' "${filename}" | sed "${arch}")
+  checksum_url=$(printf '%s' "${checksum_url}" | sed "${base}")
+  fallback=$(printf '%s' "${fallback}" | sed "${base}")
+  printf '%s|%s|%s|%s|%s|%s|%s|%s\n' \
+    "${name}" "${official_url}" "${china_url}" "${filename}" "${checksum_url}" "${checksum_type}" "${fallback}" "${rename}"
+}
+
 # ============================================
 # 下载组件
 # ============================================
@@ -688,28 +706,15 @@ download_component() {
   local component=$1
   local mirror_mode=$2
   local found=0
+  local row name official_url china_url filename_template checksum_url_template
+  local checksum_type fallback_url_template rename_dir_template
   
   while IFS= read -r line; do
-    # 跳过注释和空行
-    [[ "$line" =~ ^#.*$ ]] && continue
-    [[ -z "$line" ]] && continue
-    [[ ! "$line" =~ \| ]] && continue
-    
     # 新格式: 组件名|官方源|国内镜像|文件名|校验码URL|校验码类型|备用源|重命名目录
-    local name=$(echo "$line" | cut -d'|' -f1)
-    local official_url=$(echo "$line" | cut -d'|' -f2 | sed "s|\${MIRROR_BASE_URL}|${MIRROR_BASE_URL}|g" | sed "s|\${GITHUB_ACCELERATOR_URL}|${GITHUB_ACCELERATOR_URL}|g")
-    local china_url=$(echo "$line" | cut -d'|' -f3 | sed "s|\${MIRROR_BASE_URL}|${MIRROR_BASE_URL}|g" | sed "s|\${GITHUB_ACCELERATOR_URL}|${GITHUB_ACCELERATOR_URL}|g")
-    local filename_template=$(echo "$line" | cut -d'|' -f4)
-    local checksum_url_template=$(echo "$line" | cut -d'|' -f5 | sed "s|\${MIRROR_BASE_URL}|${MIRROR_BASE_URL}|g" | sed "s|\${GITHUB_ACCELERATOR_URL}|${GITHUB_ACCELERATOR_URL}|g")
-    local checksum_type=$(echo "$line" | cut -d'|' -f6)
-    local fallback_url_template=$(echo "$line" | cut -d'|' -f7 | sed "s|\${MIRROR_BASE_URL}|${MIRROR_BASE_URL}|g" | sed "s|\${GITHUB_ACCELERATOR_URL}|${GITHUB_ACCELERATOR_URL}|g")
-    local rename_dir_template=$(echo "$line" | cut -d'|' -f8)
-    
-    # 替换架构变量
-    official_url=$(echo "$official_url" | sed "s/{arch_i}/${SYS_ARCH_I}/g" | sed "s/{arch_n}/${SYS_ARCH_N}/g" | sed "s/{arch_m}/${SYS_ARCH_M}/g" | sed "s/{glibc_tag}/${GLIBC_TAG}/g")
-    china_url=$(echo "$china_url" | sed "s/{arch_i}/${SYS_ARCH_I}/g" | sed "s/{arch_n}/${SYS_ARCH_N}/g" | sed "s/{arch_m}/${SYS_ARCH_M}/g" | sed "s/{glibc_tag}/${GLIBC_TAG}/g")
-    filename_template=$(echo "$filename_template" | sed "s/{arch_i}/${SYS_ARCH_I}/g" | sed "s/{arch_n}/${SYS_ARCH_N}/g" | sed "s/{arch_m}/${SYS_ARCH_M}/g" | sed "s/{glibc_tag}/${GLIBC_TAG}/g")
-    
+    row=$(_ds_expand_row "$line") || continue
+    IFS='|' read -r name official_url china_url filename_template checksum_url_template \
+      checksum_type fallback_url_template rename_dir_template <<< "$row"
+
     if [[ "$name" == "$component" ]]; then
       found=1
       local ver=$(get_version "$component")
@@ -818,19 +823,10 @@ list_components() {
   printf "%-20s %-12s %-15s %s\n" "Component" "Version" "Mirrors" "Checksum"
   printf "%-20s %-12s %-15s %s\n" "---------" "-------" "-------" "--------"
   
+  local row name official_url china_url checksum_type _
   while IFS= read -r line; do
-    [[ "$line" =~ ^#.*$ ]] && continue
-    [[ -z "$line" ]] && continue
-    [[ ! "$line" =~ \| ]] && continue
-    
-    local name=$(echo "$line" | cut -d'|' -f1)
-    local official_url=$(echo "$line" | cut -d'|' -f2 | sed "s|\${MIRROR_BASE_URL}|${MIRROR_BASE_URL}|g" | sed "s|\${GITHUB_ACCELERATOR_URL}|${GITHUB_ACCELERATOR_URL}|g")
-    local china_url=$(echo "$line" | cut -d'|' -f3 | sed "s|\${MIRROR_BASE_URL}|${MIRROR_BASE_URL}|g" | sed "s|\${GITHUB_ACCELERATOR_URL}|${GITHUB_ACCELERATOR_URL}|g")
-    local checksum_type=$(echo "$line" | cut -d'|' -f6)
-    
-    # 替换架构变量
-    official_url=$(echo "$official_url" | sed "s/{arch_i}/${SYS_ARCH_I}/g" | sed "s/{arch_n}/${SYS_ARCH_N}/g" | sed "s/{arch_m}/${SYS_ARCH_M}/g" | sed "s/{glibc_tag}/${GLIBC_TAG}/g")
-    china_url=$(echo "$china_url" | sed "s/{arch_i}/${SYS_ARCH_I}/g" | sed "s/{arch_n}/${SYS_ARCH_N}/g" | sed "s/{arch_m}/${SYS_ARCH_M}/g" | sed "s/{glibc_tag}/${GLIBC_TAG}/g")
+    row=$(_ds_expand_row "$line") || continue
+    IFS='|' read -r name official_url china_url _ _ checksum_type _ _ <<< "$row"
     local ver=$(get_version "$name")
     
     local mirror_status=""
@@ -861,12 +857,10 @@ download_all() {
   
   log INFO "Starting download all components (mirror: $mirror_mode)..."
   
+  local line name
   while IFS= read -r line; do
-    [[ "$line" =~ ^#.*$ ]] && continue
-    [[ -z "$line" ]] && continue
-    [[ ! "$line" =~ \| ]] && continue
-    
-    local name=$(echo "$line" | cut -d'|' -f1)
+    [[ -n "$line" && "$line" != \#* && "$line" == *"|"* ]] || continue
+    name=${line%%|*}
     
     total=$((total+1))
     if download_component "$name" "$mirror_mode"; then

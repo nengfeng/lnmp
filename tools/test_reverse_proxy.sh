@@ -569,6 +569,30 @@ else
   ok "non-interactive auto rejected empty email"
 fi
 
+echo "== runtime option and upstream helpers =="
+rp_validate_runtime_options auto 0 10 60 off >/dev/null 2>&1; rc=$?
+assert_rc 0 "$rc" "valid runtime options accepted"
+rp_validate_runtime_options bogus 0 10 60 off >/dev/null 2>&1; rc=$?
+assert_rc 1 "$rc" "invalid cert mode rejected"
+rp_validate_runtime_options auto 2 10 60 off >/dev/null 2>&1; rc=$?
+assert_rc 1 "$rc" "invalid rewrite flag rejected"
+rp_validate_runtime_options auto 0 0 60 off >/dev/null 2>&1; rc=$?
+assert_rc 1 "$rc" "zero timeout rejected"
+( rp_ca_bundle_path(){ return 1; }; RP_UPSTREAM_SCHEME=https; rp_validate_runtime_options auto 0 10 60 on ) >/dev/null 2>&1; rc=$?
+assert_rc 1 "$rc" "https upstream with verify on and no CA bundle rejected"
+( rp_check_ssrf(){ return 1; }; RP_UPSTREAM_HOST=127.0.0.1; rp_check_upstream_target http://127.0.0.1 off 0 1 ) >/dev/null 2>&1; rc=$?
+assert_rc 1 "$rc" "blocked upstream host rejected"
+( rp_check_ssrf(){ return 0; }; rp_probe_upstream(){ return 0; }; host_header_mode=upstream; RP_CUSTOM_HOST=; domain=a.example; RP_UPSTREAM_HOST=up.example; rp_check_upstream_target http://up.example off 0 0 ) >/dev/null 2>&1; rc=$?
+assert_rc 0 "$rc" "reachable upstream host accepted"
+( rp_check_ssrf(){ return 0; }; rp_probe_upstream(){ return 1; }; host_header_mode=upstream; RP_CUSTOM_HOST=; domain=a.example; RP_UPSTREAM_HOST=up.example; rp_check_upstream_target http://up.example off 0 0 ) >/dev/null 2>&1; rc=$?
+assert_rc 1 "$rc" "unreachable upstream host rejected"
+( rp_install_lua_files(){ return 0; }; rp_lua_probe(){ return 1; }; rp_prepare_lua_runtime 0 ) >/dev/null 2>&1; rc=$?
+assert_rc 0 "$rc" "rewrite=0 skips the Lua probe"
+( rp_install_lua_files(){ return 0; }; rp_lua_probe(){ return 1; }; rp_prepare_lua_runtime 1 ) >/dev/null 2>&1; rc=$?
+assert_rc 1 "$rc" "rewrite=1 requires a usable Lua module"
+( rp_install_lua_files(){ return 0; }; rp_lua_probe(){ return 0; }; rp_ensure_lua_load_module(){ return 0; }; rp_prepare_lua_runtime 1 ) >/dev/null 2>&1; rc=$?
+assert_rc 0 "$rc" "rewrite=1 with Lua module proceeds"
+
 echo "== pure Lua rewriter =="
 lua_bin=""
 command -v luajit >/dev/null 2>&1 && lua_bin=luajit

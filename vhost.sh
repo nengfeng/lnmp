@@ -153,6 +153,22 @@ cleanup_vhost_artifacts() {
   fi
 }
 
+# Install the certificate issued by acme.sh. A reloadcmd failure is tolerated
+# only when the certificate files actually arrived; otherwise remove the
+# half-installed vhost and report.
+_ssl_install_cert() {
+  if ! "$@" > /dev/null; then
+    if [ ! -s "${PATH_SSL}/${domain}.crt" ]; then
+      echo "${CFAILURE}install-cert failed for ${domain}${CEND}"
+      cleanup_vhost_artifacts
+      "${web_install_dir}/sbin/nginx" -s reload >/dev/null 2>&1
+      echo "${CFAILURE}The temporary HTTP vhost was removed - nothing left half-installed.${CEND}"
+      exit 1
+    fi
+    echo "${CWARNING}install-cert reported failure after installing the certificate (reload step?) - continuing; the final vhost reload applies it.${CEND}"
+  fi
+}
+
 Create_SSL() {
   if [[ "${Domain_Mode}" == 2 ]]; then
     printf "
@@ -339,27 +355,9 @@ If you enter '.', the field will be left blank.
       Nginx_cmd="${web_install_dir}/sbin/nginx -s reload"
       Command="${Nginx_cmd}"
     if [ -s "${HOME}/.acme.sh/${domain}/fullchain.cer" ] && [[ "${CERT_KEYLENGTH}" =~ ^2048$|^3072$|^4096$|^8192$ ]]; then
-      if ! "${HOME}/.acme.sh/acme.sh" --force --install-cert -d ${domain} --fullchain-file ${PATH_SSL}/${domain}.crt --key-file ${PATH_SSL}/${domain}.key --reloadcmd "${Command}" > /dev/null; then
-        if [ ! -s "${PATH_SSL}/${domain}.crt" ]; then
-          echo "${CFAILURE}install-cert failed for ${domain}${CEND}"
-          cleanup_vhost_artifacts
-          "${web_install_dir}/sbin/nginx" -s reload >/dev/null 2>&1
-          echo "${CFAILURE}The temporary HTTP vhost was removed - nothing left half-installed.${CEND}"
-          exit 1
-        fi
-        echo "${CWARNING}install-cert reported failure after installing the certificate (reload step?) - continuing; the final vhost reload applies it.${CEND}"
-      fi
+      _ssl_install_cert "${HOME}/.acme.sh/acme.sh" --force --install-cert -d ${domain} --fullchain-file ${PATH_SSL}/${domain}.crt --key-file ${PATH_SSL}/${domain}.key --reloadcmd "${Command}"
     elif [ -s "${HOME}/.acme.sh/${domain}_ecc/fullchain.cer" ] && [[ "${CERT_KEYLENGTH}" =~ ^ec-256$|^ec-384$|^ec-521$ ]]; then
-      if ! "${HOME}/.acme.sh/acme.sh" --force --install-cert --ecc -d ${domain} --fullchain-file ${PATH_SSL}/${domain}.crt --key-file ${PATH_SSL}/${domain}.key --reloadcmd "${Command}" > /dev/null; then
-        if [ ! -s "${PATH_SSL}/${domain}.crt" ]; then
-          echo "${CFAILURE}install-cert failed for ${domain}${CEND}"
-          cleanup_vhost_artifacts
-          "${web_install_dir}/sbin/nginx" -s reload >/dev/null 2>&1
-          echo "${CFAILURE}The temporary HTTP vhost was removed - nothing left half-installed.${CEND}"
-          exit 1
-        fi
-        echo "${CWARNING}install-cert reported failure after installing the certificate (reload step?) - continuing; the final vhost reload applies it.${CEND}"
-      fi
+      _ssl_install_cert "${HOME}/.acme.sh/acme.sh" --force --install-cert --ecc -d ${domain} --fullchain-file ${PATH_SSL}/${domain}.crt --key-file ${PATH_SSL}/${domain}.key --reloadcmd "${Command}"
     else
       echo "${CFAILURE}Error: Create Let's Encrypt SSL Certificate failed! ${CEND}"
       cleanup_vhost_artifacts
@@ -783,23 +781,9 @@ Nginx_log() {
   fi
 }
 
-Create_nginx_phpfpm_conf() {
-  [ ! -d ${web_install_dir}/conf/vhost ] && mkdir ${web_install_dir}/conf/vhost
-  cat > ${web_install_dir}/conf/vhost/${domain}.conf << EOF
-server {
-  ${Nginx_conf}
-  server_name ${domain}${moredomainame};
-  ${verynginx_include}
-  ${Nginx_log}
-  index index.html index.htm index.php;
-  root ${vhostdir};
-  ${Nginx_redirect}
-  include ${web_install_dir}/conf/rewrite/${rewrite}.conf;
-  #error_page 404 /404.html;
-  #error_page 502 /502.html;
-  ${anti_hotlinking}
-  ${NGX_CONF}
-
+# The static asset/security locations shared by every generated vhost.
+_vhost_common_locations() {
+  cat <<'EOF'
   location ~ .*\.(gif|jpg|jpeg|png|bmp|swf|flv|mp4|ico)$ {
     expires 30d;
     access_log off;
@@ -814,8 +798,69 @@ server {
   location /.well-known {
     allow all;
   }
-}
 EOF
+}
+
+# Insert the HTTP->HTTPS redirect used for ACME challenges and fail loudly
+# when the template no longer carries the anchor it edits.
+_vhost_apply_https_redirect() {
+  local conf="${web_install_dir}/conf/vhost/${domain}.conf"
+  [[ "${https_flag}" == y ]] || return 0
+  sed -i "s@^  root.*;@&\n  if (\$ssl_protocol = \"\") { set \$redirect_to_https 1; }\n  if (\$request_uri ~ ^/.well-known/acme-challenge) { set \$redirect_to_https 0; }\n  if (\$redirect_to_https = 1) { return 301 https://\$host\$request_uri; }@" "${conf}"
+  if ! grep -q "ssl_protocol" "${conf}" 2>/dev/null; then
+    echo "${CFAILURE}https redirect insertion missed - the vhost template drifted; failing instead of silently skipping the redirect.${CEND}"
+    cleanup_vhost_artifacts
+    "${web_install_dir}/sbin/nginx" -s reload >/dev/null 2>&1
+    exit 1
+  fi
+}
+
+# Test and reload nginx after writing a vhost; remove a broken one on failure.
+_vhost_test_and_reload() {
+  echo
+  if ${web_install_dir}/sbin/nginx -t; then
+    echo "Reload Nginx......"
+    ${web_install_dir}/sbin/nginx -s reload
+  else
+    cleanup_vhost_artifacts
+    echo "Create virtualhost ... [${CFAILURE}FAILED${CEND}]"
+    exit 1
+  fi
+}
+
+# Print the shared summary footer; only the PHP-FPM variant lists vhostdir.
+_vhost_print_summary() {
+  local show_dir=$1
+  printf "\n#######################################################################\n#######################################################################\n"
+  echo "$(printf "%-30s" "Your domain:")${CMSG}${domain}${CEND}"
+  echo "$(printf "%-30s" "Virtualhost conf:")${CMSG}${web_install_dir}/conf/vhost/${domain}.conf${CEND}"
+  [ "${show_dir}" = y ] && echo "$(printf "%-30s" "Directory of:")${CMSG}${vhostdir}${CEND}"
+  [[ "${rewrite_flag}" == y && "${rewrite}" != magento2 && "${rewrite}" != pathinfo ]] && echo "$(printf "%-30s" "Rewrite rule:")${CMSG}${web_install_dir}/conf/rewrite/${rewrite}.conf${CEND}"
+  Print_SSL
+}
+
+Create_nginx_phpfpm_conf() {
+  [ ! -d ${web_install_dir}/conf/vhost ] && mkdir ${web_install_dir}/conf/vhost
+  {
+    cat << EOF
+server {
+  ${Nginx_conf}
+  server_name ${domain}${moredomainame};
+  ${verynginx_include}
+  ${Nginx_log}
+  index index.html index.htm index.php;
+  root ${vhostdir};
+  ${Nginx_redirect}
+  include ${web_install_dir}/conf/rewrite/${rewrite}.conf;
+  #error_page 404 /404.html;
+  #error_page 502 /502.html;
+  ${anti_hotlinking}
+  ${NGX_CONF}
+
+EOF
+    _vhost_common_locations
+    echo "}"
+  } > ${web_install_dir}/conf/vhost/${domain}.conf
 
   [[ "${rewrite}" == pathinfo ]] && sed -i '/pathinfo.conf;$/d' ${web_install_dir}/conf/vhost/${domain}.conf
   if [[ "${rewrite}" == 'magento2' && -e "config/${rewrite}.conf" ]]; then
@@ -875,39 +920,15 @@ EOF
     fi
   fi
 
-  [[ "${https_flag}" == y ]] && sed -i "s@^  root.*;@&\n  if (\$ssl_protocol = \"\") { set \$redirect_to_https 1; }\n  if (\$request_uri ~ ^/.well-known/acme-challenge) { set \$redirect_to_https 0; }\n  if (\$redirect_to_https = 1) { return 301 https://\$host\$request_uri; }@" ${web_install_dir}/conf/vhost/${domain}.conf
-  [[ "${https_flag}" == y ]] && ! grep -q "ssl_protocol" "${web_install_dir}/conf/vhost/${domain}.conf" 2>/dev/null && {
-    echo "${CFAILURE}https redirect insertion missed - the vhost template drifted; failing instead of silently skipping the redirect.${CEND}"
-    cleanup_vhost_artifacts
-    "${web_install_dir}/sbin/nginx" -s reload >/dev/null 2>&1
-    exit 1
-  }
-
-  echo
-  ${web_install_dir}/sbin/nginx -t
-  if [[ $? == 0 ]]; then
-    echo "Reload Nginx......"
-    ${web_install_dir}/sbin/nginx -s reload
-  else
-    echo "Create virtualhost ... [${CFAILURE}FAILED${CEND}]"
-    cleanup_vhost_artifacts
-    exit 1
-  fi
-
-  printf "
-#######################################################################
-#######################################################################
-"
-  echo "$(printf "%-30s" "Your domain:")${CMSG}${domain}${CEND}"
-  echo "$(printf "%-30s" "Virtualhost conf:")${CMSG}${web_install_dir}/conf/vhost/${domain}.conf${CEND}"
-  echo "$(printf "%-30s" "Directory of:")${CMSG}${vhostdir}${CEND}"
-  [[ "${rewrite_flag}" == y && "${rewrite}" != magento2 && "${rewrite}" != pathinfo ]] && echo "$(printf "%-30s" "Rewrite rule:")${CMSG}${web_install_dir}/conf/rewrite/${rewrite}.conf${CEND}"
-  Print_SSL
+  _vhost_apply_https_redirect
+  _vhost_test_and_reload
+  _vhost_print_summary y
 }
 
 Create_nginx_proxy_conf() {
   [ ! -d ${web_install_dir}/conf/vhost ] && mkdir ${web_install_dir}/conf/vhost
-  cat > ${web_install_dir}/conf/vhost/${domain}.conf << EOF
+  {
+    cat << EOF
 server {
   ${Nginx_conf}
   server_name ${domain}${moredomainame};
@@ -931,52 +952,14 @@ server {
   #error_page 502 /502.html;
   ${anti_hotlinking}
 
-  location ~ .*\.(gif|jpg|jpeg|png|bmp|swf|flv|mp4|ico)$ {
-    expires 30d;
-    access_log off;
-  }
-  location ~ .*\.(js|css)?$ {
-    expires 7d;
-    access_log off;
-  }
-  location ~ /(\.user\.ini|\.ht|\.git|\.svn|\.project|LICENSE|README\.md) {
-    deny all;
-  }
-  location /.well-known {
-    allow all;
-  }
-}
 EOF
+    _vhost_common_locations
+    echo "}"
+  } > ${web_install_dir}/conf/vhost/${domain}.conf
 
-
-  [[ "${https_flag}" == y ]] && sed -i "s@^  root.*;@&\n  if (\$ssl_protocol = \"\") { set \$redirect_to_https 1; }\n  if (\$request_uri ~ ^/.well-known/acme-challenge) { set \$redirect_to_https 0; }\n  if (\$redirect_to_https = 1) { return 301 https://\$host\$request_uri; }@" ${web_install_dir}/conf/vhost/${domain}.conf
-  [[ "${https_flag}" == y ]] && ! grep -q "ssl_protocol" "${web_install_dir}/conf/vhost/${domain}.conf" 2>/dev/null && {
-    echo "${CFAILURE}https redirect insertion missed - the vhost template drifted; failing instead of silently skipping the redirect.${CEND}"
-    cleanup_vhost_artifacts
-    "${web_install_dir}/sbin/nginx" -s reload >/dev/null 2>&1
-    exit 1
-  }
-
-  echo
-  ${web_install_dir}/sbin/nginx -t
-  if [[ $? == 0 ]]; then
-    echo "Reload Nginx......"
-    ${web_install_dir}/sbin/nginx -s reload
-  else
-    cleanup_vhost_artifacts
-    echo "Create virtualhost ... [${CFAILURE}FAILED${CEND}]"
-    exit 1
-  fi
-
-  printf "
-#######################################################################
-#######################################################################
-"
-  echo "$(printf "%-30s" "Your domain:")${CMSG}${domain}${CEND}"
-  echo "$(printf "%-30s" "Virtualhost conf:")${CMSG}${web_install_dir}/conf/vhost/${domain}.conf${CEND}"
-  #echo "$(printf "%-30s" "Directory of:")${CMSG}${vhostdir}${CEND}"
-  [[ "${rewrite_flag}" == y && "${rewrite}" != magento2 && "${rewrite}" != pathinfo ]] && echo "$(printf "%-30s" "Rewrite rule:")${CMSG}${web_install_dir}/conf/rewrite/${rewrite}.conf${CEND}"
-  Print_SSL
+  _vhost_apply_https_redirect
+  _vhost_test_and_reload
+  _vhost_print_summary n
 }
 
 Add_Vhost() {

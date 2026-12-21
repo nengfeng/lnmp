@@ -595,5 +595,102 @@ if grep -q 'opcache.memory_consumption' include/zendopcache.sh; then
 fi
 [ "$opcache_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
+echo "== 24. vhost template/reload/cert helpers stay shared [HARD] =="
+# The PHP-FPM and proxy vhost writers used to carry identical location blocks,
+# HTTPS redirect insertion, nginx test/reload and summary footer code. Both
+# must route through the helpers in vhost.sh, and the certificate install
+# handler must stay shared between the RSA and ECC branches.
+vhost_ok=1
+for fn in _vhost_common_locations _vhost_apply_https_redirect _vhost_test_and_reload _vhost_print_summary _ssl_install_cert; do
+  grep -q "^${fn}()" vhost.sh || {
+    echo "  vhost.sh has no ${fn} helper"
+    vhost_ok=0
+  }
+done
+for fn in Create_nginx_phpfpm_conf Create_nginx_proxy_conf; do
+  body=$(awk -v fn="$fn" 'index($0, fn "() {") == 1 { p=1; next } p && /^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ { exit } p { print }' vhost.sh)
+  for call in _vhost_common_locations _vhost_apply_https_redirect _vhost_test_and_reload _vhost_print_summary; do
+    case "$body" in
+      *"$call"*) ;;
+      *) echo "  ${fn} does not call ${call}"; vhost_ok=0 ;;
+    esac
+  done
+done
+if [ "$(grep -cF 'location ~ .*\.(gif|jpg|jpeg|png|bmp|swf|flv|mp4|ico)$ {' vhost.sh)" -ne 1 ]; then
+  echo "  duplicated vhost location block is back in vhost.sh"
+  vhost_ok=0
+fi
+if [ "$(grep -cF 'if (\$redirect_to_https = 1) { return 301 https://\$host\$request_uri; }' vhost.sh)" -ne 1 ]; then
+  echo "  duplicated HTTPS redirect insertion is back in vhost.sh"
+  vhost_ok=0
+fi
+if [ "$(grep -cF 'Create virtualhost ... [' vhost.sh)" -ne 1 ]; then
+  echo "  duplicated nginx reload failure handling is back in vhost.sh"
+  vhost_ok=0
+fi
+if [ "$(grep -cF 'The temporary HTTP vhost was removed' vhost.sh)" -ne 1 ]; then
+  echo "  duplicated install-cert failure cleanup is back in vhost.sh"
+  vhost_ok=0
+fi
+[ "$vhost_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
+echo "== 25. sources.conf row parsing stays shared [HARD] =="
+# download_component and list_components used to repeat the comment/blank
+# filtering plus mirror/arch token substitution on every row.
+ds_ok=1
+grep -q '^_ds_expand_row()' download_sources.sh || {
+  echo "  download_sources.sh has no _ds_expand_row helper"
+  ds_ok=0
+}
+for fn in download_component list_components; do
+  body=$(sed -n "/^${fn}()/,/^}/p" download_sources.sh)
+  case "$body" in
+    *'_ds_expand_row "$line"'*) ;;
+    *) echo "  ${fn} does not call _ds_expand_row"; ds_ok=0 ;;
+  esac
+  if printf '%s\n' "$body" | grep -qE 'echo "\$line" \| cut -d|s/\{arch_'; then
+    echo "  ${fn} reintroduced copied row parsing/token expansion"
+    ds_ok=0
+  fi
+done
+for pat in 's|\${MIRROR_BASE_URL}|' 's|\${GITHUB_ACCELERATOR_URL}|' 's/{arch_i}/'; do
+  if [ "$(grep -cF "$pat" download_sources.sh)" -ne 1 ]; then
+    echo "  token expansion '$pat' is duplicated outside _ds_expand_row"
+    ds_ok=0
+  fi
+done
+[ "$ds_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
+echo "== 26. reverse proxy runtime validation stays shared [HARD] =="
+# add and update used to repeat cert-mode/rewrite/timeout/CA validation, the
+# SSRF/probe block and the Lua module setup.
+rp_ok=1
+for fn in rp_validate_runtime_options rp_check_upstream_target rp_prepare_lua_runtime; do
+  grep -q "^${fn}()" include/reverse_proxy.sh || {
+    echo "  include/reverse_proxy.sh has no ${fn} helper"
+    rp_ok=0
+  }
+done
+for fn in rp_command_add rp_command_update; do
+  body=$(sed -n "/^${fn}()/,/^}/p" include/reverse_proxy.sh)
+  for call in rp_validate_runtime_options rp_check_upstream_target rp_prepare_lua_runtime; do
+    case "$body" in
+      *"$call"*) ;;
+      *) echo "  ${fn} does not call ${call}"; rp_ok=0 ;;
+    esac
+  done
+  if printf '%s\n' "$body" | grep -qE 'Invalid cert mode|rewrite must be 0 or 1|rp_lua_probe|rp_probe_upstream|rp_check_ssrf'; then
+    echo "  ${fn} reintroduced copied runtime validation/probe code"
+    rp_ok=0
+  fi
+done
+for msg in 'Invalid cert mode' 'rewrite must be 0 or 1'; do
+  if [ "$(grep -cF "$msg" include/reverse_proxy.sh)" -ne 1 ]; then
+    echo "  validation message '$msg' is duplicated outside the helper"
+    rp_ok=0
+  fi
+done
+[ "$rp_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
 echo ""
 [ "$FAIL" -eq 0 ] && { echo "STATIC CHECKS: PASS"; exit 0; } || { echo "STATIC CHECKS: FAIL"; exit 1; }

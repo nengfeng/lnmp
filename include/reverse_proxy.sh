@@ -1220,6 +1220,48 @@ rp_save_meta_from_env() {
   rp_meta_save "${domain}"
 }
 
+# Validate the runtime options shared by add and update. The CA-bundle check
+# needs RP_UPSTREAM_SCHEME to already reflect the target upstream.
+rp_validate_runtime_options() {
+  local cert_mode=$1 rewrite=$2 connect_timeout=$3 read_timeout=$4 verify=$5
+  case "${cert_mode}" in auto|custom|none) ;; *) rp_die "Invalid cert mode: ${cert_mode}"; return 1 ;; esac
+  case "${rewrite}" in 0|1) ;; *) rp_die "rewrite must be 0 or 1"; return 1 ;; esac
+  rp_valid_timeout "${connect_timeout}" && rp_valid_timeout "${read_timeout}" \
+    || { rp_die "Invalid timeout (must be a positive integer)"; return 1; }
+  if [ "${RP_UPSTREAM_SCHEME}" = "https" ] && rp_verify_on "${verify}" \
+    && ! rp_ca_bundle_path >/dev/null; then
+    rp_die "HTTPS upstream requires a system CA bundle; install ca-certificates or use --verify-upstream off"
+    return 1
+  fi
+}
+
+# SSRF guard plus optional reachability probe for the target upstream.
+rp_check_upstream_target() {
+  local upstream_label=$1 verify=$2 allow_private=$3 skip_check=$4
+  if [ "${allow_private}" != "1" ]; then
+    rp_check_ssrf "${RP_UPSTREAM_HOST}" \
+      || { rp_die "Upstream host ${RP_UPSTREAM_HOST} resolves to a blocked private/unspecified address"; return 1; }
+  fi
+  if [ "${skip_check}" != "1" ]; then
+    local probe_host
+    probe_host=$(rp_host_header_value "${host_header_mode}" "${RP_CUSTOM_HOST}" "${RP_UPSTREAM_HOST}" "${domain}")
+    if ! rp_probe_upstream "${upstream_label}" "${probe_host}" "${verify}"; then
+      rp_die "Upstream connectivity check failed for ${upstream_label} (Host: ${probe_host}); use --skip-upstream-check to override"
+      return 1
+    fi
+  fi
+}
+
+# Probe/load lua-nginx-module when rewrite is requested, then install the Lua files.
+rp_prepare_lua_runtime() {
+  local rewrite=$1
+  if [ "${rewrite}" = "1" ]; then
+    rp_lua_probe || { rp_die "rewrite requires a usable lua-nginx-module; use --no-rewrite or install/load it"; return 1; }
+    rp_ensure_lua_load_module || return 1
+  fi
+  rp_install_lua_files || return 1
+}
+
 rp_command_add() {
   local domain="$1" upstream="$2" host_header_mode="$3" custom_host="$4"
   local rewrite="$5" cert_mode="$6" email="$7" dns_api="$8" verify="$9"
@@ -1238,15 +1280,7 @@ rp_command_add() {
   if [ "${host_header_mode}" = "custom" ]; then
     rp_validate_domain "${RP_CUSTOM_HOST}" || { rp_die "Invalid custom Host header"; return 1; }
   fi
-  case "${cert_mode}" in auto|custom|none) ;; *) rp_die "Invalid cert mode: ${cert_mode}"; return 1 ;; esac
-  case "${rewrite}" in 0|1) ;; *) rp_die "rewrite must be 0 or 1"; return 1 ;; esac
-  rp_valid_timeout "${connect_timeout}" && rp_valid_timeout "${read_timeout}" \
-    || { rp_die "Invalid timeout (must be a positive integer)"; return 1; }
-  if [ "${RP_UPSTREAM_SCHEME}" = "https" ] && rp_verify_on "${verify}" \
-    && ! rp_ca_bundle_path >/dev/null; then
-    rp_die "HTTPS upstream requires a system CA bundle; install ca-certificates or use --verify-upstream off"
-    return 1
-  fi
+  rp_validate_runtime_options "${cert_mode}" "${rewrite}" "${connect_timeout}" "${read_timeout}" "${verify}" || return 1
 
   local existing
   existing=$(rp_metadata_file "${domain}")
@@ -1270,28 +1304,8 @@ rp_command_add() {
     }
   fi
 
-  if [ "${allow_private}" != "1" ]; then
-    rp_check_ssrf "${RP_UPSTREAM_HOST}" || {
-      rp_die "Upstream host ${RP_UPSTREAM_HOST} resolves to a blocked private/unspecified address"
-      return 1
-    }
-  fi
-
-  if [ "${skip_check}" != "1" ]; then
-    local probe_host
-    probe_host=$(rp_host_header_value "${host_header_mode}" "${RP_CUSTOM_HOST}" "${RP_UPSTREAM_HOST}" "${domain}")
-    if ! rp_probe_upstream "${upstream}" "${probe_host}" "${verify}"; then
-      rp_die "Upstream connectivity check failed for ${upstream} (Host: ${probe_host}); use --skip-upstream-check to override"
-      return 1
-    fi
-  fi
-
-  if [ "${rewrite}" = "1" ]; then
-    rp_lua_probe || { rp_die "rewrite requires a usable lua-nginx-module; use --no-rewrite or install/load it"; return 1; }
-    rp_ensure_lua_load_module || return 1
-  fi
-
-  rp_install_lua_files || return 1
+  rp_check_upstream_target "${upstream}" "${verify}" "${allow_private}" "${skip_check}" || return 1
+  rp_prepare_lua_runtime "${rewrite}" || return 1
 
   case "${cert_mode}" in
     auto)
@@ -1396,34 +1410,9 @@ rp_command_update() {
   [ -n "${connect_timeout}" ] || connect_timeout=$(rp_meta_get connect_timeout)
   [ -n "${read_timeout}" ] || read_timeout=$(rp_meta_get read_timeout)
 
-  case "${cert_mode}" in auto|custom|none) ;; *) rp_die "Invalid cert mode: ${cert_mode}"; return 1 ;; esac
-  case "${rewrite}" in 0|1) ;; *) rp_die "rewrite must be 0 or 1"; return 1 ;; esac
-  rp_valid_timeout "${connect_timeout}" && rp_valid_timeout "${read_timeout}" \
-    || { rp_die "Invalid timeout (must be a positive integer)"; return 1; }
-  if [ "${RP_UPSTREAM_SCHEME}" = "https" ] && rp_verify_on "${verify}" \
-    && ! rp_ca_bundle_path >/dev/null; then
-    rp_die "HTTPS upstream requires a system CA bundle; install ca-certificates or use --verify-upstream off"
-    return 1
-  fi
-
-  if [ "${allow_private}" != "1" ]; then
-    rp_check_ssrf "${RP_UPSTREAM_HOST}" || { rp_die "Upstream host ${RP_UPSTREAM_HOST} resolves to a blocked address"; return 1; }
-  fi
-
-  if [ "${skip_check}" != "1" ]; then
-    local probe_host
-    probe_host=$(rp_host_header_value "${host_header_mode}" "${RP_CUSTOM_HOST}" "${RP_UPSTREAM_HOST}" "${domain}")
-    if ! rp_probe_upstream "${RP_UPSTREAM_URL}" "${probe_host}" "${verify}"; then
-      rp_die "Upstream connectivity check failed for ${RP_UPSTREAM_URL} (Host: ${probe_host}); use --skip-upstream-check to override"
-      return 1
-    fi
-  fi
-
-  if [ "${rewrite}" = "1" ]; then
-    rp_lua_probe || { rp_die "rewrite requires a usable lua-nginx-module; use --no-rewrite or install/load it"; return 1; }
-    rp_ensure_lua_load_module || return 1
-  fi
-  rp_install_lua_files || return 1
+  rp_validate_runtime_options "${cert_mode}" "${rewrite}" "${connect_timeout}" "${read_timeout}" "${verify}" || return 1
+  rp_check_upstream_target "${RP_UPSTREAM_URL}" "${verify}" "${allow_private}" "${skip_check}" || return 1
+  rp_prepare_lua_runtime "${rewrite}" || return 1
 
   case "${cert_mode}" in
     auto)
