@@ -188,6 +188,34 @@ resolve_pkg_name() {
   fi
 }
 
+# Resolve every package name for this release and install the list.
+# Usage: resolve_and_install_deps <pkgCommon> <pkgExtra>
+resolve_and_install_deps() {
+  local pkg rpkg
+  local resolved=()
+  for pkg in $1 $2; do
+    rpkg=$(resolve_pkg_name "${pkg}")
+    [ "${rpkg}" != "${pkg}" ] && echo "${CMSG}Package renamed on this release: ${pkg} -> ${rpkg}${CEND}"
+    resolved+=("${rpkg}")
+  done
+  apt_install_packages "${resolved[@]}" || return 1
+}
+
+# libaio time64 transition: the package installs libaio.so.1t64 but MySQL
+# binaries expect libaio.so.1. Create the compatibility symlink if needed.
+# Usage: ensure_libaio_symlink <release label>
+ensure_libaio_symlink() {
+  local label=$1
+  if [ ! -e /usr/lib/$SYS_ARCH_M-linux-gnu/libaio.so.1 ]; then
+    local libaio_src
+    libaio_src=$(find /usr/lib -name 'libaio.so.1t64*' 2>/dev/null | head -1)
+    if [ -n "${libaio_src}" ]; then
+      ln -sf "${libaio_src}" /usr/lib/$SYS_ARCH_M-linux-gnu/libaio.so.1
+      echo "${CMSG}Created libaio.so.1 symlink for ${label} compatibility${CEND}"
+    fi
+  fi
+}
+
 installDepsDebian() {
   echo "${CMSG}Removing the conflicting packages...${CEND}"
   purge_conflicting_db_packages
@@ -233,25 +261,12 @@ installDepsDebian() {
 
   # Normalise each name for this release before installing: an unhandled
   # t64 rename would otherwise abort the whole list (see resolve_pkg_name)
-  local pkg rpkg
-  local resolved=()
-  for pkg in ${pkgCommon} ${pkgExtra}; do
-    rpkg=$(resolve_pkg_name "${pkg}")
-    [ "${rpkg}" != "${pkg}" ] && echo "${CMSG}Package renamed on this release: ${pkg} -> ${rpkg}${CEND}"
-    resolved+=("${rpkg}")
-  done
-  apt_install_packages "${resolved[@]}" || return 1
+  resolve_and_install_deps "${pkgCommon}" "${pkgExtra}" || return 1
 
   # libaio time64 transition (Debian 13+): package installs libaio.so.1t64
   # but MySQL binaries expect libaio.so.1
   if [[ "${Debian_ver}" =~ ^1[3-9]$ ]]; then
-    if [ ! -e /usr/lib/$SYS_ARCH_M-linux-gnu/libaio.so.1 ]; then
-      local libaio_src=$(find /usr/lib -name 'libaio.so.1t64*' 2>/dev/null | head -1)
-      if [ -n "${libaio_src}" ]; then
-        ln -sf "${libaio_src}" /usr/lib/$SYS_ARCH_M-linux-gnu/libaio.so.1
-        echo "${CMSG}Created libaio.so.1 symlink for Debian 13+ compatibility${CEND}"
-      fi
-    fi
+    ensure_libaio_symlink "Debian 13+"
   fi
   return 0
 }
@@ -331,25 +346,12 @@ installDepsUbuntu() {
 
   # Normalise each name for this release before installing: an unhandled
   # t64 rename would otherwise abort the whole list (see resolve_pkg_name)
-  local pkg rpkg
-  local resolved=()
-  for pkg in ${pkgCommon} ${pkgExtra}; do
-    rpkg=$(resolve_pkg_name "${pkg}")
-    [ "${rpkg}" != "${pkg}" ] && echo "${CMSG}Package renamed on this release: ${pkg} -> ${rpkg}${CEND}"
-    resolved+=("${rpkg}")
-  done
-  apt_install_packages "${resolved[@]}" || return 1
+  resolve_and_install_deps "${pkgCommon}" "${pkgExtra}" || return 1
 
   # libaio time64 transition (Ubuntu 24.04+): package installs libaio.so.1t64
   # but MySQL binaries expect libaio.so.1
   if [[ "${Ubuntu_ver}" =~ ^2[4-9]$ ]]; then
-    if [ ! -e /usr/lib/$SYS_ARCH_M-linux-gnu/libaio.so.1 ]; then
-      local libaio_src=$(find /usr/lib -name 'libaio.so.1t64*' 2>/dev/null | head -1)
-      if [ -n "${libaio_src}" ]; then
-        ln -sf "${libaio_src}" /usr/lib/$SYS_ARCH_M-linux-gnu/libaio.so.1
-        echo "${CMSG}Created libaio.so.1 symlink for Ubuntu 24.04+ compatibility${CEND}"
-      fi
-    fi
+    ensure_libaio_symlink "Ubuntu 24.04+"
   fi
   return 0
 }

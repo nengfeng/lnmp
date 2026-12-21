@@ -474,5 +474,110 @@ grep -q 'make clean || true' include/openssl.sh || {
 }
 [ "$ossl_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
+echo "== 19. distro init stays shared, not copied [HARD] =="
+# Debian and Ubuntu init scripts had 39 duplicated 5-line blocks. The shared
+# body lives in include/init_common.sh; the distro files only select init_os.
+init_ok=1
+[ -f include/init_common.sh ] || { echo "  include/init_common.sh is missing"; init_ok=0; }
+for pair in init_Debian.sh:debian init_Ubuntu.sh:ubuntu; do
+  f="include/${pair%%:*}"
+  os="${pair##*:}"
+  grep -q "^init_os=${os}$" "$f" 2>/dev/null || {
+    echo "  $f does not select init_os=${os}"
+    init_ok=0
+  }
+  grep -q 'init_common.sh' "$f" 2>/dev/null || {
+    echo "  $f does not source init_common.sh"
+    init_ok=0
+  }
+  if [ "$(wc -l < "$f" 2>/dev/null || echo 999)" -gt 12 ]; then
+    echo "  $f contains duplicated init body (should be a thin wrapper)"
+    init_ok=0
+  fi
+done
+[ "$init_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
+echo "== 20. phpMyAdmin setup stays shared, not copied [HARD] =="
+# config.inc.php edits + permissions used to be copied between install and
+# upgrade; configure_phpmyadmin in include/phpmyadmin-common.sh is the single
+# implementation.
+pma_ok=1
+for f in include/phpmyadmin.sh include/upgrade_phpmyadmin.sh; do
+  grep -q 'phpmyadmin-common.sh' "$f" || {
+    echo "  $f does not source include/phpmyadmin-common.sh"
+    pma_ok=0
+  }
+  grep -q 'configure_phpmyadmin' "$f" || {
+    echo "  $f does not call configure_phpmyadmin"
+    pma_ok=0
+  }
+done
+if grep -qE "blowfish_secret|UploadDir" include/phpmyadmin.sh include/upgrade_phpmyadmin.sh; then
+  echo "  duplicated phpMyAdmin config edits are back in install/upgrade"
+  pma_ok=0
+fi
+[ "$pma_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
+echo "== 21. PHP extension registry is single-sourced [HARD] =="
+# EXT_SCRIPTS/EXT_FLAGS/EXT_ORDER/EXT_LABEL used to be four parallel tables;
+# adding an extension meant editing all of them. EXT_SPECS is the only list.
+ext_ok=1
+grep -q '^EXT_SPECS=(' include/ext-common.sh || {
+  echo "  include/ext-common.sh has no EXT_SPECS registry"
+  ext_ok=0
+}
+if grep -qE '^(declare -A EXT_SCRIPTS|declare -A EXT_FLAGS|EXT_ORDER)=\($' include/ext-common.sh; then
+  echo "  a parallel extension table is back in include/ext-common.sh"
+  ext_ok=0
+fi
+[ "$ext_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
+echo "== 22. distro dependency install stays shared, not copied [HARD] =="
+# installDepsDebian / installDepsUbuntu used to carry identical package
+# resolution and libaio symlink loops. They must delegate to the helpers.
+dep_ok=1
+grep -q '^resolve_and_install_deps()' include/check_sw.sh || {
+  echo "  include/check_sw.sh has no resolve_and_install_deps helper"
+  dep_ok=0
+}
+grep -q '^ensure_libaio_symlink()' include/check_sw.sh || {
+  echo "  include/check_sw.sh has no ensure_libaio_symlink helper"
+  dep_ok=0
+}
+for fn in installDepsDebian installDepsUbuntu; do
+  body=$(sed -n "/^${fn}/,/^}/p" include/check_sw.sh)
+  case "${body}" in
+    *'resolve_and_install_deps "${pkgCommon}" "${pkgExtra}"'*) ;;
+    *) echo "  ${fn} does not call resolve_and_install_deps"; dep_ok=0 ;;
+  esac
+  case "${body}" in
+    *'ensure_libaio_symlink'*) ;;
+    *) echo "  ${fn} does not call ensure_libaio_symlink"; dep_ok=0 ;;
+  esac
+  if printf '%s\n' "${body}" | grep -qE '^[[:space:]]*(for pkg in|local resolved=|resolved\+=)|ln -sf .*libaio'; then
+    echo "  ${fn} reintroduced a copied resolve/libaio loop"
+    dep_ok=0
+  fi
+done
+[ "$dep_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
+echo "== 23. opcache INI writer stays shared [HARD] =="
+# Every full opcache INI goes through _php_write_opcache_ini; zendopcache.sh
+# must not grow its own opcache settings template again.
+opcache_ok=1
+grep -q '^_php_write_opcache_ini()' include/php-common.sh || {
+  echo "  include/php-common.sh has no _php_write_opcache_ini helper"
+  opcache_ok=0
+}
+[ "$(grep -c '_php_write_opcache_ini' include/zendopcache.sh)" -ge 2 ] || {
+  echo "  include/zendopcache.sh does not use the shared INI writer"
+  opcache_ok=0
+}
+if grep -q 'opcache.memory_consumption' include/zendopcache.sh; then
+  echo "  a copied opcache template is back in include/zendopcache.sh"
+  opcache_ok=0
+fi
+[ "$opcache_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
 echo ""
 [ "$FAIL" -eq 0 ] && { echo "STATIC CHECKS: PASS"; exit 0; } || { echo "STATIC CHECKS: FAIL"; exit 1; }

@@ -64,13 +64,6 @@ dc_align_archive_top_dir() {
   return 1
 }
 
-# HEAD-like probe. wget exit 8 means an HTTP error (including 404).
-dc_url_available() {
-  local url="$1"
-  wget -q --spider --timeout=15 --tries=1 "$url" 2>/dev/null
-  return $?
-}
-
 # Build a GitHub accelerator URL. Empty output means no accelerator.
 dc_github_accelerator_url() {
   local url="$1"
@@ -107,20 +100,24 @@ dc_github_speed_min_bytes() {
   printf '%d\n' "$((min_kbps * 1024))"
 }
 
+_dc_array_append_unique() {
+  local -n _dc_arr=$1
+  local _dc_val=$2 _dc_x
+  for _dc_x in "${_dc_arr[@]}"; do
+    [ "${_dc_x}" = "${_dc_val}" ] && return 0
+  done
+  _dc_arr+=("${_dc_val}")
+}
+
 # Append a codeload equivalent for every GitHub archive URL in the array
 # named by $1. Release-asset URLs are left alone.
 dc_github_codeload_urls() {
   command -v github_codeload_url >/dev/null 2>&1 || return 0
+  local _dc_u _dc_c
   local -n _dc_codeload_urls=$1
-  local _dc_u _dc_c _dc_x _dc_found
   for _dc_u in "${_dc_codeload_urls[@]}"; do
     _dc_c=$(github_codeload_url "${_dc_u}")
-    [ -n "${_dc_c}" ] || continue
-    _dc_found="no"
-    for _dc_x in "${_dc_codeload_urls[@]}"; do
-      [ "${_dc_x}" = "${_dc_c}" ] && _dc_found="yes" && break
-    done
-    [ "${_dc_found}" = "no" ] && _dc_codeload_urls+=( "${_dc_c}" )
+    [ -n "${_dc_c}" ] && _dc_array_append_unique "$1" "${_dc_c}"
   done
 }
 
@@ -131,23 +128,13 @@ dc_github_accelerator_urls() {
   if command -v gh_accelerator_urls_for >/dev/null 2>&1; then
     for _dc_u in "${_dc_accel_urls[@]}"; do
       for _dc_acc in $(gh_accelerator_urls_for "${_dc_u}"); do
-        local _dc_found="no"
-        local _dc_x
-        for _dc_x in "${_dc_accel_urls[@]}"; do
-          [ "${_dc_x}" = "${_dc_acc}" ] && _dc_found="yes" && break
-        done
-        [ "${_dc_found}" = "no" ] && _dc_accel_urls+=( "${_dc_acc}" )
+        _dc_array_append_unique "$1" "${_dc_acc}"
       done
     done
     return 0
   fi
   for _dc_acc in $(for _dc_u in "${_dc_accel_urls[@]}"; do dc_github_accelerator_url "${_dc_u}"; done); do
-    local _dc_found="no"
-    local _dc_x
-    for _dc_x in "${_dc_accel_urls[@]}"; do
-      [ "${_dc_x}" = "${_dc_acc}" ] && _dc_found="yes" && break
-    done
-    [ "${_dc_found}" = "no" ] && _dc_accel_urls+=( "${_dc_acc}" )
+    _dc_array_append_unique "$1" "${_dc_acc}"
   done
 }
 

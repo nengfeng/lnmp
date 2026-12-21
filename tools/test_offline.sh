@@ -181,6 +181,23 @@ PROVIDED=""
 REFERRED=""
 [ "$(resolve_pkg_name libaio1)" = "libaio1" ] && ok "pre-t64 release keeps the original name" || ko "old name was rewritten on a pre-t64 release"
 
+echo "== resolve_and_install_deps (shared dependency install flow) =="
+_saved_resolve=$(declare -f resolve_pkg_name)
+_saved_apt=$(declare -f apt_install_packages)
+resolve_pkg_name(){ case "$1" in libaio1) echo "libaio1t64" ;; *) echo "$1" ;; esac; }
+apt_install_packages(){ printf 'APT:%s\n' "$*"; }
+out="$(resolve_and_install_deps "libaio1 libzip-dev" "extra-pkg" 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && ok "resolve_and_install_deps installs the combined list" || ko "resolve_and_install_deps failed"
+[ "$(printf '%s\n' "$out" | grep -c '^APT:')" -eq 1 ] && printf '%s\n' "$out" | grep -q '^APT:libaio1t64 libzip-dev extra-pkg$' \
+  && ok "resolve_and_install_deps resolves every package and passes names to apt" || ko "unexpected apt invocation [$out]"
+case "$out" in *"libaio1 -> libaio1t64"*) ok "resolve_and_install_deps logs package renames" ;; *) ko "package rename was not reported" ;; esac
+apt_install_packages(){ printf 'APT:%s\n' "$*"; return 1; }
+resolve_and_install_deps "libaio1" "" >/dev/null 2>&1; rc=$?
+[ "$rc" -ne 0 ] && ok "resolve_and_install_deps propagates apt failure" || ko "resolve_and_install_deps swallowed apt failure"
+eval "$_saved_resolve"
+eval "$_saved_apt"
+unset _saved_resolve _saved_apt out rc
+
 echo "== _extract_tar =="
 cd "$current_dir/src"
 rm -rf goodpkg-1.0 goodpkg-1.0.tar.gz
@@ -662,6 +679,15 @@ generate_opcache_ini "$_pdir" >/dev/null 2>&1
 # an explicitly supplied zend_extension must win over the default opcache.so
 phpcache_option=1; rm -f "$_pdir/etc/php.d/02-opcache.ini"; generate_opcache_ini "$_pdir" "opcache.ext.so" >/dev/null 2>&1
 grep -q '^zend_extension=opcache.ext.so' "$_pdir/etc/php.d/02-opcache.ini" && ok "explicit zend_extension argument wins" || ko "explicit zend_extension ignored"
+# shared writer used by post_install_php and zendopcache for the built-in path
+Memory_limit=128
+_php_write_opcache_ini "$_pdir" 0 "" y
+grep -q '^opcache.enable=0' "$_pdir/etc/php.d/02-opcache.ini" && grep -q '^opcache.enable_cli=0' "$_pdir/etc/php.d/02-opcache.ini" \
+  && ok "built-in opcache ini follows the disabled flag" || ko "built-in opcache enable flag wrong"
+grep -q '^;opcache.jit_buffer_size=128M' "$_pdir/etc/php.d/02-opcache.ini" \
+  && ok "built-in opcache ini includes the JIT hint" || ko "built-in opcache JIT hint missing"
+grep -q '^zend_extension' "$_pdir/etc/php.d/02-opcache.ini" \
+  && ko "built-in opcache ini must not load a zend_extension" || ok "built-in opcache ini has no zend_extension"
 unset phpcache_option
 
 echo "== _php_rollback (include/upgrade_php.sh) =="
@@ -1418,12 +1444,15 @@ echo "== PHP extension registry covers pgsql for install and uninstall =="
 # pgsql was installed through a special case in install.sh but was absent from
 # EXT_SCRIPTS, so uninstall_enabled_exts never removed it and the uninstall
 # menu had no entry. Keep the registry and both menus in sync.
-grep -q '\[pgsql\]="pecl_pgsql.sh|Install_pecl_pgsql|Uninstall_pecl_pgsql"' "$ROOT/include/ext-common.sh" \
+_ext_pgsql_spec=$(bash -c 'current_dir="$1"; . "$2"; printf "%s" "${EXT_SCRIPTS[pgsql]:-}"' _ "$ROOT" "$ROOT/include/ext-common.sh")
+[ "${_ext_pgsql_spec}" = "pecl_pgsql.sh|Install_pecl_pgsql|Uninstall_pecl_pgsql" ] \
   && ok "EXT_SCRIPTS has pgsql install+uninstall functions" \
   || ko "EXT_SCRIPTS is missing pgsql"
-grep -q '\[pgsql\]=pecl_pgsql' "$ROOT/include/ext-common.sh" \
+_ext_pgsql_flag=$(bash -c 'current_dir="$1"; . "$2"; printf "%s" "${EXT_FLAGS[pgsql]:-}"' _ "$ROOT" "$ROOT/include/ext-common.sh")
+[ "${_ext_pgsql_flag}" = "pecl_pgsql" ] \
   && ok "EXT_FLAGS maps pgsql to pecl_pgsql" \
   || ko "EXT_FLAGS is missing pgsql"
+unset _ext_pgsql_spec _ext_pgsql_flag
 grep -q 'ext_set_from_names "${php_extensions}"' "$ROOT/uninstall.sh" \
   && ok "uninstall.sh can select pgsql through the registry" \
   || ko "uninstall.sh cannot select pgsql through the registry"
@@ -1454,6 +1483,7 @@ _ext_helpers_ok=$(bash -c '
   for ((i = 1; i <= $(ext_count); i++)); do
     ext=$(ext_name_at "$i")
     [ -n "${EXT_SCRIPTS[$ext]:-}" ] || exit 10
+    [ "${EXT_FLAGS[$ext]:-}" = "pecl_${ext}" ] || exit 15
   done
   ext_set_from_names "pgsql,swoole" || exit 6
   [ "${pecl_pgsql}" = 1 ] && [ "${pecl_swoole}" = 1 ] || exit 7
@@ -1479,6 +1509,33 @@ grep -q '^exit ${upgrade_failed}$' "$ROOT/upgrade.sh" \
 grep -q 'upgrade_failed=1' "$ROOT/upgrade.sh" \
   && ok "upgrade.sh records component failures" \
   || ko "upgrade.sh does not record component failures"
+
+echo "== configure_phpmyadmin (include/phpmyadmin-common.sh) =="
+_pma="$work/phpmyadmin"
+mkdir -p "$_pma"
+cat > "$_pma/config.sample.inc.php" <<'PMA_EOF'
+<?php
+$cfg['UploadDir'] = '';
+$cfg['SaveDir'] = '';
+$cfg['Servers'][$i]['host'] = 'localhost';
+$cfg['blowfish_secret'] = '';
+PMA_EOF
+printf 'readme\n' > "$_pma/README"
+run_user=$(id -un); run_group=$(id -gn)
+# shellcheck disable=SC1091  # test sources the system under test by path
+. "$ROOT/include/phpmyadmin-common.sh"
+configure_phpmyadmin "$_pma"
+[ -f "$_pma/config.inc.php" ] && ok "phpMyAdmin config.inc.php is created from the sample" || ko "config.inc.php was not created"
+grep -qF "UploadDir'] = 'upload';" "$_pma/config.inc.php" && grep -qF "SaveDir'] = 'save';" "$_pma/config.inc.php" \
+  && ok "phpMyAdmin upload/save directories are configured" || ko "phpMyAdmin upload/save settings missing"
+grep -qF "host'] = '127.0.0.1';" "$_pma/config.inc.php" \
+  && ok "phpMyAdmin connects to the local database host" || ko "phpMyAdmin host setting missing"
+grep -qE "blowfish_secret'].*= '[^']{32}';" "$_pma/config.inc.php" \
+  && ok "phpMyAdmin blowfish_secret is replaced with 32 random chars" || ko "phpMyAdmin blowfish_secret not set"
+[ -d "$_pma/upload" ] && [ -d "$_pma/save" ] && ok "phpMyAdmin upload/save directories exist" || ko "phpMyAdmin upload/save dirs missing"
+[ "$(stat -c %a "$_pma/upload")" = 755 ] && [ "$(stat -c %a "$_pma/README")" = 644 ] \
+  && ok "phpMyAdmin permissions are normalised (755 dirs / 644 files)" || ko "phpMyAdmin permissions wrong"
+rm -rf "$_pma"
 
 echo "== web-build helpers (include/web-build.sh) =="
 if bash "$ROOT/tools/test_web_build.sh"; then

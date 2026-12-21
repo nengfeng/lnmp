@@ -3,66 +3,37 @@
 # BLOG:  https://github.com/nengfeng/lnmp
 # Description: Unified PHP extension install/uninstall functions
 #
-# Extension registry - maps extension names to their script files and install functions.
-# Format: ext_script|install_func|uninstall_func [extra_install_func]
-#
-# Some extensions (imagick) require installing a base library first,
-# then the PECL extension. The extra_install_func handles that.
-
-declare -A EXT_SCRIPTS=(
-  [ioncube]="ioncube.sh|Install_ionCube|Uninstall_ionCube"
-  [imagick]="ImageMagick.sh|Install_ImageMagick|Install_pecl_imagick|Uninstall_ImageMagick|Uninstall_pecl_imagick"
-  [fileinfo]="pecl_fileinfo.sh|Install_pecl_fileinfo|Uninstall_pecl_fileinfo"
-  [imap]="pecl_imap.sh|Install_pecl_imap|Uninstall_pecl_imap"
-  [ldap]="pecl_ldap.sh|Install_pecl_ldap|Uninstall_pecl_ldap"
-  [phalcon]="pecl_phalcon.sh|Install_pecl_phalcon|Uninstall_pecl_phalcon"
-  [yaf]="pecl_yaf.sh|Install_pecl_yaf|Uninstall_pecl_yaf"
-  [redis]="redis.sh|Install_pecl_redis|Uninstall_pecl_redis"
-  [memcached]="memcached.sh|Install_pecl_memcached|Uninstall_pecl_memcached"
-  [memcache]="memcached.sh|Install_pecl_memcache|Uninstall_pecl_memcache"
-  [mongodb]="pecl_mongodb.sh|Install_pecl_mongodb|Uninstall_pecl_mongodb"
-  [pgsql]="pecl_pgsql.sh|Install_pecl_pgsql|Uninstall_pecl_pgsql"
-  [swoole]="pecl_swoole.sh|Install_pecl_swoole|Uninstall_pecl_swoole"
-  [xdebug]="pecl_xdebug.sh|Install_pecl_xdebug|Uninstall_pecl_xdebug"
+# Extension registry - single source for menu order, scripts, functions and
+# flags. Each entry is:
+#   name|script|install_func|uninstall_func[|extra_install_func|extra_uninstall_func]
+# The registry order is the menu/install order; flags are always pecl_<name>.
+EXT_SPECS=(
+  "ioncube|ioncube.sh|Install_ionCube|Uninstall_ionCube"
+  "imagick|ImageMagick.sh|Install_ImageMagick|Install_pecl_imagick|Uninstall_ImageMagick|Uninstall_pecl_imagick"
+  "fileinfo|pecl_fileinfo.sh|Install_pecl_fileinfo|Uninstall_pecl_fileinfo"
+  "imap|pecl_imap.sh|Install_pecl_imap|Uninstall_pecl_imap"
+  "ldap|pecl_ldap.sh|Install_pecl_ldap|Uninstall_pecl_ldap"
+  "phalcon|pecl_phalcon.sh|Install_pecl_phalcon|Uninstall_pecl_phalcon"
+  "yaf|pecl_yaf.sh|Install_pecl_yaf|Uninstall_pecl_yaf"
+  "redis|redis.sh|Install_pecl_redis|Uninstall_pecl_redis"
+  "memcached|memcached.sh|Install_pecl_memcached|Uninstall_pecl_memcached"
+  "memcache|memcached.sh|Install_pecl_memcache|Uninstall_pecl_memcache"
+  "mongodb|pecl_mongodb.sh|Install_pecl_mongodb|Uninstall_pecl_mongodb"
+  "pgsql|pecl_pgsql.sh|Install_pecl_pgsql|Uninstall_pecl_pgsql"
+  "swoole|pecl_swoole.sh|Install_pecl_swoole|Uninstall_pecl_swoole"
+  "xdebug|pecl_xdebug.sh|Install_pecl_xdebug|Uninstall_pecl_xdebug"
 )
 
-# Extension name to flag variable mapping
-declare -A EXT_FLAGS=(
-  [ioncube]=pecl_ioncube
-  [imagick]=pecl_imagick
-  [fileinfo]=pecl_fileinfo
-  [imap]=pecl_imap
-  [ldap]=pecl_ldap
-  [phalcon]=pecl_phalcon
-  [yaf]=pecl_yaf
-  [redis]=pecl_redis
-  [memcached]=pecl_memcached
-  [memcache]=pecl_memcache
-  [mongodb]=pecl_mongodb
-  [pgsql]=pecl_pgsql
-  [swoole]=pecl_swoole
-  [xdebug]=pecl_xdebug
-)
-
-# Ordered list used by the install/uninstall menus and by the batch runners.
-# Associative arrays have no stable order; iterating EXT_SCRIPTS directly made
-# installation order depend on the shell's hash order.
-EXT_ORDER=(
-  ioncube
-  imagick
-  fileinfo
-  imap
-  ldap
-  phalcon
-  yaf
-  redis
-  memcached
-  memcache
-  mongodb
-  pgsql
-  swoole
-  xdebug
-)
+declare -A EXT_SCRIPTS=()
+declare -A EXT_FLAGS=()
+EXT_ORDER=()
+for _ext_spec in "${EXT_SPECS[@]}"; do
+  _ext_name="${_ext_spec%%|*}"
+  EXT_ORDER+=("${_ext_name}")
+  EXT_SCRIPTS["${_ext_name}"]="${_ext_spec#*|}"
+  EXT_FLAGS["${_ext_name}"]="pecl_${_ext_name}"
+done
+unset _ext_spec _ext_name
 
 # Menu label overrides; extensions without an entry use their key.
 declare -A EXT_LABEL=(

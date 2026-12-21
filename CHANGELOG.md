@@ -10,6 +10,12 @@ user or a contributor, and leave pure release-housekeeping (`chore(release):`,
 checksum records, version bumps) out. Where a release carried a large volume of
 fixes, they are grouped by area rather than listed one by one.
 
+## [Unreleased]
+
+### 重构
+
+- **代码体量精简**：合并 Debian/Ubuntu 系统初始化为 `include/init_common.sh`（两入口仅保留 `init_os` 选择）；抽取 `include/phpmyadmin-common.sh` 统一 phpMyAdmin 安装/升级的配置与权限设置；PHP 扩展注册表收敛为 `EXT_SPECS` 单数据源并派生脚本/函数/标志/顺序；opcache INI 模板统一由 `_php_write_opcache_ini` 生成；Debian/Ubuntu 依赖解析安装与 libaio 兼容链接收敛为共享 helper；下载 URL 去重复用 `_dc_array_append_unique`；删除无引用的 `dc_url_available`。离线用例由 305 增至 318（新增 phpMyAdmin 配置、opcache 共享写入、依赖安装 helper 覆盖），静态护栏由 18 项增至 23 项（新增 init/phpMyAdmin/扩展注册表/依赖安装/opcache 模板防复制检查）。
+
 ## [1.7.12] - 2026-12-20
 
 本版汇总 v1.7.11 之后的修复与重构，无组件版本 bump。

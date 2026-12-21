@@ -355,17 +355,17 @@ generate_php_ini() {
   fi
 }
 
-# Generate opcache configuration
-# Usage: generate_opcache_ini php_install_dir [zend_extension]
-generate_opcache_ini() {
-  local php_dir=$1
-  local zend_ext=${2:-"opcache.so"}
-  
-  [[ "${phpcache_option}" == 1 ]] && cat > ${php_dir}/etc/php.d/02-opcache.ini << EOF
-[opcache]
-zend_extension=${zend_ext}
-opcache.enable=1
-opcache.enable_cli=1
+# Write the opcache INI. Shared by the install-time generators and by
+# zendopcache.sh so all paths emit the same settings.
+# Usage: _php_write_opcache_ini <php_dir> <enable 0|1> [zend_extension] [jit y|n]
+_php_write_opcache_ini() {
+  local php_dir=$1 enable=$2 zend_ext=${3:-} jit=${4:-n}
+  {
+    echo "[opcache]"
+    [ -n "${zend_ext}" ] && echo "zend_extension=${zend_ext}"
+    cat << EOF
+opcache.enable=${enable}
+opcache.enable_cli=${enable}
 opcache.memory_consumption=${Memory_limit}
 opcache.interned_strings_buffer=8
 opcache.max_accelerated_files=100000
@@ -377,6 +377,23 @@ opcache.revalidate_freq=60
 opcache.consistency_checks=0
 ;opcache.optimization_level=0
 EOF
+    if [ "${jit}" = y ]; then
+      cat << 'EOF'
+; JIT is also controlled via INI; uncomment to enable:
+;opcache.jit=tracing
+;opcache.jit_buffer_size=128M
+EOF
+    fi
+  } > "${php_dir}/etc/php.d/02-opcache.ini"
+}
+
+# Generate opcache configuration
+# Usage: generate_opcache_ini php_install_dir [zend_extension]
+generate_opcache_ini() {
+  local php_dir=$1
+  local zend_ext=${2:-"opcache.so"}
+
+  [[ "${phpcache_option}" == 1 ]] && _php_write_opcache_ini "${php_dir}" 1 "${zend_ext}" n
 }
 
 # Generate php-fpm.conf configuration
@@ -622,24 +639,7 @@ post_install_php() {
   else
     local opcache_enable=0
     [[ "${phpcache_option}" == 1 ]] && opcache_enable=1
-    cat > ${install_dir}/etc/php.d/02-opcache.ini << EOF
-[opcache]
-opcache.enable=${opcache_enable}
-opcache.enable_cli=${opcache_enable}
-opcache.memory_consumption=${Memory_limit}
-opcache.interned_strings_buffer=8
-opcache.max_accelerated_files=100000
-opcache.max_wasted_percentage=5
-opcache.use_cwd=1
-opcache.validate_timestamps=1
-opcache.revalidate_freq=60
-;opcache.save_comments=0
-opcache.consistency_checks=0
-;opcache.optimization_level=0
-; JIT is also controlled via INI; uncomment to enable:
-;opcache.jit=tracing
-;opcache.jit_buffer_size=128M
-EOF
+    _php_write_opcache_ini "${install_dir}" "${opcache_enable}" "" y
   fi
   
   generate_php_fpm_conf ${install_dir}

@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # BLOG:  https://github.com/nengfeng/lnmp
 
+. include/phpmyadmin-common.sh
+
 Upgrade_phpMyAdmin() {
   pushd ${current_dir}/src > /dev/null
   [ ! -e "${wwwroot_dir}/default/phpMyAdmin" ] && echo "${CWARNING}phpMyAdmin is not installed on your system! ${CEND}" && exit 1
@@ -64,21 +66,7 @@ Upgrade_phpMyAdmin() {
       echo "${CFAILURE}Failed to move new phpMyAdmin into place, old install restored. ${CEND}"
       exit 1
     fi
-    /bin/cp ${wwwroot_dir}/default/phpMyAdmin/{config.sample.inc.php,config.inc.php}
-    mkdir ${wwwroot_dir}/default/phpMyAdmin/{upload,save}
-    sed -i "s@UploadDir.*@UploadDir'\] = 'upload';@" ${wwwroot_dir}/default/phpMyAdmin/config.inc.php
-    sed -i "s@SaveDir.*@SaveDir'\] = 'save';@" ${wwwroot_dir}/default/phpMyAdmin/config.inc.php
-    sed -i "s@host'\].*@host'\] = '127.0.0.1';@" ${wwwroot_dir}/default/phpMyAdmin/config.inc.php
-    sed -i "s@blowfish_secret.*;@blowfish_secret\'\] = \'$(openssl rand -base64 32 | head -c 32)\';@" ${wwwroot_dir}/default/phpMyAdmin/config.inc.php
-    # Set secure permissions for upgraded phpMyAdmin
-    chmod 755 ${wwwroot_dir}/default/phpMyAdmin
-    chown ${run_user}:${run_group} ${wwwroot_dir}/default/phpMyAdmin
-    chmod 755 ${wwwroot_dir}/default/phpMyAdmin/{upload,save}
-    chown ${run_user}:${run_group} ${wwwroot_dir}/default/phpMyAdmin/{upload,save}
-    
-    # Ensure proper permissions for subdirectories and files
-    find ${wwwroot_dir}/default/phpMyAdmin -type d -exec chmod 755 {} \; 2>/dev/null
-    find ${wwwroot_dir}/default/phpMyAdmin -type f -exec chmod 644 {} \; 2>/dev/null
+    configure_phpmyadmin "${wwwroot_dir}/default/phpMyAdmin"
     echo "You have ${CMSG}successfully${CEND} upgrade from ${CWARNING}$OLD_phpmyadmin_ver${CEND} to ${CWARNING}$NEW_phpmyadmin_ver${CEND}"
   fi
   popd > /dev/null

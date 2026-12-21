@@ -4,6 +4,9 @@
 
 Install_ZendOPcache() {
   if [ -e "${php_install_dir}/bin/phpize" ]; then
+    # _php_write_opcache_ini lives in php-common.sh; --mphp_addons can reach
+    # this function without Install_PHP having sourced it.
+    declare -F _php_write_opcache_ini >/dev/null 2>&1 || . include/php-common.sh
     pushd ${current_dir}/src > /dev/null
     PHP_detail_ver=$(${php_install_dir}/bin/php-config --version)
 
@@ -13,41 +16,13 @@ Install_ZendOPcache() {
     # built-in is the permanent direction since 8.5, not a per-version special.
     if [[ ! "${PHP_detail_ver}" =~ ^8\.[0-4]\. ]]; then
       # Built-in opcache for PHP 8.5+
-      cat > ${php_install_dir}/etc/php.d/02-opcache.ini << EOF
-[opcache]
-opcache.enable=1
-opcache.enable_cli=1
-opcache.memory_consumption=${Memory_limit}
-opcache.interned_strings_buffer=8
-opcache.max_accelerated_files=100000
-opcache.max_wasted_percentage=5
-opcache.use_cwd=1
-opcache.validate_timestamps=1
-opcache.revalidate_freq=60
-opcache.consistency_checks=0
-; JIT is also controlled via INI; uncomment to enable:
-;opcache.jit=tracing
-;opcache.jit_buffer_size=128M
-EOF
+      _php_write_opcache_ini "${php_install_dir}" 1 "" y
       echo "${CSUCCESS}PHP opcache module (built-in) configured successfully! ${CEND}"
     else
       # PHP 8.4 and earlier: check for opcache.so
       phpExtensionDir=$(${php_install_dir}/bin/php-config --extension-dir)
       if [ -f "${phpExtensionDir}/opcache.so" ] || [ -f "${php_install_dir}/lib/php/extensions/*/opcache.so" ]; then
-        cat > ${php_install_dir}/etc/php.d/02-opcache.ini << EOF
-[opcache]
-zend_extension=opcache.so
-opcache.enable=1
-opcache.enable_cli=1
-opcache.memory_consumption=${Memory_limit}
-opcache.interned_strings_buffer=8
-opcache.max_accelerated_files=100000
-opcache.max_wasted_percentage=5
-opcache.use_cwd=1
-opcache.validate_timestamps=1
-opcache.revalidate_freq=60
-opcache.consistency_checks=0
-EOF
+        _php_write_opcache_ini "${php_install_dir}" 1 "opcache.so" n
         echo "${CSUCCESS}PHP opcache module installed successfully! ${CEND}"
       else
         echo "${CFAILURE}PHP opcache module not found! ${CEND}"
