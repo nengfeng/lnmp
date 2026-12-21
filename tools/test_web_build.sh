@@ -14,7 +14,7 @@ PASS=0; FAIL=0
 ok(){ echo "  [PASS] $1"; PASS=$((PASS+1)); }
 ko(){ echo "  [FAIL] $1"; FAIL=$((FAIL+1)); }
 
-CWARNING=""; CEND=""
+CWARNING=""; CEND=""; CFAILURE=""
 current_dir="$ROOT"
 . "$ROOT/include/web-build.sh"
 
@@ -199,6 +199,38 @@ ensure_brotli y y >/dev/null 2>&1
 [ -d ngx_brotli/deps/brotli ] && [ -s "$TAR_LOG" ] \
   && ok "force rebuild re-extracts ngx_brotli" \
   || ko "force rebuild did not re-extract ngx_brotli"
+
+echo "== lua waf helpers =="
+. "$ROOT/include/ngx_lua_waf.sh"
+# The ensure_* tests above left current markers, so this must not rebuild.
+mkdir -p "${WEB_LUA_PREFIX}/share/lua"
+rm -rf "${WEB_LUA_PREFIX}/share/lua/5.1"
+: > "$MAKE_LOG"
+_lua_waf_install_runtime >/dev/null 2>&1
+[ $? -eq 0 ] && [ ! -s "$MAKE_LOG" ] && [ -h "${WEB_LUA_PREFIX}/share/lua/5.1" ] \
+  && ok "lua waf runtime reuses current Lua libs and links share/lua" \
+  || ko "lua waf runtime rebuilt or missed the share/lua link"
+
+mkdir -p "$work/fake-nginx/sbin"
+cat > "$work/fake-nginx/sbin/nginx" <<'EOF'
+#!/bin/bash
+echo "configure arguments: --add-module=../lua-nginx-module-0.10.28" >&2
+EOF
+chmod +x "$work/fake-nginx/sbin/nginx"
+_lua_waf_require_module "Nginx" "$work/fake-nginx" >/dev/null 2>&1 \
+  && ok "lua waf module guard accepts a Lua-enabled server" \
+  || ko "lua waf module guard rejected a Lua-enabled server"
+
+cat > "$work/fake-nginx/sbin/nginx" <<'EOF'
+#!/bin/bash
+echo "configure arguments: --without-http_rewrite_module" >&2
+EOF
+chmod +x "$work/fake-nginx/sbin/nginx"
+if _lua_waf_require_module "Nginx" "$work/fake-nginx" >/dev/null 2>&1; then
+  ko "lua waf module guard accepted a server without Lua"
+else
+  ok "lua waf module guard rejects a server without Lua"
+fi
 
 echo ""
 echo "Web build tests: $PASS passed, $FAIL failed"

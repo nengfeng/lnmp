@@ -14,7 +14,7 @@ fixes, they are grouped by area rather than listed one by one.
 
 ### 重构
 
-- **代码体量精简**：合并 Debian/Ubuntu 系统初始化为 `include/init_common.sh`（两入口仅保留 `init_os` 选择）；抽取 `include/phpmyadmin-common.sh` 统一 phpMyAdmin 安装/升级的配置与权限设置；PHP 扩展注册表收敛为 `EXT_SPECS` 单数据源并派生脚本/函数/标志/顺序；opcache INI 模板统一由 `_php_write_opcache_ini` 生成；Debian/Ubuntu 依赖解析安装与 libaio 兼容链接收敛为共享 helper；下载 URL 去重复用 `_dc_array_append_unique`；删除无引用的 `dc_url_available`。离线用例由 305 增至 318（新增 phpMyAdmin 配置、opcache 共享写入、依赖安装 helper 覆盖），静态护栏由 18 项增至 23 项（新增 init/phpMyAdmin/扩展注册表/依赖安装/opcache 模板防复制检查）。
+- **代码体量精简**：合并 Debian/Ubuntu 系统初始化为 `include/init_common.sh`（两入口仅保留 `init_os` 选择）；抽取 `include/phpmyadmin-common.sh` 统一 phpMyAdmin 安装/升级的配置与权限设置；PHP 扩展注册表收敛为 `EXT_SPECS` 单数据源并派生脚本/函数/标志/顺序；opcache INI 模板统一由 `_php_write_opcache_ini` 生成；Debian/Ubuntu 依赖解析安装与 libaio 兼容链接收敛为共享 helper；WAF 的 LuaJIT/Lua 库安装改为复用 `include/web-build.sh`；下载 URL 去重复用 `_dc_array_append_unique`；删除无引用的 `dc_url_available`。离线用例由 305 增至 318（新增 phpMyAdmin 配置、opcache 共享写入、依赖安装 helper 覆盖，web-build 子套件补充 WAF helper 覆盖），静态护栏由 18 项增至 23 项（新增 init/phpMyAdmin/扩展注册表/依赖安装/opcache 模板/WAF Lua 构建防复制检查）。
 
 ## [1.7.12] - 2026-12-20
 

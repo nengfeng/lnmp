@@ -383,6 +383,22 @@ if grep -qE 'luajit_reason|resty_core_reason|lrucache_reason|cjson_reason' inclu
   grep -nE 'luajit_reason|resty_core_reason|lrucache_reason|cjson_reason' include/web-common.sh include/upgrade_web.sh | sed 's/^/      /'
   web_ok=0
 fi
+# The WAF setup used to carry its own copies of the same LuaJIT/resty/cjson
+# blocks. It must use the shared helpers too.
+grep -q 'web-build.sh' include/ngx_lua_waf.sh || {
+  echo "  include/ngx_lua_waf.sh does not source include/web-build.sh"
+  web_ok=0
+}
+for fn in ensure_luajit ensure_lua_resty ensure_lua_cjson; do
+  grep -q "$fn" include/ngx_lua_waf.sh || {
+    echo "  include/ngx_lua_waf.sh does not use $fn"
+    web_ok=0
+  }
+done
+if grep -qE 'luajit_reason|resty_core_reason|lrucache_reason|cjson_reason' include/ngx_lua_waf.sh; then
+  echo "  duplicated Lua rebuild blocks are back in include/ngx_lua_waf.sh"
+  web_ok=0
+fi
 [ "$web_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
 echo "== 15. download/verify core stays shared, not copied [HARD] =="
