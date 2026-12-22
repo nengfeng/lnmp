@@ -1,0 +1,591 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Offline tests for include/verynginx.sh and include/verynginx_tool.py.
+# No network, no real nginx, no package installation.
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+PASS=0; FAIL=0
+ok(){ echo "  [PASS] $1"; PASS=$((PASS+1)); }
+ko(){ echo "  [FAIL] $1"; FAIL=$((FAIL+1)); }
+
+CMSG=""; CEND=""; CWARNING=""; CSUCCESS=""; CFAILURE=""; CERROR=""
+Family=debian
+quiet_flag=y
+current_dir="$work"
+web_install_dir="$work/nginx"
+nginx_install_dir="$web_install_dir"
+tengine_install_dir=""
+openresty_install_dir=""
+verynginx_install_dir="$work/vn"
+verynginx_tool_py="$ROOT/include/verynginx_tool.py"
+
+# Isolate every host-level side effect of uninstall_verynginx: fake systemd
+# units/directories, fake account commands and a recording svc_reload.
+mkdir -p "$work/fake-bin" "$work/systemd/multi-user.target.wants" \
+  "$work/systemd/sockets.target.wants" "$work/runtime"
+FAKE_LOG="$work/fake.log"
+RELOAD_LOG="$work/reload.log"
+export FAKE_LOG
+cat > "$work/fake-bin/fake-cmd" <<'EOF'
+#!/bin/bash
+printf '%s %s\n' "$(basename "$0")" "$*" >> "$FAKE_LOG"
+exit 0
+EOF
+chmod +x "$work/fake-bin/fake-cmd"
+for _name in systemctl gpasswd userdel groupdel; do
+  ln -sf fake-cmd "$work/fake-bin/$_name"
+done
+cat > "$work/fake-bin/fake-getent" <<'EOF'
+#!/bin/bash
+if { [ "$1" = "group" ] || [ "$1" = "passwd" ]; } && [ "$2" = "verynginx" ]; then
+  exit 0
+fi
+exit 2
+EOF
+cat > "$work/fake-bin/fake-id" <<'EOF'
+#!/bin/bash
+if [ "$1" = "-nG" ]; then
+  echo "www verynginx"
+fi
+exit 0
+EOF
+chmod +x "$work/fake-bin/fake-getent" "$work/fake-bin/fake-id"
+verynginx_systemctl="$work/fake-bin/systemctl"
+verynginx_getent="$work/fake-bin/fake-getent"
+verynginx_id="$work/fake-bin/fake-id"
+verynginx_gpasswd="$work/fake-bin/gpasswd"
+verynginx_userdel="$work/fake-bin/userdel"
+verynginx_groupdel="$work/fake-bin/groupdel"
+verynginx_systemd_dir="$work/systemd"
+verynginx_helper_bin="$work/fake-bin/firewall-helper"
+verynginx_runtime_dir="$work/runtime"
+svc_reload() { printf '%s\n' "$1" >> "$RELOAD_LOG"; return 0; }
+
+mkdir -p "$web_install_dir/conf/vhost" "$web_install_dir/sbin"
+cat > "$web_install_dir/sbin/nginx" <<'EOF'
+#!/bin/bash
+if [ "$1" = "-V" ]; then
+  echo "configure arguments: --add-module=../lua-nginx-module-0.10.32" >&2
+fi
+exit 0
+EOF
+chmod +x "$web_install_dir/sbin/nginx"
+
+# shellcheck disable=SC1091
+. "$ROOT/include/verynginx.sh"
+
+echo "== install detection =="
+if verynginx_is_installed; then
+  ko "empty prefix was reported as installed"
+else
+  ok "empty prefix is not installed"
+fi
+
+mkdir -p "${verynginx_install_dir}/configs"
+: > "${verynginx_install_dir}/on_access.lua"
+: > "${verynginx_install_dir}/configs/config.json"
+verynginx_is_installed && ok "prefix with on_access.lua + config.json is installed" \
+  || ko "installed prefix was not detected"
+
+cat > "${web_install_dir}/conf/nginx.conf" <<'EOF'
+http {
+    lua_shared_dict vn_config 2m;
+    server {
+        listen 80;
+        rewrite_by_lua_file /data/vn/on_rewrite.lua;
+        access_by_lua_file /data/vn/on_access.lua;
+        log_by_lua_file /data/vn/on_log.lua;
+    }
+}
+EOF
+verynginx_is_enabled && ok "lua_shared_dict marks VeryNginx as enabled" \
+  || ko "enabled VeryNginx was not detected"
+
+[ "$(get_verynginx_dir)" = "/data/vn" ] \
+  && ok "prefix is inferred from rewrite_by_lua_file" \
+  || ko "inferred prefix was [$(get_verynginx_dir)]"
+
+cat > "${web_install_dir}/conf/nginx.conf" <<'EOF'
+http {
+    include /data/vn/nginx_conf/in_http_block.conf;
+    server {
+        include /data/vn/nginx_conf/in_server_block.conf;
+    }
+}
+EOF
+[ "$(get_verynginx_dir)" = "/data/vn" ] \
+  && ok "prefix is inferred from manual include shape" \
+  || ko "manual include prefix was [$(get_verynginx_dir)]"
+mkdir -p "$work/manual-vn/nginx_conf"
+cat > "$work/manual-vn/nginx_conf/in_http_block.conf" <<'EOF'
+lua_shared_dict vn_config 2m;
+EOF
+cat > "${web_install_dir}/conf/nginx.conf" <<EOF
+http {
+    include ${work}/manual-vn/nginx_conf/in_http_block.conf;
+}
+EOF
+verynginx_is_enabled && ok "manual include shape marks VeryNginx as enabled" \
+  || ko "manual include shape was not detected as enabled"
+
+echo "== cleanup-nginx-conf =="
+cat > "$work/nginx.conf" <<'EOF'
+http {
+    lua_package_path "/usr/local/lib/lua/5.1/?.lua;/opt/verynginx/?.lua;;";
+    lua_package_cpath "/usr/local/lib/lua/5.1/?.so;/opt/verynginx/?.so;;";
+    lua_shared_dict vn_config 2m;
+    init_by_lua_block { require("core.init").init() }
+    init_worker_by_lua_block { require("core.init").init_worker() }
+    upstream vn_dynamic_upstream { server 0.0.0.1; }
+    map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+    server {
+        listen 80;
+        set $vn_proxy_scheme "http";
+        rewrite_by_lua_file /opt/verynginx/on_rewrite.lua;
+        access_by_lua_file /opt/verynginx/on_access.lua;
+        log_by_lua_file /opt/verynginx/on_log.lua;
+        location @vn_proxy { proxy_pass http://vn_dynamic_upstream; }
+        location /verynginx/static/ { alias /opt/verynginx/dashboard/; }
+        location /verynginx/ { }
+    }
+}
+EOF
+python3 "$verynginx_tool_py" cleanup-nginx-conf "$work/nginx.conf" --prefix /opt/verynginx >/dev/null
+grep -q 'verynginx\|vn_config\|vn_dynamic_upstream\|on_rewrite.lua' "$work/nginx.conf" \
+  && ko "cleanup left VeryNginx directives behind" \
+  || ok "cleanup removed VeryNginx directives"
+grep -q 'lua_package_path "/usr/local/lib/lua/5.1/?.lua;;";' "$work/nginx.conf" \
+  && ok "cleanup preserved the user lua_package_path and its trailing ;;" \
+  || ko "cleanup damaged lua_package_path: $(grep lua_package_path "$work/nginx.conf")"
+grep -q 'lua_package_cpath "/usr/local/lib/lua/5.1/?.so;;";' "$work/nginx.conf" \
+  && ok "cleanup preserved the user lua_package_cpath" \
+  || ko "cleanup damaged lua_package_cpath: $(grep lua_package_cpath "$work/nginx.conf")"
+
+echo "== cleanup-nginx-tree =="
+cat > "$work/nginx.conf" <<'EOF'
+http {
+    include vhost/*.conf;
+    server { listen 80; rewrite_by_lua_file /opt/verynginx/on_rewrite.lua; }
+}
+EOF
+cat > "$work/nginx/conf/vhost/example.com.conf" <<'EOF'
+server {
+    listen 80;
+    access_by_lua_file /opt/verynginx/on_access.lua;
+    location /verynginx/static/ { alias /opt/verynginx/dashboard/; }
+}
+EOF
+# cleanup-nginx-tree reads the given nginx.conf; use the fake web tree.
+cp "$work/nginx.conf" "${web_install_dir}/conf/nginx.conf"
+python3 "$verynginx_tool_py" cleanup-nginx-tree "${web_install_dir}/conf/nginx.conf" --prefix /opt/verynginx >/dev/null
+grep -q 'on_access.lua\|verynginx' "${web_install_dir}/conf/vhost/example.com.conf" \
+  && ko "cleanup-nginx-tree left vhost injections behind" \
+  || ok "cleanup-nginx-tree cleaned the included vhost"
+grep -q 'on_rewrite.lua\|verynginx' "${web_install_dir}/conf/nginx.conf" \
+  && ko "cleanup-nginx-tree left nginx.conf injections behind" \
+  || ok "cleanup-nginx-tree cleaned nginx.conf"
+
+echo "== seed-admin =:"
+printf '{"admin": [], "security": {}}\n' > "$work/config.json"
+VN_ADMIN_PASSWORD='secret123' VN_CONFIG="$work/config.json" VN_USER='verynginx' \
+  python3 "$verynginx_tool_py" seed-admin >/dev/null
+grep -q '"password_hash": "p1\$600000\$' "$work/config.json" \
+  && ok "seed-admin wrote a p1 PBKDF2 hash" \
+  || ko "seed-admin hash format is wrong"
+grep -q '"session_secret": "[0-9a-f]\{64\}"' "$work/config.json" \
+  && ok "seed-admin generated a session secret" \
+  || ko "seed-admin did not generate a session secret"
+
+echo "== package/resolver/comment cleanup safety =="
+cat > "$work/safety.conf" <<'EOF'
+http {
+    # user note about VeryNginx deployment
+    # VeryNginx v2 - server-level handlers (WAF for all requests)
+    lua_package_path "/data/myverynginx/?.lua;/opt/verynginx/?.lua;/usr/share/lua/5.1/?.lua;;";
+    lua_package_cpath "/opt/verynginx/?.so;/usr/share/lua/5.1/?.so;;";
+    resolver 8.8.8.8 1.1.1.1 valid=30s;
+    # VeryNginx v2 - resolver (managed)
+    resolver 127.0.0.1 valid=10s;
+    server {
+        listen 80;
+        rewrite_by_lua_file /opt/verynginx/on_rewrite.lua;
+    }
+}
+EOF
+python3 "$verynginx_tool_py" cleanup-nginx-conf "$work/safety.conf" --prefix /opt/verynginx >/dev/null
+grep -q '/data/myverynginx' "$work/safety.conf"   && ok "cleanup keeps user paths containing the verynginx substring"   || ko "cleanup removed a user lua_package_path segment"
+grep -q 'resolver 8.8.8.8' "$work/safety.conf"   && ok "cleanup keeps a bare resolver 8.8.8.8 configured by the user"   || ko "cleanup removed the user's resolver"
+grep -q 'user note about VeryNginx' "$work/safety.conf"   && ok "cleanup keeps a user comment that mentions VeryNginx"   || ko "cleanup removed the user's comment"
+! grep -q '/opt/verynginx/\?\.lua' "$work/safety.conf" \
+  && ok "cleanup drops the VeryNginx lua_package_path segment" \
+  || ko "cleanup left the VeryNginx lua_package_path segment"
+! grep -q 'VeryNginx v2 - server-level handlers' "$work/safety.conf" \
+  && ok "cleanup drops upstream VeryNginx marker comments" \
+  || ko "cleanup left an upstream marker comment"
+
+echo "== cleanup handles real upstream markers without touching user config =="
+cat > "$work/upstream-shape.conf" <<'EOF'
+http {
+    env SSL_CERT_FILE=/user/ca.pem;
+    lua_code_cache off;
+    lua_ssl_trusted_certificate /user/ca.pem;
+    lua_ssl_verify_depth 5;
+    map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+    # VeryNginx is enabled by the operator
+    init_by_lua_block { require("my.app").init() }
+    init_worker_by_lua_block { require("my.app").worker() }
+    init_worker_by_lua_block { my.init_worker() }
+    # VeryNginx v2 - CA bundle for cosocket TLS verification
+    env SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt;
+    # VeryNginx v2 - trust chain for cosocket TLS verification
+    lua_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+    lua_ssl_verify_depth 2;
+    # VeryNginx v2 - main process initialization
+    init_by_lua_block {
+        require("core.init").init()
+    }
+    # VeryNginx v2 - worker-level timers
+    init_worker_by_lua_block {
+        require("core.init").init_worker()
+    }
+    # VeryNginx v2 - WebSocket connection upgrade
+    map $http_upgrade $connection_upgrade {
+        default upgrade;
+        '' close;
+    }
+    lua_package_path "/usr/local/lib/lua/5.1/?.lua;/opt/verynginx/?.lua;;"; # vn2-managed
+    # VeryNginx v2 - server-level handlers (WAF for all requests)
+    rewrite_by_lua_file /opt/verynginx/on_rewrite.lua;
+    include "/opt/verynginx/nginx_conf/in_http_block.conf";
+}
+EOF
+python3 "$verynginx_tool_py" cleanup-nginx-conf "$work/upstream-shape.conf" --prefix /opt/verynginx >/dev/null
+grep -qF 'env SSL_CERT_FILE=/user/ca.pem;' "$work/upstream-shape.conf" \
+  && grep -qF 'lua_code_cache off;' "$work/upstream-shape.conf" \
+  && grep -qF 'lua_ssl_trusted_certificate /user/ca.pem;' "$work/upstream-shape.conf" \
+  && grep -qF 'lua_ssl_verify_depth 5;' "$work/upstream-shape.conf" \
+  && grep -qF 'require("my.app").init()' "$work/upstream-shape.conf" \
+  && grep -qF 'require("my.app").worker()' "$work/upstream-shape.conf" \
+  && grep -qF 'my.init_worker()' "$work/upstream-shape.conf" \
+  && grep -qF '# VeryNginx is enabled by the operator' "$work/upstream-shape.conf" \
+  && [ "$(grep -c 'map \$http_upgrade \$connection_upgrade' "$work/upstream-shape.conf")" -eq 1 ] \
+  && ok "cleanup keeps unmarked user env/lua_ssl/init/map/lua_code_cache config and comments" \
+  || ko "cleanup removed user-owned generic directives"
+! grep -qE 'core\.init|/etc/ssl/certs/ca-certificates\.crt|vn2-managed|in_http_block\.conf|/opt/verynginx' "$work/upstream-shape.conf" \
+  && ok "cleanup removes marked upstream env/lua_ssl/init/map, inline vn2-managed and quoted include" \
+  || ko "cleanup left upstream markers or quoted includes behind"
+cat > "$work/upstream-env-space.conf" <<'EOF'
+env SSL_CERT_FILE /space/separated.pem;
+# VeryNginx v2 - CA bundle for cosocket TLS verification
+env SSL_CERT_FILE=/equal/sign.pem;
+EOF
+python3 "$verynginx_tool_py" cleanup-nginx-conf "$work/upstream-env-space.conf" --prefix /opt/verynginx >/dev/null
+grep -qF 'env SSL_CERT_FILE /space/separated.pem;' "$work/upstream-env-space.conf" \
+  && ! grep -q '/equal/sign.pem' "$work/upstream-env-space.conf" \
+  && ok "marked env SSL_CERT_FILE cleanup matches the upstream '=' form and keeps user space form" \
+  || ko "marked env SSL_CERT_FILE cleanup is wrong"
+cat > "$work/only-vn-path.conf" <<'EOF'
+http {
+    lua_package_path "/opt/verynginx/?.lua;;"; # vn2-managed
+    lua_package_cpath "/opt/verynginx/?.so";
+}
+EOF
+python3 "$verynginx_tool_py" cleanup-nginx-conf "$work/only-vn-path.conf" --prefix /opt/verynginx >/dev/null
+! grep -qE 'lua_package_(path|cpath)|^[[:space:]]*;' "$work/only-vn-path.conf" \
+  && ok "cleanup removes lua_package_path/cpath lines containing only VeryNginx paths" \
+  || ko "cleanup left a bare semicolon or VeryNginx-only package path behind"
+
+echo "== nested include cleanup =="
+mkdir -p "$work/nest/conf/extra"
+cat > "$work/nest/conf/nginx.conf" <<'EOF'
+http {
+    include vhost/*.conf;
+}
+EOF
+mkdir -p "$work/nest/conf/vhost"
+cat > "$work/nest/conf/vhost/a.conf" <<'EOF'
+server {
+    listen 80;
+    include ../extra/b.conf;
+}
+EOF
+cat > "$work/nest/conf/extra/b.conf" <<'EOF'
+server {
+    listen 81;
+    access_by_lua_file /opt/verynginx/on_access.lua;
+}
+EOF
+python3 "$verynginx_tool_py" cleanup-nginx-tree "$work/nest/conf/nginx.conf" --prefix /opt/verynginx >/dev/null
+! grep -q 'on_access.lua' "$work/nest/conf/extra/b.conf" \
+  && ok "cleanup-nginx-tree follows nested includes" \
+  || ko "cleanup-nginx-tree missed a nested include"
+
+mkdir -p "$work/qnest/conf/vhost"
+cat > "$work/qnest/conf/nginx.conf" <<'EOF'
+http {
+    include "vhost/*.conf";
+}
+EOF
+cat > "$work/qnest/conf/vhost/q.conf" <<'EOF'
+server {
+    listen 80;
+    access_by_lua_file /opt/verynginx/on_access.lua;
+}
+EOF
+python3 "$verynginx_tool_py" cleanup-nginx-tree "$work/qnest/conf/nginx.conf" --prefix /opt/verynginx >/dev/null
+! grep -q 'on_access.lua' "$work/qnest/conf/vhost/q.conf" \
+  && ok "cleanup-nginx-tree follows quoted include paths" \
+  || ko "cleanup-nginx-tree missed a quoted include path"
+
+echo "== upstream prompt guard =="
+_verynginx_upstream_prompts_changed /dev/null \
+  && ok "missing upstream prompts are detected" \
+  || ko "prompt guard did not flag an empty script"
+cat > "$work/upstream.sh" <<'EOF'
+confirm "Patch nginx.conf to enable VeryNginx?" DO_PATCH "y"
+confirm "Install Firewall Helper for kernel IP blocking?" DO_HELPER "y"
+EOF
+if _verynginx_upstream_prompts_changed "$work/upstream.sh"; then
+  ko "prompt guard rejected the reviewed upstream prompts"
+else
+  ok "prompt guard accepts the reviewed upstream prompts"
+fi
+cat > "$work/upstream-changed.sh" <<'EOF'
+confirm "Patch nginx.conf to enable VeryNginx?" DO_PATCH "y"
+confirm "Install a different helper?" DO_HELPER "y"
+EOF
+_verynginx_upstream_prompts_changed "$work/upstream-changed.sh" \
+  && ok "prompt guard catches a renamed upstream prompt" \
+  || ko "prompt guard missed a renamed upstream prompt"
+
+echo "== vhost hooks follow installed template =="
+mkdir -p "${verynginx_install_dir}/nginx_conf" "${verynginx_install_dir}/dashboard"
+cat > "${verynginx_install_dir}/nginx_conf/in_server_block.conf" <<'EOF'
+# VeryNginx v2 - server block configuration
+set $vn_proxy_scheme "http";
+rewrite_by_lua_file /opt/verynginx/on_rewrite.lua;
+location / {
+    try_files $uri $uri/ /index.html;
+}
+location @vn_proxy {
+    proxy_pass http://vn_dynamic_upstream;
+}
+location /verynginx/static/ {
+    alias /opt/verynginx/dashboard/;
+    expires epoch;
+}
+location /verynginx/ {
+}
+EOF
+hooks=$(verynginx_vhost_hooks "${verynginx_install_dir}")
+echo "$hooks" | grep -q "rewrite_by_lua_file ${verynginx_install_dir}/on_rewrite.lua" \
+  && ok "vhost hooks rewrite prefix paths from the upstream template" \
+  || ko "vhost hooks did not rewrite the prefix"
+echo "$hooks" | grep -q 'location @vn_proxy' && echo "$hooks" | grep -q 'location /verynginx/static/' \
+  && ok "vhost hooks include @vn_proxy and dashboard static" \
+  || ko "vhost hooks are missing upstream blocks"
+! echo "$hooks" | grep -q 'try_files \$uri \$uri/ /index.html' \
+  && ok "vhost hooks drop the upstream location / fallback" \
+  || ko "vhost hooks kept the upstream location / fallback"
+
+mkdir -p "$work/emptybin" "$work/failpy"
+cat > "$work/failpy/python3" <<'EOF'
+#!/bin/bash
+exit 1
+EOF
+chmod +x "$work/failpy/python3"
+if PATH="$work/emptybin" verynginx_vhost_hooks "${verynginx_install_dir}" >/dev/null 2>&1; then
+  ko "vhost hooks reported success without python3"
+else
+  ok "vhost hooks fail when python3 is missing"
+fi
+if PATH="$work/failpy:$PATH" verynginx_vhost_hooks "${verynginx_install_dir}" >/dev/null 2>&1; then
+  ko "vhost hooks reported success when python3 failed"
+else
+  ok "vhost hooks fail when the renderer exits non-zero"
+fi
+mkdir -p "$work/vn-notemplate"
+fallback_hooks=$(verynginx_vhost_hooks "$work/vn-notemplate")
+echo "$fallback_hooks" | grep -q 'location @vn_proxy' \
+  && echo "$fallback_hooks" | grep -qF 'set $vn_proxy_host' \
+  && echo "$fallback_hooks" | grep -q 'location /verynginx/' \
+  && echo "$fallback_hooks" | grep -q 'access_by_lua_file' \
+  && ok "vhost hooks fallback includes proxy vars, @vn_proxy and dashboard locations" \
+  || ko "vhost hooks fallback is incomplete"
+
+echo "== legacy ngx_lua_waf cleanup =="
+mkdir -p "${web_install_dir}/conf/waf"
+: > "${web_install_dir}/conf/waf.conf"
+cat > "${web_install_dir}/conf/nginx.conf" <<'EOF'
+http {
+    include waf.conf;
+}
+EOF
+_verynginx_remove_legacy_lua_waf
+[ ! -e "${web_install_dir}/conf/waf" ] && [ ! -e "${web_install_dir}/conf/waf.conf" ] \
+  && ! grep -q 'include waf.conf;' "${web_install_dir}/conf/nginx.conf" \
+  && ok "legacy ngx_lua_waf include and files are removed" \
+  || ko "legacy ngx_lua_waf cleanup was incomplete"
+
+echo "== preserve configs on uninstall =="
+mkdir -p "$work/vn2/configs"
+: > "$work/vn2/configs/waf-rules.json"
+: > "$work/vn2/VERSION"
+_verynginx_keep_configs "$work/vn2" >/dev/null
+[ -d "$work/vn2_configs_bak_"* ] && [ ! -d "$work/vn2/configs" ] \
+  && ok "configs and VERSION are moved to a sibling backup" \
+  || ko "configs were not preserved"
+
+mkdir -p "$work/vn-slash/configs"
+: > "$work/vn-slash/configs/waf-rules.json"
+_verynginx_keep_configs "$work/vn-slash/" >/dev/null
+slash_bak=$(find "$work" -maxdepth 1 -type d -name 'vn-slash_configs_bak_*' | head -1)
+[ -n "$slash_bak" ] && [ -f "$slash_bak/waf-rules.json" ] \
+  && [ ! -e "$work/vn-slash/configs" ] \
+  && ok "trailing-slash prefix still preserves configs in a sibling backup" \
+  || ko "trailing-slash prefix put the config backup inside the install prefix"
+unsafe_ok=y
+for bad_prefix in "" "/" "../vn" "/tmp/../etc" "/tmp//vn" "/tmp/./vn"; do
+  if _verynginx_safe_prefix "$bad_prefix" >/dev/null 2>&1; then
+    unsafe_ok=n
+  fi
+done
+[ "$unsafe_ok" = y ] && [ "$(_verynginx_safe_prefix '/data/vn///')" = "/data/vn" ] \
+  && ok "unsafe prefixes are rejected and trailing slashes are normalized" \
+  || ko "prefix validation/normalization is wrong"
+
+echo "== already-installed install is a no-op =="
+mkdir -p "${verynginx_install_dir}/configs"
+: > "${verynginx_install_dir}/on_access.lua"
+: > "${verynginx_install_dir}/configs/config.json"
+cat > "${web_install_dir}/conf/nginx.conf" <<'EOF'
+http {
+    lua_shared_dict vn_config 2m;
+    server { rewrite_by_lua_file /opt/verynginx/on_rewrite.lua; }
+}
+EOF
+install_verynginx >/dev/null 2>&1
+[ $? -eq 0 ] && ok "install_verynginx exits 0 when VeryNginx is already installed" \
+  || ko "already-installed path returned non-zero"
+
+echo "== uninstall cleans nginx.conf and keeps configs =="
+mkdir -p "${verynginx_install_dir}/configs"
+: > "${verynginx_install_dir}/on_access.lua"
+: > "${verynginx_install_dir}/configs/waf-rules.json"
+cat > "${web_install_dir}/conf/nginx.conf" <<EOF
+user www www;
+http {
+    lua_shared_dict vn_config 2m;
+    server {
+        rewrite_by_lua_file ${verynginx_install_dir}/on_rewrite.lua;
+        access_by_lua_file ${verynginx_install_dir}/on_access.lua;
+    }
+}
+EOF
+: > "$FAKE_LOG"
+: > "$RELOAD_LOG"
+touch "$verynginx_systemd_dir/firewall-helper.service" \
+  "$verynginx_systemd_dir/firewall-helper.socket" \
+  "$verynginx_helper_bin"
+ln -sf /etc/systemd/system/firewall-helper.service \
+  "$verynginx_systemd_dir/multi-user.target.wants/firewall-helper.service"
+ln -sf /etc/systemd/system/firewall-helper.socket \
+  "$verynginx_systemd_dir/sockets.target.wants/firewall-helper.socket"
+mkdir -p "$verynginx_runtime_dir"
+: > "$verynginx_runtime_dir/firewall-helper.sock"
+uninstall_verynginx >/dev/null 2>&1
+[ $? -eq 0 ] && [ ! -d "${verynginx_install_dir}" ]   && ! grep -q 'on_access.lua\|verynginx' "${web_install_dir}/conf/nginx.conf"   && [ -d "${verynginx_install_dir}_configs_bak_"* ]   && ok "uninstall removes the prefix, cleans nginx.conf and keeps configs"   || ko "uninstall cleanup was incomplete"
+[ ! -e "$verynginx_systemd_dir/firewall-helper.service" ] \
+  && [ ! -e "$verynginx_systemd_dir/firewall-helper.socket" ] \
+  && [ ! -e "$verynginx_systemd_dir/multi-user.target.wants/firewall-helper.service" ] \
+  && [ ! -e "$verynginx_systemd_dir/sockets.target.wants/firewall-helper.socket" ] \
+  && [ ! -e "$verynginx_helper_bin" ] && [ ! -e "$verynginx_runtime_dir" ] \
+  && ok "uninstall removes firewall-helper units, enable symlinks, binary and runtime dir" \
+  || ko "firewall-helper uninstall left artifacts behind"
+grep -q '^systemctl disable firewall-helper.service$' "$FAKE_LOG" \
+  && grep -q '^gpasswd -d www verynginx$' "$FAKE_LOG" \
+  && grep -q '^userdel verynginx$' "$FAKE_LOG" \
+  && grep -q '^groupdel verynginx$' "$FAKE_LOG" \
+  && ok "uninstall disables the helper service and removes verynginx membership/user/group" \
+  || ko "firewall-helper service disable or account cleanup was skipped"
+: > "$FAKE_LOG"
+_verynginx_remove_firewall_helper
+if grep -qE '^(gpasswd|userdel|groupdel) ' "$FAKE_LOG"; then
+  ko "helper cleanup deleted accounts even without any helper artifacts"
+else
+  ok "helper cleanup leaves pre-existing accounts alone when no helper was present"
+fi
+
+echo "== install failure keeps legacy WAF and restores nginx.conf =="
+mkdir -p "${web_install_dir}/conf/waf"
+: > "${web_install_dir}/conf/waf.conf"
+cat > "${web_install_dir}/conf/nginx.conf" <<'EOF'
+http {
+    include waf.conf;
+}
+EOF
+mkdir -p "$work/fake-src/verynginx/configs"
+: > "$work/fake-src/verynginx/on_access.lua"
+printf '{"admin": [], "security": {}}\n' > "$work/fake-src/verynginx/configs/config.default.json"
+cat > "$work/fake-src/install-lnmp.sh" <<EOF
+#!/bin/bash
+# confirm "Patch nginx.conf to enable VeryNginx?" DO_PATCH "y"
+# confirm "Install Firewall Helper for kernel IP blocking?" DO_HELPER "y"
+cat >/dev/null || true
+echo '# partial upstream patch' >> "${web_install_dir}/conf/nginx.conf"
+exit 1
+EOF
+chmod +x "$work/fake-src/install-lnmp.sh"
+_old_vn_dir="$verynginx_install_dir"
+_old_src_dir="$verynginx_src_dir"
+verynginx_install_dir="$work/vn-install-fail"
+verynginx_src_dir="$work/fake-src"
+if install_verynginx >/dev/null 2>&1; then
+  ko "failing upstream installer was reported as success"
+else
+  ok "failing upstream installer returns non-zero"
+fi
+[ -e "${web_install_dir}/conf/waf" ] && [ -e "${web_install_dir}/conf/waf.conf" ] \
+  && grep -q 'include waf.conf;' "${web_install_dir}/conf/nginx.conf" \
+  && ! grep -q 'partial upstream patch' "${web_install_dir}/conf/nginx.conf" \
+  && [ ! -d "${verynginx_install_dir}" ] \
+  && ls "${web_install_dir}"/conf/nginx.conf.lnmp-pre-verynginx.* >/dev/null 2>&1 \
+  && ok "install failure preserves legacy WAF, restores nginx.conf and keeps backup" \
+  || ko "install failure damaged legacy WAF or nginx.conf"
+verynginx_install_dir="$_old_vn_dir"
+verynginx_src_dir="$_old_src_dir"
+
+echo "== OpenResty uninstall reloads the nginx unit =="
+mkdir -p "$work/openresty/nginx/conf" "$work/openresty/nginx/sbin"
+cp "$web_install_dir/sbin/nginx" "$work/openresty/nginx/sbin/nginx"
+chmod +x "$work/openresty/nginx/sbin/nginx"
+mkdir -p "$work/vn-openresty/configs"
+: > "$work/vn-openresty/on_access.lua"
+: > "$work/vn-openresty/configs/config.json"
+cat > "$work/openresty/nginx/conf/nginx.conf" <<EOF
+http {
+    lua_shared_dict vn_config 2m;
+    server {
+        access_by_lua_file ${work}/vn-openresty/on_access.lua;
+    }
+}
+EOF
+_old_web_dir="$web_install_dir"
+_old_vn_dir="$verynginx_install_dir"
+web_install_dir="$work/openresty/nginx"
+verynginx_install_dir="$work/vn-openresty"
+: > "$RELOAD_LOG"
+uninstall_verynginx >/dev/null 2>&1
+[ $? -eq 0 ] && grep -qx 'nginx' "$RELOAD_LOG" && ! grep -qx 'openresty' "$RELOAD_LOG" \
+  && [ ! -d "$work/vn-openresty" ] \
+  && ok "OpenResty uninstall reloads the nginx service, not openresty" \
+  || ko "OpenResty uninstall reloaded the wrong service"
+web_install_dir="$_old_web_dir"
+verynginx_install_dir="$_old_vn_dir"
+
+echo ""
+echo "VeryNginx tests: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ] || exit 1

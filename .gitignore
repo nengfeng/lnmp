@@ -45,6 +45,9 @@ src/*/
 # ============================================
 # 临时文件
 # ============================================
+# Python bytecode (include/verynginx_tool.py etc.)
+__pycache__/
+*.py[cod]
 *.tmp
 *.temp
 *.swp

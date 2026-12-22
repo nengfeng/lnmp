@@ -383,22 +383,6 @@ if grep -qE 'luajit_reason|resty_core_reason|lrucache_reason|cjson_reason' inclu
   grep -nE 'luajit_reason|resty_core_reason|lrucache_reason|cjson_reason' include/web-common.sh include/upgrade_web.sh | sed 's/^/      /'
   web_ok=0
 fi
-# The WAF setup used to carry its own copies of the same LuaJIT/resty/cjson
-# blocks. It must use the shared helpers too.
-grep -q 'web-build.sh' include/ngx_lua_waf.sh || {
-  echo "  include/ngx_lua_waf.sh does not source include/web-build.sh"
-  web_ok=0
-}
-for fn in ensure_luajit ensure_lua_resty ensure_lua_cjson; do
-  grep -q "$fn" include/ngx_lua_waf.sh || {
-    echo "  include/ngx_lua_waf.sh does not use $fn"
-    web_ok=0
-  }
-done
-if grep -qE 'luajit_reason|resty_core_reason|lrucache_reason|cjson_reason' include/ngx_lua_waf.sh; then
-  echo "  duplicated Lua rebuild blocks are back in include/ngx_lua_waf.sh"
-  web_ok=0
-fi
 [ "$web_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
 echo "== 15. download/verify core stays shared, not copied [HARD] =="
@@ -691,6 +675,87 @@ for msg in 'Invalid cert mode' 'rewrite must be 0 or 1'; do
   fi
 done
 [ "$rp_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
+echo "== 27. VeryNginx replaces the old WAF entry [HARD] =="
+vn_ok=1
+[ -f include/verynginx.sh ] || { echo "  include/verynginx.sh is missing"; vn_ok=0; }
+[ -f include/verynginx_tool.py ] || { echo "  include/verynginx_tool.py is missing"; vn_ok=0; }
+grep -q 'include/verynginx.sh' addons.sh || {
+  echo "  addons.sh does not source include/verynginx.sh"
+  vn_ok=0
+}
+grep -q 'Install/Uninstall VeryNginx' addons.sh || {
+  echo "  addons.sh menu does not offer VeryNginx"
+  vn_ok=0
+}
+grep -q 'install_verynginx' addons.sh || {
+  echo "  addons.sh does not call install_verynginx"
+  vn_ok=0
+}
+grep -q 'uninstall_verynginx' addons.sh || {
+  echo "  addons.sh does not call uninstall_verynginx"
+  vn_ok=0
+}
+grep -q 'verynginx_is_installed' vhost.sh || {
+  echo "  vhost.sh does not detect VeryNginx through the shared helper"
+  vn_ok=0
+}
+grep -q 'get_verynginx_dir' vhost.sh || {
+  echo "  vhost.sh does not use get_verynginx_dir"
+  vn_ok=0
+}
+grep -q 'include/verynginx.sh' uninstall.sh || {
+  echo "  uninstall.sh does not source include/verynginx.sh"
+  vn_ok=0
+}
+if grep -qE 'ngx_lua_waf|Nginx_lua_waf|Tengine_lua_waf|enable_lua_waf|disable_lua_waf' addons.sh vhost.sh; then
+  echo "  old ngx_lua_waf entry points are back in addons.sh/vhost.sh"
+  vn_ok=0
+fi
+grep -q 'local svc=nginx' include/verynginx.sh || {
+  echo "  include/verynginx.sh does not reload the shared nginx service"
+  vn_ok=0
+}
+if grep -q 'svc=openresty' include/verynginx.sh; then
+  echo "  include/verynginx.sh reloads an openresty unit that LNMP never installs"
+  vn_ok=0
+fi
+grep -q 'disable firewall-helper.service' include/verynginx.sh || {
+  echo "  firewall-helper.service is not disabled before unit removal"
+  vn_ok=0
+}
+grep -q '_verynginx_safe_prefix' include/verynginx.sh || {
+  echo "  include/verynginx.sh has no install-prefix safety validation"
+  vn_ok=0
+}
+keep_body=$(sed -n '/^_verynginx_keep_configs()/,/^}/p' include/verynginx.sh)
+if ! printf '%s\n' "$keep_body" | grep -q '_verynginx_safe_prefix'; then
+  echo "  _verynginx_keep_configs does not normalize/validate the prefix"
+  vn_ok=0
+fi
+install_body=$(sed -n '/^install_verynginx()/,/^}/p' include/verynginx.sh)
+src_line=$(printf '%s\n' "$install_body" | grep -n '_verynginx_source_dir' | head -1 | cut -d: -f1)
+legacy_line=$(printf '%s\n' "$install_body" | grep -n '_verynginx_has_legacy_lua_waf' | head -1 | cut -d: -f1)
+if [ -z "$src_line" ] || [ -z "$legacy_line" ] || [ "$src_line" -ge "$legacy_line" ]; then
+  echo "  install_verynginx validates source/backup too late (legacy WAF could be removed first)"
+  vn_ok=0
+fi
+grep -q '_verynginx_rollback_nginx_conf' include/verynginx.sh || {
+  echo "  install_verynginx has no nginx.conf rollback path"
+  vn_ok=0
+}
+grep -q 'if verynginx_include=$(verynginx_vhost_hooks' vhost.sh \
+  && grep -q 'will NOT have WAF enabled' vhost.sh || {
+  echo "  vhost.sh does not handle VeryNginx hook generation failure"
+  vn_ok=0
+}
+if command -v python3 >/dev/null 2>&1; then
+  python3 -c 'import ast; ast.parse(open("include/verynginx_tool.py", encoding="utf-8").read())' || {
+    echo "  include/verynginx_tool.py does not compile"
+    vn_ok=0
+  }
+fi
+[ "$vn_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
 echo ""
 [ "$FAIL" -eq 0 ] && { echo "STATIC CHECKS: PASS"; exit 0; } || { echo "STATIC CHECKS: FAIL"; exit 1; }

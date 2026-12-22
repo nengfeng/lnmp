@@ -1,0 +1,778 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# BLOG:  https://github.com/nengfeng/lnmp
+#
+# VeryNginx WAF integration for LNMP.
+#
+# VeryNginx is an external project. This file owns the LNMP-side lifecycle:
+# prerequisite checks, source lookup, admin password seeding, legacy
+# ngx_lua_waf cleanup, firewall-helper removal on uninstall and nginx.conf cleanup.
+# The actual file deployment and nginx.conf patching stay in upstream's
+# install-lnmp.sh so both projects share one implementation.
+
+_verynginx_script_dir=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+verynginx_tool_py="${verynginx_tool_py:-${_verynginx_script_dir}/verynginx_tool.py}"
+verynginx_repo_url="${VERYNGINX_REPO_URL:-https://github.com/nengfeng/VeryNginx.git}"
+verynginx_src_dir="${VERYNGINX_SRC_DIR:-}"
+verynginx_commit="${VERYNGINX_COMMIT:-}"
+
+# VN_PREFIX is the upstream contract; options.conf provides the LNMP-side
+# default. An explicit --verynginx_prefix wins because addons.sh assigns it
+# after sourcing this file.
+if [ -n "${VN_PREFIX:-}" ]; then
+  verynginx_install_dir="${VN_PREFIX}"
+fi
+verynginx_install_dir="${verynginx_install_dir:-/opt/verynginx}"
+
+# Overridable system integration paths/commands. Tests point these at temp
+# directories and fake binaries so uninstall never touches the host.
+verynginx_systemctl="${verynginx_systemctl:-systemctl}"
+verynginx_getent="${verynginx_getent:-getent}"
+verynginx_id="${verynginx_id:-id}"
+verynginx_gpasswd="${verynginx_gpasswd:-gpasswd}"
+verynginx_userdel="${verynginx_userdel:-userdel}"
+verynginx_groupdel="${verynginx_groupdel:-groupdel}"
+verynginx_systemd_dir="${verynginx_systemd_dir:-/etc/systemd/system}"
+verynginx_helper_bin="${verynginx_helper_bin:-/usr/local/bin/firewall-helper}"
+verynginx_runtime_dir="${verynginx_runtime_dir:-/run/verynginx}"
+
+# Validate and normalize an install prefix. Returns a prefix without trailing
+# slashes, or fails on empty, /, relative, unsafe or non-alphanumeric paths.
+_verynginx_safe_prefix() {
+  local dir=$1
+  while [ "${dir%/}" != "${dir}" ]; do
+    dir="${dir%/}"
+  done
+  [ -n "${dir}" ] || return 1
+  [ "${dir}" != "/" ] || return 1
+  case "${dir}" in
+    /*) ;;
+    *) return 1 ;;
+  esac
+  case "${dir}" in
+    *[!A-Za-z0-9._/-]*) return 1 ;;
+    *//*|*/./*|*/../*|*/.|*/..|.) return 1 ;;
+  esac
+  printf '%s\n' "${dir}"
+}
+
+_verynginx_nginx_conf() {
+  _verynginx_resolve_web_dir || return 1
+  printf '%s\n' "${web_install_dir}/conf/nginx.conf"
+}
+
+_verynginx_resolve_web_dir() {
+  if [ -n "${web_install_dir:-}" ] && [ -x "${web_install_dir}/sbin/nginx" ]; then
+    return 0
+  fi
+  if [ -n "${nginx_install_dir:-}" ] && [ -x "${nginx_install_dir}/sbin/nginx" ]; then
+    web_install_dir="${nginx_install_dir}"
+    return 0
+  fi
+  if [ -n "${tengine_install_dir:-}" ] && [ -x "${tengine_install_dir}/sbin/nginx" ]; then
+    web_install_dir="${tengine_install_dir}"
+    return 0
+  fi
+  if [ -n "${openresty_install_dir:-}" ] && [ -x "${openresty_install_dir}/nginx/sbin/nginx" ]; then
+    web_install_dir="${openresty_install_dir}/nginx"
+    return 0
+  fi
+  return 1
+}
+
+_verynginx_looks_installed() {
+  [ -f "$1/on_access.lua" ] && [ -f "$1/configs/config.json" ]
+}
+
+# Infer the real install prefix from nginx.conf. Upstream supports two shapes:
+#   rewrite_by_lua_file <DIR>/on_rewrite.lua;
+#   include <DIR>/nginx_conf/in_*.conf;
+# The first is the default patching mode; the second is the manual mode.
+_verynginx_infer_dir() {
+  local conf inferred
+  conf=$(_verynginx_nginx_conf) || return 1
+  [ -f "${conf}" ] || return 1
+  inferred=$(grep -oP 'rewrite_by_lua_file\s+"?\K/[^;"]*(?=/on_rewrite\.lua)' "${conf}" 2>/dev/null | head -1)
+  if [ -z "${inferred}" ]; then
+    inferred=$(grep -oP 'include\s+"?\K/[^;"]*(?=/nginx_conf/in_)' "${conf}" 2>/dev/null | head -1)
+  fi
+  if [ -z "${inferred}" ]; then
+    inferred=$(grep -oP 'alias\s+"?\K/[^;"]*(?=/dashboard/)' "${conf}" 2>/dev/null | head -1)
+  fi
+  inferred="${inferred%/}"
+  [ -n "${inferred}" ] || return 1
+  _verynginx_safe_prefix "${inferred}"
+}
+
+# Prefix-independent: a user can install to /data/vn2 with VN_PREFIX.
+verynginx_is_installed() {
+  local configured inferred
+  configured="${verynginx_install_dir}"
+  if [ -n "${configured}" ] && _verynginx_looks_installed "${configured%/}"; then
+    return 0
+  fi
+  inferred=$(_verynginx_infer_dir) || return 1
+  inferred=$(_verynginx_safe_prefix "${inferred}") || return 1
+  if configured=$(_verynginx_safe_prefix "${configured}"); then
+    [ "${inferred}" = "${configured}" ] && return 1
+  fi
+  _verynginx_looks_installed "${inferred}"
+}
+
+get_verynginx_dir() {
+  local inferred
+  if inferred=$(_verynginx_infer_dir); then
+    _verynginx_safe_prefix "${inferred}"
+  elif verynginx_is_installed; then
+    _verynginx_safe_prefix "${verynginx_install_dir}"
+  else
+    printf '\n'
+  fi
+}
+
+verynginx_is_enabled() {
+  local conf inferred manual
+  conf=$(_verynginx_nginx_conf) || return 1
+  [ -f "${conf}" ] || return 1
+  if grep -Eq 'lua_shared_dict[[:space:]]+(vn_config|vn_locks|vn_rate_limit|vn_session|statistics|metrics|metrics_labeled|healthcheck|dns_cache|frequency_limit|ip_reputation)[[:space:]]' "${conf}"; then
+    return 0
+  fi
+  # Manual-include shape: the shared dicts live in nginx_conf/in_http_block.conf.
+  if inferred=$(_verynginx_infer_dir); then
+    manual="${inferred}/nginx_conf/in_http_block.conf"
+    [ -f "${manual}" ] && grep -Eq 'lua_shared_dict[[:space:]]+(vn_config|vn_locks|vn_rate_limit|vn_session|statistics|metrics|metrics_labeled|healthcheck|dns_cache|frequency_limit|ip_reputation)[[:space:]]' "${manual}" && return 0
+  fi
+  return 1
+}
+
+_verynginx_install_python3() {
+  case "${Family:-}" in
+    debian|ubuntu)
+      echo "${CMSG}Installing python3 (required by VeryNginx)...${CEND}"
+      apt-get update -qq && apt-get install -y python3
+      ;;
+    *)
+      echo "${CFAILURE}python3 is required by VeryNginx. Install it first.${CEND}"
+      return 1
+      ;;
+  esac
+}
+
+verynginx_check_prereqs() {
+  if [ "$(id -u)" != "0" ]; then
+    echo "${CFAILURE}VeryNginx must be installed as root.${CEND}"
+    return 1
+  fi
+
+  local normalized_prefix
+  if ! normalized_prefix=$(_verynginx_safe_prefix "${verynginx_install_dir}"); then
+    case "${verynginx_install_dir}" in
+      /*) ;;
+      *)
+        echo "${CFAILURE}VeryNginx install prefix must be absolute: ${verynginx_install_dir}${CEND}"
+        return 1
+        ;;
+    esac
+    case "${verynginx_install_dir}" in
+      *[!A-Za-z0-9._/-]*)
+        echo "${CFAILURE}VeryNginx install prefix may only contain [A-Za-z0-9._/-]: ${verynginx_install_dir}${CEND}"
+        return 1
+        ;;
+    esac
+    echo "${CFAILURE}VeryNginx install prefix is not allowed (empty, /, or contains . / .. / //): ${verynginx_install_dir}${CEND}"
+    return 1
+  fi
+  verynginx_install_dir="${normalized_prefix}"
+
+  if ! command -v python3 >/dev/null 2>&1; then
+    _verynginx_install_python3 || return 1
+  fi
+
+  _verynginx_resolve_web_dir || {
+    echo "${CFAILURE}No web server found. Install Nginx/Tengine/OpenResty first.${CEND}"
+    return 1
+  }
+  [ -x "${web_install_dir}/sbin/nginx" ] || {
+    echo "${CFAILURE}Nginx is not installed at ${web_install_dir}${CEND}"
+    return 1
+  }
+
+  # OpenResty has built-in Lua support; its nginx -V does not contain the
+  # lua-nginx-module string, so skip the grep for that engine. Detect it by
+  # path shape as well as the options.conf variable, because openresty_install_dir
+  # may be unset when the user pointed options.conf at a custom prefix.
+  local is_openresty=n
+  if [ -n "${openresty_install_dir:-}" ] \
+    && [ "${web_install_dir}" = "${openresty_install_dir}/nginx" ]; then
+    is_openresty=y
+  elif [ "${web_install_dir}" = "/usr/local/openresty/nginx" ]; then
+    is_openresty=y
+  fi
+  if [ "${is_openresty}" = n ] \
+    && ! "${web_install_dir}/sbin/nginx" -V 2>&1 | grep -Eq 'lua-nginx-module|ngx_http_lua_module'; then
+    echo "${CFAILURE}Nginx was not compiled with lua-nginx-module!${CEND}"
+    echo "${CWARNING}Run ./upgrade.sh --nginx to rebuild it with the Lua module.${CEND}"
+    return 1
+  fi
+
+  # Upstream's detect_web_server() only knows the default LNMP paths. A custom
+  # prefix would make it fail after the source has been copied, so warn early.
+  case "${web_install_dir}" in
+    /usr/local/nginx|/usr/local/tengine|/usr/local/openresty/nginx) ;;
+    *)
+      echo "${CWARNING}VeryNginx upstream installer auto-detects only the default${CEND}"
+      echo "${CWARNING}LNMP web paths (/usr/local/nginx, /usr/local/tengine,${CEND}"
+      echo "${CWARNING}/usr/local/openresty/nginx). Current path: ${web_install_dir}${CEND}"
+      ;;
+  esac
+
+  return 0
+}
+
+_verynginx_validate_source() {
+  local src_dir=$1
+  [ -f "${src_dir}/install-lnmp.sh" ] || {
+    echo "${CFAILURE}VeryNginx install-lnmp.sh not found in ${src_dir}${CEND}"
+    return 1
+  }
+  [ -f "${src_dir}/verynginx/configs/config.default.json" ] || {
+    echo "${CFAILURE}VeryNginx config template not found in ${src_dir}${CEND}"
+    return 1
+  }
+  [ -f "${src_dir}/verynginx/on_access.lua" ] || {
+    echo "${CFAILURE}VeryNginx runtime files not found in ${src_dir}${CEND}"
+    return 1
+  }
+  return 0
+}
+
+_verynginx_source_dir() {
+  local base candidate
+  base="${current_dir:-$(cd "${_verynginx_script_dir}/.." && pwd)}"
+
+  if [ -n "${verynginx_src_dir}" ]; then
+    _verynginx_validate_source "${verynginx_src_dir}" || return 1
+    printf '%s\n' "${verynginx_src_dir}"
+    return 0
+  fi
+
+  for candidate in "${base}/VeryNginx" "/opt/VeryNginx" "/root/VeryNginx"; do
+    if [ -f "${candidate}/install-lnmp.sh" ]; then
+      printf '%s\n' "${candidate}"
+      return 0
+    fi
+  done
+
+  if ! command -v git >/dev/null 2>&1; then
+    echo "${CFAILURE}VeryNginx source not found and git is not installed.${CEND}"
+    echo "${CWARNING}Set VERYNGINX_SRC_DIR to a VeryNginx checkout, or install git.${CEND}"
+    return 1
+  fi
+
+  if [ -e "${base}/VeryNginx" ]; then
+    echo "${CFAILURE}${base}/VeryNginx exists but is not a VeryNginx checkout.${CEND}"
+    echo "${CWARNING}Remove it or set VERYNGINX_SRC_DIR to a valid checkout.${CEND}"
+    return 1
+  fi
+
+  echo "${CMSG}Cloning VeryNginx from ${verynginx_repo_url}...${CEND}"
+  if ! git clone --depth 1 "${verynginx_repo_url}" "${base}/VeryNginx"; then
+    rm -rf "${base}/VeryNginx"
+    echo "${CFAILURE}Failed to clone VeryNginx.${CEND}"
+    return 1
+  fi
+
+  if [ -n "${verynginx_commit}" ]; then
+    git -C "${base}/VeryNginx" fetch --depth 1 origin "${verynginx_commit}" \
+      || { echo "${CFAILURE}Failed to fetch VeryNginx commit ${verynginx_commit}.${CEND}"; return 1; }
+    git -C "${base}/VeryNginx" checkout --detach "${verynginx_commit}" \
+      || { echo "${CFAILURE}Failed to checkout VeryNginx commit ${verynginx_commit}.${CEND}"; return 1; }
+  fi
+
+  _verynginx_validate_source "${base}/VeryNginx" || return 1
+  printf '%s\n' "${base}/VeryNginx"
+}
+
+_verynginx_random_password() {
+  local password=""
+  if command -v openssl >/dev/null 2>&1; then
+    password=$(openssl rand -base64 18 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c 12)
+  fi
+  if [ -z "${password}" ]; then
+    password=$(dd if=/dev/urandom bs=18 count=1 2>/dev/null | base64 | tr -dc 'A-Za-z0-9' | head -c 12)
+  fi
+  [ -n "${password}" ] || password="vn$(date +%s)"
+  printf '%s\n' "${password}"
+}
+
+_verynginx_config_has_hash() {
+  python3 - "$1" <<'PYEOF'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding='utf-8') as handle:
+        config = json.load(handle)
+except Exception:
+    sys.exit(1)
+admin = config.get('admin') or [{}]
+sys.exit(0 if admin[0].get('password_hash') else 1)
+PYEOF
+}
+
+# Seed config.json before upstream runs. Upstream's setup_admin_password()
+# skips the prompt when password_hash is already present, which also makes
+# non-interactive installs deterministic.
+_verynginx_prepare_admin() {
+  local src_dir=$1 cfg_dir cfg password generated
+  cfg_dir="${verynginx_install_dir}/configs"
+  mkdir -p "${cfg_dir}" || return 1
+  cfg="${cfg_dir}/config.json"
+
+  if [ ! -f "${cfg}" ]; then
+    cp "${src_dir}/verynginx/configs/config.default.json" "${cfg}" || return 1
+  fi
+
+  if _verynginx_config_has_hash "${cfg}"; then
+    echo "${CMSG}VeryNginx admin password already configured; keeping it.${CEND}"
+    return 0
+  fi
+
+  password="${VN_ADMIN_PASSWORD:-}"
+  generated=n
+  if [ -z "${password}" ] && [ -t 0 ]; then
+    local entered
+    read -rsp "VeryNginx admin password (min 6 chars, empty for random): " entered
+    echo
+    if [ -n "${entered}" ]; then
+      password="${entered}"
+    else
+      generated=y
+    fi
+  elif [ -z "${password}" ]; then
+    generated=y
+  fi
+
+  if [ "${generated}" = y ] || [ -z "${password}" ]; then
+    password=$(_verynginx_random_password)
+    generated=y
+  fi
+  if [ "${#password}" -lt 6 ]; then
+    echo "${CFAILURE}VeryNginx admin password must be at least 6 characters.${CEND}"
+    return 1
+  fi
+
+  if ! VN_ADMIN_PASSWORD="${password}" VN_CONFIG="${cfg}" VN_USER="verynginx" \
+    python3 "${verynginx_tool_py}" seed-admin; then
+    echo "${CFAILURE}Failed to seed the VeryNginx admin password.${CEND}"
+    return 1
+  fi
+
+  if [ "${generated}" = y ]; then
+    echo "${CSUCCESS}Generated VeryNginx admin password: ${password}${CEND}"
+    echo "${CWARNING}Save this password now; it is not printed again.${CEND}"
+  else
+    echo "${CSUCCESS}VeryNginx admin password set.${CEND}"
+  fi
+  return 0
+}
+
+_verynginx_has_legacy_lua_waf() {
+  local conf
+  _verynginx_resolve_web_dir || return 1
+  conf="${web_install_dir}/conf/nginx.conf"
+  [ -f "${conf}" ] && grep -q 'include waf.conf;' "${conf}"
+}
+
+_verynginx_disable_legacy_lua_waf() {
+  local conf
+  _verynginx_resolve_web_dir || return 0
+  conf="${web_install_dir}/conf/nginx.conf"
+  [ -f "${conf}" ] || return 0
+  sed -i '/include waf.conf;/d' "${conf}"
+}
+
+_verynginx_remove_legacy_lua_waf_files() {
+  _verynginx_resolve_web_dir || return 0
+  rm -rf "${web_install_dir}/conf/waf" "${web_install_dir}/conf/waf.conf"
+}
+
+_verynginx_remove_legacy_lua_waf() {
+  local conf
+  _verynginx_resolve_web_dir || return 0
+  conf="${web_install_dir}/conf/nginx.conf"
+  if [ -f "${conf}" ] && grep -q 'include waf.conf;' "${conf}"; then
+    echo "${CMSG}Detected legacy ngx_lua_waf, removing it...${CEND}"
+    _verynginx_disable_legacy_lua_waf || return 1
+    _verynginx_remove_legacy_lua_waf_files || return 1
+    echo "${CMSG}Legacy ngx_lua_waf removed.${CEND}"
+  fi
+}
+
+_verynginx_remove_firewall_helper() {
+  local conf web_user="" helper_present=n
+  if [ -e "${verynginx_systemd_dir}/firewall-helper.service" ] \
+    || [ -e "${verynginx_systemd_dir}/firewall-helper.socket" ] \
+    || [ -L "${verynginx_systemd_dir}/multi-user.target.wants/firewall-helper.service" ] \
+    || [ -L "${verynginx_systemd_dir}/sockets.target.wants/firewall-helper.socket" ] \
+    || [ -e "${verynginx_helper_bin}" ] \
+    || [ -d "${verynginx_runtime_dir}" ]; then
+    helper_present=y
+  fi
+  if command -v "${verynginx_systemctl}" >/dev/null 2>&1; then
+    "${verynginx_systemctl}" stop firewall-helper.socket 2>/dev/null || true
+    "${verynginx_systemctl}" stop firewall-helper.service 2>/dev/null || true
+    "${verynginx_systemctl}" disable firewall-helper.socket 2>/dev/null || true
+    "${verynginx_systemctl}" disable firewall-helper.service 2>/dev/null || true
+  fi
+  rm -f "${verynginx_systemd_dir}/firewall-helper.service" \
+    "${verynginx_systemd_dir}/firewall-helper.socket" \
+    "${verynginx_systemd_dir}/multi-user.target.wants/firewall-helper.service" \
+    "${verynginx_systemd_dir}/sockets.target.wants/firewall-helper.socket"
+  if command -v "${verynginx_systemctl}" >/dev/null 2>&1; then
+    "${verynginx_systemctl}" daemon-reload 2>/dev/null || true
+    "${verynginx_systemctl}" reset-failed firewall-helper.service 2>/dev/null || true
+  fi
+  rm -f "${verynginx_helper_bin}"
+  rm -rf "${verynginx_runtime_dir}"
+
+  # Upstream creates the dedicated verynginx system user/group and adds the
+  # nginx worker user to that group for socket access only when installing
+  # the Firewall Helper. Skip account cleanup when no helper artifact was
+  # present, so a pre-existing unrelated verynginx account is left alone.
+  [ "${helper_present}" = y ] || return 0
+  conf=$(_verynginx_nginx_conf 2>/dev/null) || conf=""
+  if [ -n "${conf}" ] && [ -f "${conf}" ]; then
+    web_user=$(awk '/^[ \t]*user[ \t]+/ { print $2; exit }' "${conf}" | tr -d ';')
+  fi
+  if "${verynginx_getent}" group verynginx >/dev/null 2>&1; then
+    if [ -n "${web_user}" ] && "${verynginx_id}" "${web_user}" >/dev/null 2>&1; then
+      if "${verynginx_id}" -nG "${web_user}" 2>/dev/null | tr ' ' '\n' | grep -qx 'verynginx'; then
+        if command -v "${verynginx_gpasswd}" >/dev/null 2>&1; then
+          "${verynginx_gpasswd}" -d "${web_user}" verynginx >/dev/null 2>&1 \
+            || echo "${CWARNING}Could not remove ${web_user} from verynginx group.${CEND}"
+        fi
+      fi
+    fi
+  fi
+  if "${verynginx_getent}" passwd verynginx >/dev/null 2>&1; then
+    if command -v "${verynginx_userdel}" >/dev/null 2>&1; then
+      "${verynginx_userdel}" verynginx >/dev/null 2>&1 \
+        || echo "${CWARNING}Could not remove verynginx user; remove it manually.${CEND}"
+    fi
+  fi
+  if "${verynginx_getent}" group verynginx >/dev/null 2>&1; then
+    if command -v "${verynginx_groupdel}" >/dev/null 2>&1; then
+      "${verynginx_groupdel}" verynginx >/dev/null 2>&1 \
+        || echo "${CWARNING}Could not remove verynginx group; remove it manually.${CEND}"
+    fi
+  fi
+}
+
+# The non-interactive answer stream in install_verynginx() is positional: the
+# first y answers the nginx.conf patch prompt, the second the Firewall Helper
+# prompt. If upstream adds, removes or renames either prompt, the answers
+# would land on the wrong question. Detect that before invoking.
+_verynginx_upstream_prompts_changed() {
+  local script=$1
+  grep -q 'confirm "Patch nginx.conf to enable VeryNginx?"' "${script}" || return 0
+  grep -q 'confirm "Install Firewall Helper for kernel IP blocking?"' "${script}" || return 0
+  return 1
+}
+
+_verynginx_print_summary() {
+  echo
+  echo "${CSUCCESS}VeryNginx installed at ${verynginx_install_dir}${CEND}"
+  echo "  Dashboard: http://<your-ip>/verynginx/"
+  echo "  Upgrade:   ${verynginx_install_dir}/tools/upgrade.sh"
+  echo
+  echo "${CWARNING}Vhosts created before this install are not patched automatically.${CEND}"
+  echo "${CWARNING}Add the three *by_lua_file lines from in_server_block.conf to them.${CEND}"
+}
+
+# Render the server-level VeryNginx block for a new vhost by reading the
+# upstream in_server_block.conf. Using the installed template keeps a new
+# vhost in sync with the VeryNginx version actually installed instead of
+# duplicating the block here. The "location /" fallback is dropped because
+# LNMP vhosts define their own root and location /.
+verynginx_vhost_hooks() {
+  local vn_dir=${1%/} template hooks
+  [ -n "${vn_dir}" ] || return 1
+  template="${vn_dir}/nginx_conf/in_server_block.conf"
+  if [ -f "${template}" ]; then
+    if ! command -v python3 >/dev/null 2>&1; then
+      echo "${CFAILURE}python3 is required to render VeryNginx vhost hooks from ${template}.${CEND}" >&2
+      return 1
+    fi
+    hooks=$(python3 - "${template}" "${vn_dir}" <<'PYEOF'
+import re
+import sys
+
+template, vn_dir = sys.argv[1], sys.argv[2].rstrip('/')
+with open(template, encoding='utf-8') as handle:
+    text = handle.read()
+text = text.replace('/opt/verynginx', vn_dir)
+# Drop the top-level location / fallback only; nested locations stay.
+text = re.sub(
+    r'(?ms)^location[ \t]+/[ \t]*\{[\s\S]*?^\}',
+    '', text)
+lines = []
+for line in text.splitlines():
+    stripped = line.strip()
+    if not stripped or stripped.startswith('#'):
+        continue
+    lines.append('  ' + stripped)
+print('\n'.join(lines))
+PYEOF
+) || {
+      echo "${CFAILURE}Failed to render VeryNginx vhost hooks from ${template}.${CEND}" >&2
+      return 1
+    }
+    if [ -z "${hooks}" ] || ! printf '%s\n' "${hooks}" | grep -q '_by_lua_file'; then
+      echo "${CFAILURE}VeryNginx vhost hook template produced no usable hooks: ${template}.${CEND}" >&2
+      return 1
+    fi
+    printf '%s\n' "${hooks}"
+    return 0
+  fi
+  cat <<EOF
+  set \$vn_proxy_scheme "http";
+  set \$vn_proxy_host \$host;
+  set \$vn_proxy_port "80";
+  set \$vn_proxy_sni '';
+  set \$vn_in_exec '';
+  set \$vn_static_root '';
+  set \$vn_static_expires 'epoch';
+  rewrite_by_lua_file ${vn_dir}/on_rewrite.lua;
+  access_by_lua_file ${vn_dir}/on_access.lua;
+  log_by_lua_file ${vn_dir}/on_log.lua;
+  location @vn_proxy {
+    proxy_http_version 1.1;
+    proxy_set_header Host \$vn_proxy_host;
+    proxy_set_header X-Request-Id \$request_id;
+    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+    proxy_set_header Upgrade \$http_upgrade;
+    proxy_set_header Connection \$connection_upgrade;
+    proxy_ssl_name \$vn_proxy_sni;
+    proxy_ssl_server_name on;
+    proxy_pass http://vn_dynamic_upstream;
+  }
+  location /verynginx/static/ {
+    alias ${vn_dir}/dashboard/;
+    expires epoch;
+  }
+  location /verynginx/ {
+  }
+EOF
+}
+
+_verynginx_rollback_nginx_conf() {
+  local nginx_conf=$1 backup=$2
+  # Restore only the file we backed up. Running a tree cleanup here could
+  # modify included vhosts that are not covered by this backup.
+  if cp -a "${backup}" "${nginx_conf}"; then
+    echo "${CWARNING}Restored ${nginx_conf} from ${backup}.${CEND}"
+    return 0
+  fi
+  echo "${CFAILURE}Failed to restore ${nginx_conf} from ${backup}; restore it manually.${CEND}"
+  return 1
+}
+
+install_verynginx() {
+  verynginx_check_prereqs || return 1
+
+  if verynginx_is_installed; then
+    echo "${CWARNING}VeryNginx is already installed at $(get_verynginx_dir).${CEND}"
+    echo "${CWARNING}Use ${verynginx_install_dir}/tools/upgrade.sh to upgrade it.${CEND}"
+    return 0
+  fi
+
+  local src_dir nginx_conf backup rc legacy_waf=n prefix_created=n
+  # Validate everything and create backups BEFORE changing nginx.conf or
+  # removing the legacy WAF, so an early failure leaves the old setup intact.
+  src_dir=$(_verynginx_source_dir) || return 1
+  _verynginx_validate_source "${src_dir}" || return 1
+
+  nginx_conf=$(_verynginx_nginx_conf) || return 1
+  [ -f "${nginx_conf}" ] || {
+    echo "${CFAILURE}nginx.conf not found at ${nginx_conf}${CEND}"
+    return 1
+  }
+
+  # The non-interactive answer stream is bound to the two prompts in the
+  # reviewed upstream install-lnmp.sh:
+  #   confirm "Patch nginx.conf to enable VeryNginx?"    -> y
+  #   confirm "Install Firewall Helper for kernel IP blocking?" -> y
+  # setup_admin_password() is skipped because the hash is already seeded.
+  # Verify the prompts still exist before feeding y/y, so an upstream prompt
+  # change fails loudly instead of feeding answers into the wrong questions.
+  if _verynginx_upstream_prompts_changed "${src_dir}/install-lnmp.sh"; then
+    echo "${CFAILURE}Upstream install-lnmp.sh prompts changed; refusing to feed blind answers.${CEND}"
+    echo "${CWARNING}Review ${src_dir}/install-lnmp.sh and update include/verynginx.sh.${CEND}"
+    return 1
+  fi
+
+  backup="${nginx_conf}.lnmp-pre-verynginx.$(date +%Y%m%d%H%M%S)"
+  cp -a "${nginx_conf}" "${backup}" || {
+    echo "${CFAILURE}Failed to back up ${nginx_conf}.${CEND}"
+    return 1
+  }
+
+  [ -e "${verynginx_install_dir}" ] || prefix_created=y
+  if ! _verynginx_prepare_admin "${src_dir}"; then
+    if [ "${prefix_created}" = y ]; then
+      rm -rf "${verynginx_install_dir}"
+    fi
+    return 1
+  fi
+
+  # Remove the old include before upstream merges VeryNginx paths into an
+  # existing lua_package_path (waf.conf could otherwise become the target),
+  # but keep the legacy WAF files until the new install is verified so a
+  # rollback can restore them.
+  if _verynginx_has_legacy_lua_waf; then
+    legacy_waf=y
+    echo "${CMSG}Detected legacy ngx_lua_waf, removing it...${CEND}"
+    if ! _verynginx_disable_legacy_lua_waf; then
+      echo "${CFAILURE}Failed to remove legacy ngx_lua_waf include from ${nginx_conf}.${CEND}"
+      return 1
+    fi
+  fi
+
+  if [ -t 0 ]; then
+    VN_PREFIX="${verynginx_install_dir}" bash "${src_dir}/install-lnmp.sh"
+    rc=$?
+  else
+    printf 'y\ny\n' \
+      | VN_PREFIX="${verynginx_install_dir}" bash "${src_dir}/install-lnmp.sh"
+    rc=${PIPESTATUS[1]}
+  fi
+  if [ "${rc}" -ne 0 ]; then
+    echo "${CFAILURE}VeryNginx install-lnmp.sh failed (exit ${rc}).${CEND}"
+    _verynginx_rollback_nginx_conf "${nginx_conf}" "${backup}" || true
+    if [ "${prefix_created}" = y ] && [ -d "${verynginx_install_dir}" ]; then
+      rm -rf "${verynginx_install_dir}"
+    fi
+    echo "${CWARNING}nginx.conf backup kept at ${backup}${CEND}"
+    return 1
+  fi
+
+  if ! "${web_install_dir}/sbin/nginx" -t; then
+    echo "${CFAILURE}nginx -t failed after VeryNginx install.${CEND}"
+    _verynginx_rollback_nginx_conf "${nginx_conf}" "${backup}" || true
+    if [ "${prefix_created}" = y ] && [ -d "${verynginx_install_dir}" ]; then
+      rm -rf "${verynginx_install_dir}"
+    fi
+    echo "${CWARNING}nginx.conf backup: ${backup}${CEND}"
+    return 1
+  fi
+  if ! verynginx_is_installed || ! verynginx_is_enabled; then
+    echo "${CFAILURE}VeryNginx installation verification failed.${CEND}"
+    echo "${CWARNING}Check ${nginx_conf} for lua_shared_dict / *_by_lua_file injections.${CEND}"
+    _verynginx_rollback_nginx_conf "${nginx_conf}" "${backup}" || true
+    if [ "${prefix_created}" = y ] && [ -d "${verynginx_install_dir}" ]; then
+      rm -rf "${verynginx_install_dir}"
+    fi
+    return 1
+  fi
+
+  if [ "${legacy_waf}" = y ]; then
+    _verynginx_remove_legacy_lua_waf_files || true
+    echo "${CMSG}Legacy ngx_lua_waf removed.${CEND}"
+  fi
+
+  _verynginx_print_summary
+  return 0
+}
+
+_verynginx_keep_configs() {
+  local vn_dir=$1 move_configs keep_dir local_file
+  if ! vn_dir=$(_verynginx_safe_prefix "${vn_dir}"); then
+    echo "${CFAILURE}Refusing to preserve configs for unsafe prefix: $1${CEND}"
+    return 1
+  fi
+  [ -d "${vn_dir}/configs" ] || return 0
+
+  move_configs=y
+  if [ "${quiet_flag:-}" != y ] && [ -t 0 ]; then
+    read -e -p "Move ${vn_dir}/configs to a backup directory? (y/n): " move_configs
+  fi
+
+  if [ "${move_configs}" = y ]; then
+    keep_dir="${vn_dir}_configs_bak_$(date +%Y%m%d%H)"
+  else
+    keep_dir="${vn_dir}_configs"
+  fi
+  if [ -e "${keep_dir}" ]; then
+    keep_dir="${keep_dir}_$(date +%s)"
+  fi
+
+  /bin/mv "${vn_dir}/configs" "${keep_dir}" || {
+    echo "${CFAILURE}Failed to preserve ${vn_dir}/configs; aborting removal.${CEND}"
+    return 1
+  }
+  for local_file in VERSION COMMIT; do
+    if [ -f "${vn_dir}/${local_file}" ]; then
+      /bin/mv "${vn_dir}/${local_file}" "${keep_dir}/" || {
+        echo "${CFAILURE}Failed to preserve ${vn_dir}/${local_file}.${CEND}"
+        return 1
+      }
+    fi
+  done
+  echo "${CMSG}VeryNginx rules preserved: ${keep_dir}${CEND}"
+  return 0
+}
+
+uninstall_verynginx() {
+  if ! verynginx_is_installed; then
+    echo "${CWARNING}VeryNginx is not installed.${CEND}"
+    return 0
+  fi
+
+  local vn_dir nginx_conf
+  vn_dir=$(get_verynginx_dir) || vn_dir="${verynginx_install_dir}"
+  if ! vn_dir=$(_verynginx_safe_prefix "${vn_dir}"); then
+    echo "${CFAILURE}Refusing to uninstall unsafe VeryNginx prefix: ${vn_dir}${CEND}"
+    return 1
+  fi
+
+  if ! command -v python3 >/dev/null 2>&1 || [ ! -f "${verynginx_tool_py}" ]; then
+    echo "${CFAILURE}python3 is required to clean VeryNginx from nginx.conf.${CEND}"
+    echo "${CWARNING}Install python3, then retry. Nothing was deleted.${CEND}"
+    return 1
+  fi
+
+  nginx_conf=$(_verynginx_nginx_conf) || return 1
+  python3 "${verynginx_tool_py}" cleanup-nginx-tree "${nginx_conf}" --prefix "${vn_dir}" || {
+    echo "${CFAILURE}Failed to clean VeryNginx from ${nginx_conf}.${CEND}"
+    return 1
+  }
+
+  _verynginx_keep_configs "${vn_dir}" || return 1
+  _verynginx_remove_firewall_helper
+  if ! rm -rf "${vn_dir}"; then
+    echo "${CFAILURE}Failed to remove ${vn_dir}.${CEND}"
+    return 1
+  fi
+
+  if [ -x "${web_install_dir}/sbin/nginx" ]; then
+    if ! "${web_install_dir}/sbin/nginx" -t; then
+      echo "${CFAILURE}nginx -t failed after VeryNginx removal.${CEND}"
+      echo "${CWARNING}Check ${nginx_conf}; backups were kept beside it.${CEND}"
+      return 1
+    fi
+    # LNMP installs every web engine (including OpenResty) under the
+    # systemd unit/service name "nginx".
+    local svc=nginx
+    if command -v svc_reload >/dev/null 2>&1; then
+      svc_reload "${svc}" || echo "${CWARNING}${svc} reload failed; reload it manually.${CEND}"
+    else
+      "${web_install_dir}/sbin/nginx" -s reload 2>/dev/null \
+        || echo "${CWARNING}${svc} reload failed; reload it manually.${CEND}"
+    fi
+  fi
+
+  echo "${CSUCCESS}VeryNginx uninstalled successfully.${CEND}"
+  return 0
+}

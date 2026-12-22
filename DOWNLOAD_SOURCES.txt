@@ -148,7 +148,7 @@ luajit2             | https://github.com/openresty/luajit2           | 清华   
 lua-resty-core      | https://github.com/openresty/lua-resty-core    | 清华      | 无
 lua-resty-lrucache  | https://github.com/openresty/lua-resty-lrucache| 清华      | 无
 lua-cjson           | https://github.com/openresty/lua-cjson         | 清华      | 无
-ngx_lua_waf         | https://github.com/loveshell/ngx_lua_waf       | GitHub    | 无
+VeryNginx           | https://github.com/nengfeng/VeryNginx         | GitHub    | 无（addons.sh 自动 clone）
 
 ================================================================================
 十、安全/工具

@@ -12,9 +12,17 @@ fixes, they are grouped by area rather than listed one by one.
 
 ## [Unreleased]
 
+### 新增
+
+- **VeryNginx WAF 替换 ngx_lua_waf**：`addons.sh` 菜单 3 改为安装/卸载 VeryNginx（`--verynginx` / `--verynginx_prefix`）；新增 `include/verynginx.sh` 负责前置检查、源码 clone、admin 密码预置、旧 WAF 清理、与上游一致的 Firewall Helper 安装/卸载清理，新增 `include/verynginx_tool.py` 负责 nginx.conf/vhost 注入清理与 PBKDF2 密码写入；`vhost.sh` 改为按实际安装前缀自动注入 WAF 钩子，`uninstall.sh --web` 会先移除 VeryNginx。卸载清理仅移除 VeryNginx 标记归属的配置，保留用户自己的 init/map/lua_ssl/env/lua_code_cache 等通用指令，并支持引号 include 与上游 `# vn2-managed` 行尾标记；安装前缀统一规范化/校验，配置备份始终落在前缀之外；安装失败会回滚 nginx.conf 并保留旧 WAF；Firewall Helper 卸载先禁用 service/socket 再清理启用软链及 `verynginx` 账户/组成员；vhost 钩子生成失败会明确告警。新增 `tools/test_verynginx.sh` 45 项离线断言（主套件计 1 例）与静态护栏第 27 项。
+
+### 移除
+
+- **`ngx_lua_waf`**：删除 `include/ngx_lua_waf.sh` 与 `--ngx_lua_waf` 入口，不再保留双轨；已安装用户可直接运行 `./addons.sh --verynginx -i` 迁移，安装时会自动清理旧 WAF 残留。
+
 ### 重构
 
-- **代码体量精简**：合并 Debian/Ubuntu 系统初始化为 `include/init_common.sh`（两入口仅保留 `init_os` 选择）；抽取 `include/phpmyadmin-common.sh` 统一 phpMyAdmin 安装/升级的配置与权限设置；PHP 扩展注册表收敛为 `EXT_SPECS` 单数据源并派生脚本/函数/标志/顺序；opcache INI 模板统一由 `_php_write_opcache_ini` 生成；Debian/Ubuntu 依赖解析安装与 libaio 兼容链接收敛为共享 helper；WAF 的 LuaJIT/Lua 库安装改为复用 `include/web-build.sh`；vhost 模板的公共 location/HTTPS 跳转/重载测试/证书安装收敛为 `vhost.sh` 共享 helper；`download_sources.sh` 三处 sources.conf 行解析与 token 展开统一为 `_ds_expand_row`；`include/reverse_proxy.sh` 的 add/update 运行参数校验、上游探测与 Lua 环境准备收敛为共享 helper；下载 URL 去重复用 `_dc_array_append_unique`；删除无引用的 `dc_url_available`。离线用例由 305 增至 323（新增 phpMyAdmin 配置、opcache 共享写入、依赖安装 helper、vhost 模板/证书与 sources.conf 行解析 helper 覆盖，web-build 子套件补充 WAF helper 覆盖），静态护栏由 18 项增至 26 项（新增 init/phpMyAdmin/扩展注册表/依赖安装/opcache 模板/WAF Lua 构建/vhost/download_sources/reverse_proxy 防复制检查）。
+- **代码体量精简**：合并 Debian/Ubuntu 系统初始化为 `include/init_common.sh`（两入口仅保留 `init_os` 选择）；抽取 `include/phpmyadmin-common.sh` 统一 phpMyAdmin 安装/升级的配置与权限设置；PHP 扩展注册表收敛为 `EXT_SPECS` 单数据源并派生脚本/函数/标志/顺序；opcache INI 模板统一由 `_php_write_opcache_ini` 生成；Debian/Ubuntu 依赖解析安装与 libaio 兼容链接收敛为共享 helper；vhost 模板的公共 location/HTTPS 跳转/重载测试/证书安装收敛为 `vhost.sh` 共享 helper；`download_sources.sh` 三处 sources.conf 行解析与 token 展开统一为 `_ds_expand_row`；`include/reverse_proxy.sh` 的 add/update 运行参数校验、上游探测与 Lua 环境准备收敛为共享 helper；下载 URL 去重复用 `_dc_array_append_unique`；删除无引用的 `dc_url_available`。离线用例由 305 增至 324（新增 phpMyAdmin 配置、opcache 共享写入、依赖安装 helper、vhost 模板/证书与 sources.conf 行解析 helper 覆盖，web-build 子套件移除旧 WAF helper 覆盖，新增 VeryNginx 安装/卸载 helper 覆盖），静态护栏由 18 项增至 27 项（新增 init/phpMyAdmin/扩展注册表/依赖安装/opcache 模板/vhost/download_sources/reverse_proxy/VeryNginx 防复制检查）。
 
 ## [1.7.12] - 2026-12-20
 

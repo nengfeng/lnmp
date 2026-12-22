@@ -28,6 +28,7 @@ pushd ${current_dir} > /dev/null
 . ./include/ip_detect.sh
 . ./include/color.sh
 . ./include/check_os.sh
+. ./include/check_dir.sh
 . ./include/download.sh
 . ./include/get_char.sh
 
@@ -35,7 +36,7 @@ pushd ${current_dir} > /dev/null
 
 . ./include/fail2ban.sh
 
-. ./include/ngx_lua_waf.sh
+. ./include/verynginx.sh
 
 # get the out ip country
 OUTIP_STATE=$(ip_state)
@@ -49,7 +50,8 @@ Show_Help() {
   --uninstall, -u             Uninstall
   --composer                  Composer
   --fail2ban                  Fail2ban
-  --ngx_lua_waf               Ngx_lua_waf
+  --verynginx                 VeryNginx (WAF)
+  --verynginx_prefix <dir>    Install prefix (default ${verynginx_install_dir})
   "
 }
 
@@ -73,8 +75,17 @@ while [ $# -gt 0 ]; do
     --fail2ban)
       fail2ban_flag=y; shift 1
       ;;
-    --ngx_lua_waf)
-      ngx_lua_waf_flag=y; shift 1
+    --verynginx)
+      verynginx_flag=y; shift 1
+      ;;
+    --verynginx_prefix)
+      if [ -z "${2:-}" ]; then
+        echo "${CWARNING}ERROR: --verynginx_prefix requires a directory${CEND}"
+        Show_Help
+        exit 1
+      fi
+      verynginx_install_dir=$2
+      shift 2
       ;;
     --)
       shift
@@ -110,7 +121,7 @@ Menu() {
 What Are You Doing?
 \t${CMSG}1${CEND}. Install/Uninstall PHP Composer
 \t${CMSG}2${CEND}. Install/Uninstall fail2ban
-\t${CMSG}3${CEND}. Install/Uninstall ngx_lua_waf
+\t${CMSG}3${CEND}. Install/Uninstall VeryNginx (WAF)
 \t${CMSG}q${CEND}. Exit
 "
     read -e -p "Please input the correct option: " Number
@@ -137,15 +148,9 @@ What Are You Doing?
         3)
           ACTION_FUN
           if [ "${install_flag}" = 'y' ]; then
-            # shellcheck disable=SC2154
-            [ -e "${nginx_install_dir}/sbin/nginx" ] && Nginx_lua_waf
-            # shellcheck disable=SC2154
-            [ -e "${tengine_install_dir}/sbin/nginx" ] && Tengine_lua_waf
-            # shellcheck disable=SC2154
-            [ -e "${openresty_install_dir}/nginx/sbin/nginx" ] && echo "${CMSG}OpenResty has built-in Lua support${CEND}"
-            enable_lua_waf
+            install_verynginx
           elif [ "${uninstall_flag}" = 'y' ]; then
-            disable_lua_waf
+            uninstall_verynginx
           fi
           ;;
         q)
@@ -176,15 +181,14 @@ else
       Uninstall_fail2ban
     fi
   fi
-  if [[ "${ngx_lua_waf_flag}" == y ]]; then
+  vn_rc=0
+  if [[ "${verynginx_flag}" == y ]]; then
     if [ "${install_flag}" = 'y' ]; then
-      [ -e "${nginx_install_dir}/sbin/nginx" ] && Nginx_lua_waf
-      [ -e "${tengine_install_dir}/sbin/nginx" ] && Tengine_lua_waf
-      [ -e "${openresty_install_dir}/nginx/sbin/nginx" ] && echo "${CMSG}OpenResty has built-in Lua support${CEND}"
-      enable_lua_waf
+      install_verynginx || vn_rc=$?
     elif [ "${uninstall_flag}" = 'y' ]; then
-      disable_lua_waf
+      uninstall_verynginx || vn_rc=$?
     fi
   fi
+  [ "${vn_rc}" -eq 0 ] || exit "${vn_rc}"
 fi
 exit 0

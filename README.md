@@ -24,7 +24,7 @@
 
 ### 其他服务
 - Redis / Memcached / Pure-FTPd / phpMyAdmin / Node.js
-- Fail2ban (安全防护) / Composer / ngx_lua_waf (WAF)
+- Fail2ban (安全防护) / Composer / VeryNginx (WAF)
 
 ## 快速开始
 
@@ -458,6 +458,8 @@ systemctl {start|stop|restart} redis-server
 
 # 附加组件
 ./addons.sh                   # Composer / Fail2ban / WAF
+./addons.sh --verynginx -i    # 安装 VeryNginx（需先装 Nginx + Lua）
+./addons.sh --verynginx -u    # 卸载 VeryNginx（保留 WAF 规则备份）
 ```
 
 ## 配置文件位置
@@ -529,7 +531,7 @@ systemctl {start|stop|restart} redis-server
 
 | 层级 | 工作流 | 内容 |
 |------|--------|------|
-| L0 静态/离线 | `lint.yml` | `bash -n` 全量语法检查、ShellCheck 静态分析（warning 级为门禁；info 级实测 304 处，经逐条核实后全部确认为本项目有意写法，清单见 `.shellcheckrc`）、26 项自定义静态护栏（`tools/lint/static_checks.sh`，含 README 与 `install.sh` 数据库菜单一致性检查）、离线逻辑测试 323 用例（`tools/test_offline.sh`）与发行版门禁决策表 21 用例（`tools/lint/os_gate_checks.sh`） |
+| L0 静态/离线 | `lint.yml` | `bash -n` 全量语法检查、ShellCheck 静态分析（warning 级为门禁；info 级实测 304 处，经逐条核实后全部确认为本项目有意写法，清单见 `.shellcheckrc`）、27 项自定义静态护栏（`tools/lint/static_checks.sh`，含 README 与 `install.sh` 数据库菜单一致性检查）、离线逻辑测试 324 用例（`tools/test_offline.sh`）与发行版门禁决策表 21 用例（`tools/lint/os_gate_checks.sh`） |
 | L1 发行版矩阵 | `container.yml` | 在 Debian 12/13、Ubuntu 24.04/26.04 四个容器内跑 `install.sh --preflight`，真装依赖、验证包名是否漂移 |
 | L2 全量冒烟 | `container.yml` | systemd 容器内跑 `tools/container/smoke.sh`：完整安装 → 幂等复跑 → `uninstall` 卸载，33 条断言闭环 |
 | L3 升级链 | `container-upgrade.yml` | systemd 容器内跑 `tools/container/upgrade_smoke.sh`：安装 Nginx/MariaDB/PHP/Redis → `upgrade.sh --db/--nginx/--php/--redis` → 幂等复跑 → 卸载。PHP 升级必然完整重编译，故超时放宽至 240 分钟，且可用 `UPGRADE_SMOKE_PHP=0` / `UPGRADE_SMOKE_REDIS=0` 关闭对应链路 |
@@ -546,8 +548,8 @@ systemctl {start|stop|restart} redis-server
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — 提交规范（Conventional Commits），以及推送前必须全绿的四项检查：
 
   ```bash
-  bash tools/lint/static_checks.sh      # 26 项静态护栏
-  bash tools/test_offline.sh            # 323 用例离线逻辑测试
+  bash tools/lint/static_checks.sh      # 27 项静态护栏
+  bash tools/test_offline.sh            # 324 用例离线逻辑测试
   bash tools/lint/os_gate_checks.sh     # 21 用例发行版门禁
   shellcheck -S warning $(find . -name '*.sh' -not -path './src/*')
   ```

@@ -25,6 +25,7 @@ pushd ${current_dir} > /dev/null
 . ./include/ext-common.sh
 . ./include/get_char.sh
 . ./include/check_dir.sh
+. ./include/verynginx.sh
 
 Show_Help() {
   echo
@@ -32,7 +33,7 @@ Show_Help() {
   --quiet, -q                   quiet operation (skip prompts)
   --yes, -y                     confirm uninstall (required in quiet mode)
   --all                         Uninstall All
-  --web                         Uninstall Nginx/Tengine/OpenResty
+  --web                         Uninstall Nginx/Tengine/OpenResty (and VeryNginx)
   --mysql                       Uninstall MySQL/MariaDB
   --postgresql                  Uninstall PostgreSQL
   --mongodb                     Uninstall MongoDB
@@ -177,6 +178,13 @@ Print_web() {
 }
 
 Uninstall_Web() {
+  # VeryNginx lives outside the web-server tree and injects into nginx.conf
+  # plus every vhost. Remove it first so the later nginx stop/rm cannot leave
+  # dangling includes behind.
+  if verynginx_is_installed; then
+    echo "${CMSG}Uninstalling VeryNginx...${CEND}"
+    uninstall_verynginx || return 1
+  fi
   # Nginx: stop+disable service BEFORE removing binary so systemd can't respawn it
   [ -d "${nginx_install_dir}" ] && {
     svc_stop nginx > /dev/null 2>&1

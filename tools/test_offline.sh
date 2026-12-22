@@ -1583,6 +1583,13 @@ else
   ko "web-build helper tests failed"
 fi
 
+echo "== VeryNginx helpers (include/verynginx.sh) =="
+if bash "$ROOT/tools/test_verynginx.sh"; then
+  ok "VeryNginx helper tests passed"
+else
+  ko "VeryNginx helper tests failed"
+fi
+
 echo "== download core helpers (include/download_core.sh) =="
 if bash "$ROOT/tools/test_download_core.sh"; then
   ok "download-core helper tests passed"

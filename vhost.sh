@@ -24,6 +24,7 @@ pushd ${current_dir} > /dev/null
 . ./include/common.sh
 . ./include/check_dir.sh
 . ./include/check_os.sh
+. ./include/verynginx.sh
 . ./include/get_char.sh
 . ./include/download.sh
 
@@ -968,57 +969,25 @@ Add_Vhost() {
     Input_Add_domain
     Nginx_anti_hotlinking
 
-    # If VeryNginx is installed, add WAF protection to this vhost
+    # VeryNginx WAF: new vhosts are protected automatically. Detect the
+    # actual prefix (default or custom VN_PREFIX) and render the hooks from
+    # the installed upstream in_server_block.conf so a new vhost matches the
+    # VeryNginx version actually running instead of a hard-coded template.
     verynginx_include=""
     local verynginx_dir=""
-    if [[ -f "${web_install_dir}/conf/nginx.conf" ]]; then
-      verynginx_dir=$(grep -oP 'include\s+\K/.*?(?=/nginx_conf/in_)' "${web_install_dir}/conf/nginx.conf" 2>/dev/null | head -1)
+    if verynginx_is_installed; then
+      verynginx_dir=$(get_verynginx_dir)
     fi
-    if [[ -z "${verynginx_dir}" ]] && [[ -f "/opt/verynginx/nginx_conf/in_server_block.conf" ]]; then
-      verynginx_dir="/opt/verynginx"
-    fi
-    if [[ -n "${verynginx_dir}" ]] && [[ -f "${verynginx_dir}/nginx_conf/in_server_block.conf" ]]; then
-      verynginx_include="  rewrite_by_lua_file ${verynginx_dir}/on_rewrite.lua;
-  access_by_lua_file ${verynginx_dir}/on_access.lua;
-  log_by_lua_file ${verynginx_dir}/on_log.lua;
-
-  set \$vn_proxy_scheme \"http\";
-  set \$vn_proxy_host \$host;
-  set \$vn_proxy_port \"80\";
-  set \$vn_proxy_sni '';
-  set \$vn_in_exec '';
-  set \$vn_static_root '';
-  set \$vn_static_expires 'epoch';
-
-  location @vn_proxy {
-      proxy_http_version 1.1;
-      proxy_set_header Host \$vn_proxy_host;
-      proxy_set_header X-Request-Id \$request_id;
-      proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-      proxy_set_header X-Forwarded-Proto \$scheme;
-      proxy_set_header Upgrade \$http_upgrade;
-      proxy_set_header Connection \$connection_upgrade;
-      proxy_ssl_name \$vn_proxy_sni;
-      proxy_ssl_server_name on;
-      proxy_ssl_verify on;
-      proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
-      proxy_ssl_verify_depth 2;
-      proxy_hide_header Server;
-      proxy_hide_header X-Powered-By;
-      proxy_connect_timeout 3s;
-      proxy_read_timeout 60s;
-      proxy_send_timeout 60s;
-      proxy_pass http://vn_dynamic_upstream;
-  }
-
-  location /verynginx/static/ {
-      alias ${verynginx_dir}/dashboard/;
-      expires epoch;
-      add_header X-Content-Type-Options \"nosniff\" always;
-      add_header X-Frame-Options \"SAMEORIGIN\" always;
-  }
-  location /verynginx/ {
-  }"
+    if [[ -n "${verynginx_dir}" ]] && [[ -f "${verynginx_dir}/on_access.lua" ]]; then
+      if verynginx_include=$(verynginx_vhost_hooks "${verynginx_dir}"); then
+        echo "${CMSG}VeryNginx WAF enabled for this vhost${CEND}"
+      else
+        verynginx_include=""
+        echo "${CFAILURE}VeryNginx WAF hooks could not be generated; this vhost will NOT have WAF enabled.${CEND}"
+        echo "${CWARNING}Fix the VeryNginx installation and add the hooks manually.${CEND}"
+      fi
+    else
+      echo "${CWARNING}VeryNginx WAF not installed. Use ./addons.sh --verynginx -i to install.${CEND}"
     fi
 
     if [[ "${proxy_flag}" == "y" ]]; then
