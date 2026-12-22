@@ -47,6 +47,10 @@ exit 2
 EOF
 cat > "$work/fake-bin/fake-id" <<'EOF'
 #!/bin/bash
+if [ "$1" = "-u" ]; then
+  echo 0
+  exit 0
+fi
 if [ "$1" = "-nG" ]; then
   echo "www verynginx"
 fi
@@ -458,6 +462,22 @@ done
   || ko "prefix validation/normalization is wrong"
 
 echo "== already-installed install is a no-op =="
+cat > "$work/fake-bin/nonroot-id" <<'EOF'
+#!/bin/bash
+if [ "$1" = "-u" ]; then
+  echo 1000
+fi
+exit 0
+EOF
+chmod +x "$work/fake-bin/nonroot-id"
+_saved_id="$verynginx_id"
+verynginx_id="$work/fake-bin/nonroot-id"
+if verynginx_check_prereqs >/dev/null 2>&1; then
+  ko "install prerequisite check accepted a non-root uid"
+else
+  ok "install prerequisite check rejects a non-root uid"
+fi
+verynginx_id="$_saved_id"
 mkdir -p "${verynginx_install_dir}/configs"
 : > "${verynginx_install_dir}/on_access.lua"
 : > "${verynginx_install_dir}/configs/config.json"

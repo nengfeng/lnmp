@@ -159,7 +159,7 @@ _verynginx_install_python3() {
 }
 
 verynginx_check_prereqs() {
-  if [ "$(id -u)" != "0" ]; then
+  if [ "$("${verynginx_id}" -u 2>/dev/null)" != "0" ]; then
     echo "${CFAILURE}VeryNginx must be installed as root.${CEND}"
     return 1
   fi
