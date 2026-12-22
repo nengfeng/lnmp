@@ -1,6 +1,6 @@
 # VeryNginx 替换 ngx_lua_waf 技术方案
 
-> **文档状态**：v2（评审修订版）
+> **文档状态**：历史方案，部分未落地（已归档，仅作设计背景与评审记录）
 > **实现状态（2026-12-22）**：Firewall Helper 已改为与上游 `install-lnmp.sh` 一致默认安装（y）；本文档中“默认不装 / 安装后对账移除”的 B3 方案为旧设计，仅作历史参考。卸载时仍会清理 helper，并补齐 service/socket 禁用、启用软链与 `verynginx` 用户/组清理。本文档中 `upgrade.sh` 升级后校验及 `health_check.sh`/`backup.sh` 相关项本期未落地，列为后续增强。
 > **基线 commit**：`2db6363`（版本 1.7.5，`version()` 输出 `1.7.5` / `2026-09-19`）
 > **上游 VeryNginx**：`COMMIT` = `616becc8a2cbc554166cbf0e03147ba3e43aa745`，HEAD = `d8cbff3`
@@ -701,7 +701,7 @@ _verynginx_print_summary() {
   echo "  ${CMSG}${verynginx_install_dir}/tools/upgrade.sh${CEND}  # 升级 VeryNginx 自身（勿用 ./addons.sh --verynginx）"
   echo
   echo "${CWARNING}已存在（VeryNginx 之前创建）的 vhost 不会自动补 WAF 钩子，需手动加，${CEND}"
-  echo "${CWARNING}详见 VERYNGINX_MIGRATION_PLAN.md §6.3。${CEND}"
+  echo "${CWARNING}详见 docs/VERYNGINX_MIGRATION_PLAN.md §6.3。${CEND}"
 }
 
 # 获取 VeryNginx 安装路径（供 vhost.sh 使用）。前缀无关（E4）。
