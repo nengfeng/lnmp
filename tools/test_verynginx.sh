@@ -1022,13 +1022,21 @@ _verynginx_verify_firewall_helper n >/dev/null 2>&1 \
 
 # A config that declares kernel IP blocking as enforce must not pass while the
 # helper is absent: that combination silently fails open and floods the log.
-# Use the prefix get_verynginx_dir resolves here (the earlier nginx.conf
-# fixtures leave the manual-include shape in place).
-_vn_cfg_dir="$(get_verynginx_dir)/configs"
-mkdir -p "$_vn_cfg_dir"
-_vn_cfg="$_vn_cfg_dir/config.json"
-_vn_cfg_saved="$work/config.json.saved"
-if [ -f "$_vn_cfg" ]; then cp "$_vn_cfg" "$_vn_cfg_saved"; else : > "$_vn_cfg_saved"; fi
+# Use an isolated prefix plus a web dir without nginx.conf, so get_verynginx_dir
+# cannot infer a leftover prefix from the earlier nginx.conf fixtures.
+_vn_saved_install_dir="$verynginx_install_dir"
+_vn_saved_web_dir="$web_install_dir"
+_vn_saved_nginx_dir="$nginx_install_dir"
+_vn_saved_tengine_dir="$tengine_install_dir"
+_vn_saved_openresty_dir="$openresty_install_dir"
+verynginx_install_dir="$work/vn-helper-required"
+mkdir -p "$verynginx_install_dir/configs"
+: > "$verynginx_install_dir/on_access.lua"
+_vn_cfg="$verynginx_install_dir/configs/config.json"
+web_install_dir="$work/no-web-conf"
+nginx_install_dir="$web_install_dir"
+tengine_install_dir=""
+openresty_install_dir=""
 printf '%s\n' '{"kernel_ip_blocking":{"enabled":true,"mode":"enforce"}}' > "$_vn_cfg"
 if _verynginx_helper_required_by_config; then
   ok "helper-required check detects enabled+enforce config"
@@ -1044,8 +1052,12 @@ printf '%s\n' '{"version":"2.0","kernel_ip_blocking":{"enabled":false,"mode":"ob
 _verynginx_verify_firewall_helper >/dev/null 2>&1 \
   && ok "helper verification accepts observe config without helper" \
   || ko "helper verification rejected observe config without helper"
-cp "$_vn_cfg_saved" "$_vn_cfg"
-rm -f "$_vn_cfg_saved"
+verynginx_install_dir="$_vn_saved_install_dir"
+web_install_dir="$_vn_saved_web_dir"
+nginx_install_dir="$_vn_saved_nginx_dir"
+tengine_install_dir="$_vn_saved_tengine_dir"
+openresty_install_dir="$_vn_saved_openresty_dir"
+rm -rf "$work/vn-helper-required"
 
 : > "$RELOAD_LOG"
 _verynginx_reload_nginx >/dev/null 2>&1 && grep -qx 'nginx' "$RELOAD_LOG" \
