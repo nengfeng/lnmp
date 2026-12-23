@@ -97,16 +97,32 @@ def _drop_marked_lines(text, marker_pattern, directive_patterns):
     return ''.join(out)
 
 
+def _normalize_prefix(prefix):
+    """Return a normalized absolute prefix, or raise ValueError.
+
+    Cleanup decisions are made against this exact prefix. Refusing unsafe or
+    relative values keeps a typo from matching unrelated user configuration.
+    """
+    prefix = prefix or '/opt/verynginx'
+    while len(prefix) > 1 and prefix.endswith('/'):
+        prefix = prefix[:-1]
+    if not re.fullmatch(r'/[A-Za-z0-9._/-]+', prefix):
+        raise ValueError('prefix must be an absolute [A-Za-z0-9._/-] path')
+    parts = prefix.split('/')[1:]
+    if any(part in ('', '.', '..') for part in parts):
+        raise ValueError('prefix must not contain //, . or .. segments')
+    return prefix
+
+
 def _clean_package_paths(text, prefix):
     """Drop VeryNginx segments from lua_package_path/cpath, keep user paths.
 
-    Only a segment whose directory is the VeryNginx install prefix is dropped.
-    A substring match would eat unrelated user paths such as
+    Only a segment whose directory is the exact VeryNginx install prefix is
+    dropped. A substring match would eat unrelated user paths such as
     /data/myverynginx/?.lua. If no user segments remain, the whole directive
     line is removed (leaving a bare semicolon would break nginx -t).
     """
-    prefix = (prefix or '').rstrip('/')
-    default_prefix = '/opt/verynginx'
+    prefix = _normalize_prefix(prefix)
 
     def repl(match):
         indent, directive = match.group(1), match.group(2)
@@ -122,11 +138,8 @@ def _clean_package_paths(text, prefix):
             elif '/?.' in base:
                 base = base.split('/?.', 1)[0]
             base = base.rstrip('/')
-            is_vn_dir = (
-                (prefix and (base == prefix or base.startswith(prefix + '/')))
-                or base == default_prefix
-                or base.startswith(default_prefix + '/')
-            )
+            is_vn_dir = bool(prefix) and (
+                base == prefix or base.startswith(prefix + '/'))
             if is_vn_dir:
                 continue
             kept.append(segment)
@@ -149,20 +162,26 @@ def _clean_package_paths(text, prefix):
 
 
 def cleanup_text(text, prefix=''):
+    prefix = _normalize_prefix(prefix)
+    vn_prefix = re.escape(prefix)
+
     # Manual-include install shape (upstream's "skip patching" branch).
-    # Accept quoted include paths as well: nginx allows both forms and the
-    # quoted one used to survive cleanup, leaving a dangling include after
-    # the VeryNginx prefix was removed.
+    # Only include paths that belong to the exact normalized prefix are ours;
+    # a user's own same-named in_*.conf / tls-fingerprint.conf is preserved.
+    # Quoted and unquoted include paths are both handled.
     text = _drop(
-        r'^[ \t]*include[ \t]+["\']?[^;\n]*?/nginx_conf/in_[a-z_]+\.conf["\']?[ \t]*;[^\n]*\n?',
+        r'^[ \t]*include[ \t]+["\']?' + vn_prefix
+        + r'/nginx_conf/in_[a-z_]+\.conf["\']?[ \t]*;[^\n]*\n?',
         text)
     text = _drop(
-        r'^[ \t]*include[ \t]+["\']?[^;\n]*?/nginx_conf/(?:cf-real-ip|tls-fingerprint)\.conf["\']?[ \t]*;[^\n]*\n?',
+        r'^[ \t]*include[ \t]+["\']?' + vn_prefix
+        + r'/nginx_conf/(?:cf-real-ip|tls-fingerprint)\.conf["\']?[ \t]*;[^\n]*\n?',
         text)
 
-    # Server-level Lua hooks.
+    # Server-level Lua hooks: the file path must be under the exact prefix.
     text = re.sub(
-        r'[ \t]*(?:rewrite|access|log)_by_lua_file\s+\S*on_(?:rewrite|access|log)\.lua[ \t]*;[ \t]*\n?',
+        r'[ \t]*(?:rewrite|access|log)_by_lua_file[ \t]+["\']?'
+        + vn_prefix + r'/on_(?:rewrite|access|log)\.lua["\']?[ \t]*;[ \t]*\n?',
         '', text, flags=re.MULTILINE)
 
     # Proxy variables used by the injected @vn_proxy location.
@@ -468,6 +487,11 @@ def main(argv):
         prefix = ''
         if len(argv) >= 5 and argv[3] == '--prefix':
             prefix = argv[4]
+        try:
+            prefix = _normalize_prefix(prefix)
+        except ValueError as exc:
+            print('Invalid --prefix: {}'.format(exc), file=sys.stderr)
+            return 2
         if command == 'cleanup-nginx-conf':
             cleanup_file(nginx_conf, prefix)
             print('OK')

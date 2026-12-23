@@ -781,6 +781,24 @@ grep -q 'if verynginx_include=$(verynginx_vhost_hooks' vhost.sh \
   echo "  vhost.sh does not handle VeryNginx hook generation failure"
   vn_ok=0
 }
+grep -q '^def _normalize_prefix' include/verynginx_tool.py || {
+  echo "  include/verynginx_tool.py does not normalize/validate the cleanup prefix"
+  vn_ok=0
+}
+cleanup_text_body=$(sed -n '/^def cleanup_text(/,/^def /p' include/verynginx_tool.py)
+printf '%s\n' "$cleanup_text_body" | grep -q 'vn_prefix = re.escape(prefix)' || {
+  echo "  cleanup_text does not bind cleanup patterns to the exact prefix"
+  vn_ok=0
+}
+if printf '%s\n' "$cleanup_text_body" | grep -qE 'include.*\[\^;.*nginx_conf|\\S\*on_\('; then
+  echo "  cleanup_text still matches same-named hooks/includes outside the prefix"
+  vn_ok=0
+fi
+clean_pkg_body=$(sed -n '/^def _clean_package_paths(/,/^def /p' include/verynginx_tool.py)
+if printf '%s\n' "$clean_pkg_body" | grep -q 'default_prefix'; then
+  echo "  _clean_package_paths still strips the default prefix during custom-prefix cleanup"
+  vn_ok=0
+fi
 if command -v python3 >/dev/null 2>&1; then
   python3 -c 'import ast; ast.parse(open("include/verynginx_tool.py", encoding="utf-8").read())' || {
     echo "  include/verynginx_tool.py does not compile"

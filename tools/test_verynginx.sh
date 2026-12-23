@@ -230,6 +230,67 @@ grep -q 'user note about VeryNginx' "$work/safety.conf"   && ok "cleanup keeps a
   && ok "cleanup drops upstream VeryNginx marker comments" \
   || ko "cleanup left an upstream marker comment"
 
+echo "== cleanup is limited to the exact normalized prefix =="
+cat > "$work/same-names.conf" <<'EOF'
+http {
+    include /srv/user/nginx_conf/in_http_block.conf;
+    include "/home/ops/nginx_conf/in_server_block.conf";
+    include /srv/user/nginx_conf/tls-fingerprint.conf;
+    include /opt/verynginx-other/nginx_conf/in_server_block.conf;
+    include /opt/verynginx/nginx_conf/in_http_block.conf;
+    include "/opt/verynginx/nginx_conf/tls-fingerprint.conf";
+    server {
+        rewrite_by_lua_file /srv/user/on_rewrite.lua;
+        access_by_lua_file /opt/verynginx-other/on_access.lua;
+        log_by_lua_file /opt/verynginx2/on_log.lua;
+        rewrite_by_lua_file /opt/verynginx/on_rewrite.lua;
+        access_by_lua_file "/opt/verynginx/on_access.lua";
+    }
+}
+EOF
+python3 "$verynginx_tool_py" cleanup-nginx-conf "$work/same-names.conf" --prefix /opt/verynginx/ >/dev/null
+grep -qF 'include /srv/user/nginx_conf/in_http_block.conf;' "$work/same-names.conf" \
+  && grep -qF 'include "/home/ops/nginx_conf/in_server_block.conf";' "$work/same-names.conf" \
+  && grep -qF 'include /srv/user/nginx_conf/tls-fingerprint.conf;' "$work/same-names.conf" \
+  && grep -qF 'include /opt/verynginx-other/nginx_conf/in_server_block.conf;' "$work/same-names.conf" \
+  && grep -qF 'rewrite_by_lua_file /srv/user/on_rewrite.lua;' "$work/same-names.conf" \
+  && grep -qF 'access_by_lua_file /opt/verynginx-other/on_access.lua;' "$work/same-names.conf" \
+  && grep -qF 'log_by_lua_file /opt/verynginx2/on_log.lua;' "$work/same-names.conf" \
+  && ok "cleanup preserves user same-named on_*.lua / in_*.conf / tls-fingerprint.conf files" \
+  || ko "cleanup deleted user config outside the exact prefix"
+! grep -qF '/opt/verynginx/' "$work/same-names.conf" \
+  && ! grep -qF 'access_by_lua_file "/opt/verynginx/on_access.lua";' "$work/same-names.conf" \
+  && ok "cleanup removes hooks and includes belonging to the normalized prefix" \
+  || ko "cleanup left normalized-prefix artifacts behind"
+
+cat > "$work/custom-prefix.conf" <<'EOF'
+http {
+    lua_package_path "/opt/verynginx/?.lua;/data/vn2/?.lua;/usr/share/lua/5.1/?.lua;;";
+    include /opt/verynginx/nginx_conf/in_http_block.conf;
+    include /data/vn2/nginx_conf/in_http_block.conf;
+    server {
+        access_by_lua_file /opt/verynginx/on_access.lua;
+        access_by_lua_file /data/vn2/on_access.lua;
+    }
+}
+EOF
+python3 "$verynginx_tool_py" cleanup-nginx-conf "$work/custom-prefix.conf" --prefix /data/vn2 >/dev/null
+grep -qF '/opt/verynginx/?.lua' "$work/custom-prefix.conf" \
+  && grep -qF 'include /opt/verynginx/nginx_conf/in_http_block.conf;' "$work/custom-prefix.conf" \
+  && grep -qF 'access_by_lua_file /opt/verynginx/on_access.lua;' "$work/custom-prefix.conf" \
+  && ! grep -qF '/data/vn2' "$work/custom-prefix.conf" \
+  && ok "custom-prefix cleanup leaves the default prefix and user config untouched" \
+  || ko "custom-prefix cleanup did not stay within its prefix"
+
+cp "$work/custom-prefix.conf" "$work/bad-prefix.conf"
+if python3 "$verynginx_tool_py" cleanup-nginx-conf "$work/bad-prefix.conf" --prefix '../vn' >/dev/null 2>&1; then
+  ko "cleanup accepted a relative/unsafe prefix"
+else
+  cmp -s "$work/custom-prefix.conf" "$work/bad-prefix.conf" \
+    && ok "cleanup rejects a relative/unsafe prefix without editing config" \
+    || ko "cleanup edited config before rejecting an unsafe prefix"
+fi
+
 echo "== cleanup handles real upstream markers without touching user config =="
 cat > "$work/upstream-shape.conf" <<'EOF'
 http {
