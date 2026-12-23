@@ -14,7 +14,15 @@ _verynginx_script_dir=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && 
 verynginx_tool_py="${verynginx_tool_py:-${_verynginx_script_dir}/verynginx_tool.py}"
 verynginx_repo_url="${VERYNGINX_REPO_URL:-https://github.com/nengfeng/VeryNginx.git}"
 verynginx_src_dir="${VERYNGINX_SRC_DIR:-}"
-verynginx_commit="${VERYNGINX_COMMIT:-}"
+# options.conf supplies the reviewed pin. VERYNGINX_COMMIT is an explicit
+# operator override for testing/pre-release validation and must still be a
+# full 40-hex commit that every source path is checked against.
+verynginx_default_commit="6cfd511ac8ea18550cf2b742b59986f31045e678"
+if [ -n "${VERYNGINX_COMMIT:-}" ]; then
+  verynginx_commit="${VERYNGINX_COMMIT}"
+elif [ -z "${verynginx_commit:-}" ]; then
+  verynginx_commit="${verynginx_default_commit}"
+fi
 
 # VN_PREFIX is the upstream contract; options.conf provides the LNMP-side
 # default. An explicit --verynginx_prefix wins because addons.sh assigns it
@@ -232,17 +240,55 @@ verynginx_check_prereqs() {
 _verynginx_validate_source() {
   local src_dir=$1
   [ -f "${src_dir}/install-lnmp.sh" ] || {
-    echo "${CFAILURE}VeryNginx install-lnmp.sh not found in ${src_dir}${CEND}"
+    echo "${CFAILURE}VeryNginx install-lnmp.sh not found in ${src_dir}${CEND}" >&2
     return 1
   }
   [ -f "${src_dir}/verynginx/configs/config.default.json" ] || {
-    echo "${CFAILURE}VeryNginx config template not found in ${src_dir}${CEND}"
+    echo "${CFAILURE}VeryNginx config template not found in ${src_dir}${CEND}" >&2
     return 1
   }
   [ -f "${src_dir}/verynginx/on_access.lua" ] || {
-    echo "${CFAILURE}VeryNginx runtime files not found in ${src_dir}${CEND}"
+    echo "${CFAILURE}VeryNginx runtime files not found in ${src_dir}${CEND}" >&2
     return 1
   }
+  return 0
+}
+
+_verynginx_pinned_commit() {
+  local pin="${verynginx_commit:-}"
+  if [[ ! "${pin}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "${CFAILURE}VeryNginx commit pin must be a full 40-character lowercase SHA: ${pin:-<empty>}${CEND}" >&2
+    return 1
+  fi
+  printf '%s\n' "${pin}"
+}
+
+_verynginx_verify_source_pin() {
+  local src_dir=$1 pin actual dirty
+  pin=$(_verynginx_pinned_commit) || return 1
+  if [ ! -d "${src_dir}/.git" ]; then
+    echo "${CFAILURE}VeryNginx source is not a git checkout; cannot verify pinned commit ${pin}: ${src_dir}${CEND}" >&2
+    return 1
+  fi
+  actual=$(git -C "${src_dir}" rev-parse HEAD 2>/dev/null) || {
+    echo "${CFAILURE}Unable to read VeryNginx source HEAD in ${src_dir}.${CEND}" >&2
+    return 1
+  }
+  if [ "${actual}" != "${pin}" ]; then
+    echo "${CFAILURE}VeryNginx source HEAD mismatch in ${src_dir}.${CEND}" >&2
+    echo "${CWARNING}Expected pinned commit ${pin}, found ${actual}.${CEND}" >&2
+    echo "${CWARNING}Remove/update the checkout or set VERYNGINX_COMMIT only after review.${CEND}" >&2
+    return 1
+  fi
+  dirty=$(git -C "${src_dir}" status --porcelain 2>/dev/null) || {
+    echo "${CFAILURE}Unable to inspect VeryNginx source worktree in ${src_dir}.${CEND}" >&2
+    return 1
+  }
+  if [ -n "${dirty}" ]; then
+    echo "${CFAILURE}VeryNginx source worktree is not clean: ${src_dir}${CEND}" >&2
+    printf '%s\n' "${dirty}" | head -n 5 >&2
+    return 1
+  fi
   return 0
 }
 
@@ -250,46 +296,59 @@ _verynginx_source_dir() {
   local base candidate
   base="${current_dir:-$(cd "${_verynginx_script_dir}/.." && pwd)}"
 
+  _verynginx_pinned_commit >/dev/null || return 1
+
   if [ -n "${verynginx_src_dir}" ]; then
     _verynginx_validate_source "${verynginx_src_dir}" || return 1
+    _verynginx_verify_source_pin "${verynginx_src_dir}" || return 1
     printf '%s\n' "${verynginx_src_dir}"
     return 0
   fi
 
   for candidate in "${base}/VeryNginx" "/opt/VeryNginx" "/root/VeryNginx"; do
     if [ -f "${candidate}/install-lnmp.sh" ]; then
+      _verynginx_validate_source "${candidate}" || return 1
+      _verynginx_verify_source_pin "${candidate}" || return 1
       printf '%s\n' "${candidate}"
       return 0
     fi
   done
 
   if ! command -v git >/dev/null 2>&1; then
-    echo "${CFAILURE}VeryNginx source not found and git is not installed.${CEND}"
-    echo "${CWARNING}Set VERYNGINX_SRC_DIR to a VeryNginx checkout, or install git.${CEND}"
+    echo "${CFAILURE}VeryNginx source not found and git is not installed.${CEND}" >&2
+    echo "${CWARNING}Set VERYNGINX_SRC_DIR to a VeryNginx checkout, or install git.${CEND}" >&2
     return 1
   fi
 
   if [ -e "${base}/VeryNginx" ]; then
-    echo "${CFAILURE}${base}/VeryNginx exists but is not a VeryNginx checkout.${CEND}"
-    echo "${CWARNING}Remove it or set VERYNGINX_SRC_DIR to a valid checkout.${CEND}"
+    echo "${CFAILURE}${base}/VeryNginx exists but is not a VeryNginx checkout.${CEND}" >&2
+    echo "${CWARNING}Remove it or set VERYNGINX_SRC_DIR to a valid checkout.${CEND}" >&2
     return 1
   fi
 
-  echo "${CMSG}Cloning VeryNginx from ${verynginx_repo_url}...${CEND}"
+  echo "${CMSG}Cloning VeryNginx from ${verynginx_repo_url} (commit ${verynginx_commit})...${CEND}" >&2
   if ! git clone --depth 1 "${verynginx_repo_url}" "${base}/VeryNginx"; then
     rm -rf "${base}/VeryNginx"
-    echo "${CFAILURE}Failed to clone VeryNginx.${CEND}"
+    echo "${CFAILURE}Failed to clone VeryNginx.${CEND}" >&2
     return 1
   fi
 
-  if [ -n "${verynginx_commit}" ]; then
-    git -C "${base}/VeryNginx" fetch --depth 1 origin "${verynginx_commit}" \
-      || { echo "${CFAILURE}Failed to fetch VeryNginx commit ${verynginx_commit}.${CEND}"; return 1; }
-    git -C "${base}/VeryNginx" checkout --detach "${verynginx_commit}" \
-      || { echo "${CFAILURE}Failed to checkout VeryNginx commit ${verynginx_commit}.${CEND}"; return 1; }
+  if ! git -C "${base}/VeryNginx" fetch --depth 1 origin "${verynginx_commit}"; then
+    rm -rf "${base}/VeryNginx"
+    echo "${CFAILURE}Failed to fetch VeryNginx commit ${verynginx_commit}.${CEND}" >&2
+    return 1
+  fi
+  if ! git -C "${base}/VeryNginx" checkout --detach "${verynginx_commit}"; then
+    rm -rf "${base}/VeryNginx"
+    echo "${CFAILURE}Failed to checkout VeryNginx commit ${verynginx_commit}.${CEND}" >&2
+    return 1
   fi
 
-  _verynginx_validate_source "${base}/VeryNginx" || return 1
+  if ! _verynginx_validate_source "${base}/VeryNginx" \
+    || ! _verynginx_verify_source_pin "${base}/VeryNginx"; then
+    rm -rf "${base}/VeryNginx"
+    return 1
+  fi
   printf '%s\n' "${base}/VeryNginx"
 }
 

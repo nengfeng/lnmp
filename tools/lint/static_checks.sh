@@ -744,6 +744,20 @@ grep -q '_verynginx_rollback_nginx_conf' include/verynginx.sh || {
   echo "  install_verynginx has no nginx.conf rollback path"
   vn_ok=0
 }
+_vn_pin=$(sed -n 's/^verynginx_commit=//p' options.conf | tail -1)
+if [[ ! "${_vn_pin}" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "  options.conf does not pin a full 40-hex VeryNginx commit"
+  vn_ok=0
+fi
+grep -q '_verynginx_verify_source_pin' include/verynginx.sh || {
+  echo "  include/verynginx.sh does not verify source HEAD against the pinned commit"
+  vn_ok=0
+}
+src_body=$(sed -n '/^_verynginx_source_dir()/,/^}/p' include/verynginx.sh)
+if ! printf '%s\n' "$src_body" | grep -q 'rm -rf "${base}/VeryNginx"'; then
+  echo "  _verynginx_source_dir does not remove failed clone/fetch checkouts"
+  vn_ok=0
+fi
 grep -q 'if verynginx_include=$(verynginx_vhost_hooks' vhost.sh \
   && grep -q 'will NOT have WAF enabled' vhost.sh || {
   echo "  vhost.sh does not handle VeryNginx hook generation failure"

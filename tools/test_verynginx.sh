@@ -420,6 +420,96 @@ echo "$fallback_hooks" | grep -q 'location @vn_proxy' \
   && ok "vhost hooks fallback includes proxy vars, @vn_proxy and dashboard locations" \
   || ko "vhost hooks fallback is incomplete"
 
+echo "== pinned upstream source resolution =="
+grep -q "^verynginx_commit=${verynginx_default_commit}$" "$ROOT/options.conf" \
+  && ok "repo options.conf pins the reviewed VeryNginx commit" \
+  || ko "options.conf does not pin the reviewed VeryNginx commit"
+_saved_commit="$verynginx_commit"
+verynginx_commit="not-a-full-sha"
+if _verynginx_pinned_commit >/dev/null 2>&1; then
+  ko "non-SHA VeryNginx pin was accepted"
+else
+  ok "invalid VeryNginx pin is rejected"
+fi
+verynginx_commit="$_saved_commit"
+
+make_vn_repo() {
+  local dir=$1
+  mkdir -p "$dir/verynginx/configs"
+  printf '#!/bin/bash\nexit 0\n' > "$dir/install-lnmp.sh"
+  printf '{"admin": [], "security": {}}\n' > "$dir/verynginx/configs/config.default.json"
+  : > "$dir/verynginx/on_access.lua"
+  git -C "$dir" init -q
+  git -C "$dir" config user.email test@example.invalid
+  git -C "$dir" config user.name test
+  git -C "$dir" add -A
+  git -C "$dir" commit -qm "fixture"
+  git -C "$dir" rev-parse HEAD
+}
+_repo_commit=$(make_vn_repo "$work/pin-src")
+_saved_src="$verynginx_src_dir"
+_saved_repo_url="$verynginx_repo_url"
+_saved_current_dir="$current_dir"
+verynginx_src_dir="$work/pin-src"
+verynginx_commit="$_repo_commit"
+[ "$(_verynginx_source_dir)" = "$work/pin-src" ] \
+  && ok "explicit source at the pinned commit is accepted" \
+  || ko "pinned explicit source was rejected"
+verynginx_commit="0000000000000000000000000000000000000000"
+if _verynginx_source_dir >/dev/null 2>&1; then
+  ko "explicit source at a different commit was accepted"
+else
+  ok "explicit source at a different commit is rejected"
+fi
+verynginx_commit="$_repo_commit"
+printf '# dirty\n' >> "$work/pin-src/install-lnmp.sh"
+if _verynginx_source_dir >/dev/null 2>&1; then
+  ko "dirty VeryNginx source was accepted"
+else
+  ok "dirty VeryNginx source is rejected"
+fi
+git -C "$work/pin-src" reset --hard -q
+verynginx_src_dir=""
+
+verynginx_repo_url="file://$work/pin-src"
+current_dir="$work/clone-base"
+mkdir -p "$current_dir"
+_cloned_dir=$(_verynginx_source_dir)
+[ "$_cloned_dir" = "$work/clone-base/VeryNginx" ] \
+  && [ "$(git -C "$_cloned_dir" rev-parse HEAD 2>/dev/null)" = "$_repo_commit" ] \
+  && ok "clone checks out the pinned commit" \
+  || ko "clone did not land on the pinned commit"
+
+current_dir="$work/failclone-base"
+mkdir -p "$current_dir"
+verynginx_commit="1111111111111111111111111111111111111111"
+if _verynginx_source_dir >/dev/null 2>&1; then
+  ko "failed pinned fetch was reported as success"
+else
+  ok "failed pinned fetch fails"
+fi
+[ ! -e "$current_dir/VeryNginx" ] \
+  && ok "failed pinned fetch removes the partial clone" \
+  || ko "failed pinned fetch left a reusable unpinned checkout"
+
+current_dir="$work/existing-base"
+mkdir -p "$current_dir"
+git clone -q "file://$work/pin-src" "$current_dir/VeryNginx"
+verynginx_commit="2222222222222222222222222222222222222222"
+if _verynginx_source_dir >/dev/null 2>&1; then
+  ko "existing unpinned checkout bypassed the pin"
+else
+  ok "existing checkout at the wrong commit is rejected"
+fi
+[ "$(git -C "$current_dir/VeryNginx" rev-parse HEAD 2>/dev/null)" = "$_repo_commit" ] \
+  && ok "rejected existing checkout is left untouched for operator review" \
+  || ko "rejected existing checkout was modified unexpectedly"
+
+verynginx_src_dir="$_saved_src"
+verynginx_repo_url="$_saved_repo_url"
+current_dir="$_saved_current_dir"
+verynginx_commit="$_saved_commit"
+
 echo "== legacy ngx_lua_waf cleanup =="
 mkdir -p "${web_install_dir}/conf/waf"
 : > "${web_install_dir}/conf/waf.conf"
@@ -559,10 +649,17 @@ echo '# partial upstream patch' >> "${web_install_dir}/conf/nginx.conf"
 exit 1
 EOF
 chmod +x "$work/fake-src/install-lnmp.sh"
+git -C "$work/fake-src" init -q
+git -C "$work/fake-src" config user.email test@example.invalid
+git -C "$work/fake-src" config user.name test
+git -C "$work/fake-src" add -A
+git -C "$work/fake-src" commit -qm "failing upstream fixture"
 _old_vn_dir="$verynginx_install_dir"
 _old_src_dir="$verynginx_src_dir"
+_old_vn_commit="$verynginx_commit"
 verynginx_install_dir="$work/vn-install-fail"
 verynginx_src_dir="$work/fake-src"
+verynginx_commit=$(git -C "$work/fake-src" rev-parse HEAD)
 if install_verynginx >/dev/null 2>&1; then
   ko "failing upstream installer was reported as success"
 else
@@ -577,6 +674,7 @@ fi
   || ko "install failure damaged legacy WAF or nginx.conf"
 verynginx_install_dir="$_old_vn_dir"
 verynginx_src_dir="$_old_src_dir"
+verynginx_commit="$_old_vn_commit"
 
 echo "== OpenResty uninstall reloads the nginx unit =="
 mkdir -p "$work/openresty/nginx/conf" "$work/openresty/nginx/sbin"
