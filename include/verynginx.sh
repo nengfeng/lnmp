@@ -1345,9 +1345,10 @@ verynginx_post_upgrade_check() {
   fi
   _verynginx_verify_vhost_hooks "${nginx_conf}" "${vn_dir}" || rc=1
   _verynginx_verify_lua_deps "${nginx_conf}" || rc=1
-  if _verynginx_firewall_helper_artifact_present; then
-    _verynginx_verify_firewall_helper || rc=1
-  fi
+  # An upgrade that leaves kernel_ip_blocking in enforce mode with no helper
+  # installed would silently stop blocking traffic: run the default (y) helper
+  # check unconditionally instead of skipping it when the artifact is absent.
+  _verynginx_verify_firewall_helper || rc=1
   if [ "${rc}" -eq 0 ] && [ -x "${web_install_dir}/sbin/nginx" ]; then
     if ! output=$("${web_install_dir}/sbin/nginx" -t 2>&1); then
       echo "${CFAILURE}nginx -t failed after web server upgrade.${CEND}"

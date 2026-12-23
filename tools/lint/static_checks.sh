@@ -939,6 +939,30 @@ if command -v python3 >/dev/null 2>&1; then
     vn_ok=0
   }
 fi
+post_upgrade_body=$(sed -n '/^verynginx_post_upgrade_check()/,/^}/p' include/verynginx.sh)
+printf '%s\n' "$post_upgrade_body" | grep -q '_verynginx_verify_firewall_helper || rc=1' \
+  || {
+    echo "  verynginx_post_upgrade_check no longer verifies the Firewall Helper"
+    vn_ok=0
+  }
+if printf '%s\n' "$post_upgrade_body" | grep -q 'if _verynginx_firewall_helper_artifact_present; then'; then
+  echo "  verynginx_post_upgrade_check only verifies the helper when the artifact is present, missing an enforce config that silently stopped blocking traffic"
+  vn_ok=0
+fi
+health_body=$(sed -n '/^check_verynginx()/,/^}/p' health_check.sh)
+printf '%s\n' "$health_body" | grep -q '_verynginx_helper_required_by_config' \
+  || {
+    echo "  health_check.sh does not fail on an enforce config missing the Firewall Helper"
+    vn_ok=0
+  }
+grep -q 'post-upgrade check fails when an enforce config has no Firewall Helper' tools/test_verynginx.sh \
+  && grep -q 'post-upgrade check passes when the enforce config has the Firewall Helper' tools/test_verynginx.sh \
+  && grep -q 'disabled helper policy rejects an enforce config with no helper' tools/test_verynginx.sh \
+  && grep -q 'health_check fails when an enforce config has no Firewall Helper' tools/test_verynginx.sh \
+  || {
+    echo "  tests do not cover the enforce-config/missing-helper failure path"
+    vn_ok=0
+  }
 [ "$vn_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
 echo ""

@@ -1048,10 +1048,18 @@ if _verynginx_verify_firewall_helper >/dev/null 2>&1; then
 else
   ok "helper verification rejects enforce config with no helper"
 fi
+if _verynginx_verify_firewall_helper n >/dev/null 2>&1; then
+  ko "disabled helper policy accepted an enforce config with no helper"
+else
+  ok "disabled helper policy rejects an enforce config with no helper"
+fi
 printf '%s\n' '{"version":"2.0","kernel_ip_blocking":{"enabled":false,"mode":"observe"}}' > "$_vn_cfg"
 _verynginx_verify_firewall_helper >/dev/null 2>&1 \
   && ok "helper verification accepts observe config without helper" \
   || ko "helper verification rejected observe config without helper"
+_verynginx_verify_firewall_helper n >/dev/null 2>&1 \
+  && ok "disabled helper policy accepts an observe config without helper" \
+  || ko "disabled helper policy rejected an observe config without helper"
 verynginx_install_dir="$_vn_saved_install_dir"
 web_install_dir="$_vn_saved_web_dir"
 nginx_install_dir="$_vn_saved_nginx_dir"
@@ -1443,6 +1451,39 @@ if verynginx_post_upgrade_check >/dev/null 2>&1; then
 else
   ok "post-upgrade check rejects missing nginx.conf injection"
 fi
+# An enforce policy without the installed helper must fail the post-upgrade
+# check, even though every other integration piece is intact.
+sed -i '1s/^http {/http {\n    lua_shared_dict vn_config 2m;/' "$_up_web/conf/nginx.conf"
+printf '%s\n' '{"kernel_ip_blocking":{"enabled":true,"mode":"enforce"}}' \
+  > "$_up_vn/configs/config.json"
+if verynginx_post_upgrade_check >/dev/null 2>&1; then
+  ko "post-upgrade check accepted an enforce config with no Firewall Helper"
+else
+  ok "post-upgrade check fails when an enforce config has no Firewall Helper"
+fi
+# ...and the same enforce config must pass again once the helper artifacts
+# are present, so the check does not fail open or fail closed by accident.
+mkdir -p "$verynginx_runtime_dir"
+python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.close()' \
+  "$verynginx_runtime_dir/firewall-helper.sock"
+: > "$verynginx_systemd_dir/firewall-helper.service"
+: > "$verynginx_systemd_dir/firewall-helper.socket"
+ln -sf "$verynginx_systemd_dir/firewall-helper.service" \
+  "$verynginx_systemd_dir/multi-user.target.wants/firewall-helper.service"
+ln -sf "$verynginx_systemd_dir/firewall-helper.socket" \
+  "$verynginx_systemd_dir/sockets.target.wants/firewall-helper.socket"
+printf '#!/bin/bash\n' > "$verynginx_helper_bin"
+chmod +x "$verynginx_helper_bin"
+verynginx_post_upgrade_check >/dev/null 2>&1 \
+  && ok "post-upgrade check passes when the enforce config has the Firewall Helper" \
+  || ko "post-upgrade check rejected a complete enforce + helper setup"
+rm -f "$verynginx_systemd_dir/firewall-helper.service" \
+  "$verynginx_systemd_dir/firewall-helper.socket" \
+  "$verynginx_systemd_dir/multi-user.target.wants/firewall-helper.service" \
+  "$verynginx_systemd_dir/sockets.target.wants/firewall-helper.socket" \
+  "$verynginx_helper_bin"
+rm -rf "$verynginx_runtime_dir"
+: > "$_up_vn/configs/config.json"
 web_install_dir="$_old_web_up"
 nginx_install_dir="$_old_nginx_up"
 verynginx_install_dir="$_old_vn_up"
@@ -1494,6 +1535,13 @@ grep -q '^FAIL VeryNginx runtime file missing' "$health_log" \
   && ok "health_check fails when a VeryNginx runtime Lua file is missing" \
   || ko "health_check did not fail on a missing VeryNginx runtime file"
 : > "$_up_vn/on_log.lua"
+printf '%s\n' '{"kernel_ip_blocking":{"enabled":true,"mode":"enforce"}}' \
+  > "$_up_vn/configs/config.json"
+health_run
+grep -q '^FAIL Firewall Helper: kernel IP blocking is enabled in enforce mode' "$health_log" \
+  && ok "health_check fails when an enforce config has no Firewall Helper" \
+  || ko "health_check did not flag an enforce config without the Firewall Helper"
+: > "$_up_vn/configs/config.json"
 web_install_dir="$_old_web_up"
 nginx_install_dir="$_old_nginx_up"
 verynginx_install_dir="$_old_vn_up"
