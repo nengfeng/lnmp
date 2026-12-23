@@ -1,7 +1,7 @@
 # VeryNginx 替换 ngx_lua_waf 技术方案
 
 > **文档状态**：历史方案，部分未落地（已归档，仅作设计背景与评审记录）
-> **实现状态（2026-12-23）**：上游已固定到 `options.conf` 的 `verynginx_commit=6cfd511ac8ea18550cf2b742b59986f31045e678`，安装前校验所有源码路径的 HEAD 与干净工作树；安装事务快照 `nginx.conf`、一级 include/vhost 与 Firewall Helper 状态，失败自动回滚并保留恢复快照。Firewall Helper 已改为与上游 `install-lnmp.sh` 一致默认启用（y），并新增显式开关 `--verynginx_firewall_helper <on|off>` / 环境变量 `VERYNGINX_FIREWALL_HELPER`（默认 on）；关闭时向 `install-lnmp.sh` 传入 `n`，安装后校验不产生任何 helper 二进制/unit/软链/runtime，出现意外残留则触发事务回滚。本文档中“默认不装 / 安装后对账移除”的 B3 方案为旧设计，仅作历史参考。卸载时仍会清理 helper，并补齐 service/socket 禁用、启用软链与 `verynginx` 用户/组清理。`upgrade.sh` 升级后校验、`health_check.sh` VeryNginx 检查项与 `backup.sh` 规则备份已落地（`include/verynginx.sh` 的 `verynginx_post_upgrade_check` / `verynginx_backup_configs`）。离线测试已覆盖固定上游真实模板/提示契约、`nginx -t` 与快照复制失败注入及容器真实上游生命周期冒烟。
+> **实现状态（2026-12-23）**：上游已固定到 `options.conf` 的 `verynginx_commit=2000289cba385226bde2ea9c3c91c17c5918c5ff`，安装前校验所有源码路径的 HEAD 与干净工作树；安装事务快照 `nginx.conf`、一级 include/vhost 与 Firewall Helper 状态，失败自动回滚并保留恢复快照。Firewall Helper 已改为与上游 `install-lnmp.sh` 一致默认启用（y），并新增显式开关 `--verynginx_firewall_helper <on|off>` / 环境变量 `VERYNGINX_FIREWALL_HELPER`（默认 on）；关闭时向 `install-lnmp.sh` 传入 `n`，安装后校验不产生任何 helper 二进制/unit/软链/runtime，出现意外残留则触发事务回滚。本文档中“默认不装 / 安装后对账移除”的 B3 方案为旧设计，仅作历史参考。卸载时仍会清理 helper，并补齐 service/socket 禁用、启用软链与 `verynginx` 用户/组清理。`upgrade.sh` 升级后校验、`health_check.sh` VeryNginx 检查项与 `backup.sh` 规则备份已落地（`include/verynginx.sh` 的 `verynginx_post_upgrade_check` / `verynginx_backup_configs`）。离线测试已覆盖固定上游真实模板/提示契约、`nginx -t` 与快照复制失败注入及容器真实上游生命周期冒烟。
 > **基线 commit**：`2db6363`（版本 1.7.5，`version()` 输出 `1.7.5` / `2026-09-19`）
 > **上游 VeryNginx**：`COMMIT` = `616becc8a2cbc554166cbf0e03147ba3e43aa745`，HEAD = `d8cbff3`
 >
