@@ -13,6 +13,7 @@ current_dir=$(dirname "$(readlink -f "$0")")
 pushd "${current_dir}/tools" > /dev/null
 . ../options.conf
 . ../include/color.sh
+. ../include/verynginx.sh
 [ ! -e "${backup_dir}" ] && mkdir -p "${backup_dir}"
 chmod 700 "${backup_dir}" 2>/dev/null
 
@@ -356,6 +357,17 @@ run_backup() {
 # ============================================
 # Main Execution
 # ============================================
+
+# VeryNginx rules/config are user assets and live outside the web/docroot
+# backup paths, so snapshot them on every backup run.
+if verynginx_is_installed; then
+  if vn_backup_path=$(verynginx_backup_configs "${backup_dir}"); then
+    echo "${CSUCCESS}VeryNginx config backup: ${vn_backup_path}${CEND}"
+  else
+    echo "${CFAILURE}VeryNginx config backup failed.${CEND}"
+    backup_failed=1
+  fi
+fi
 
 for DEST in $(get_items "${backup_destination}"); do
   run_backup "${DEST}"

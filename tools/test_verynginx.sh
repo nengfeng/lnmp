@@ -1053,6 +1053,170 @@ verynginx_lua_roots=""
 cp "$work/nginx.before" "${web_install_dir}/conf/nginx.conf"
 cp "$work/vhost.before" "${web_install_dir}/conf/vhost/example.com.conf"
 
+echo "== backup snapshots configs and metadata under backup_dir/verynginx =="
+_old_web_bk="$web_install_dir"
+_old_nginx_bk="$nginx_install_dir"
+_old_vn_bk="$verynginx_install_dir"
+_bk_vn="$work/backup-vn"
+mkdir -p "$_bk_vn/configs"
+printf '{"admin":[{"password_hash":"stored-hash"}],"secret":"stored-secret"}\n' > "$_bk_vn/configs/config.json"
+printf '{"rules":[{"id":"rule-42"}]}\n' > "$_bk_vn/configs/waf-rules.json"
+printf 'V2.3.2-test\n' > "$_bk_vn/VERSION"
+printf '0123456789abcdef0123456789abcdef01234567\n' > "$_bk_vn/COMMIT"
+: > "$_bk_vn/on_access.lua"
+web_install_dir="$work/backup-no-web"
+nginx_install_dir="$web_install_dir"
+tengine_install_dir=""
+openresty_install_dir=""
+verynginx_install_dir="$_bk_vn"
+vn_backup_root="$work/backup-dest"
+vn_snap1=$(verynginx_backup_configs "$vn_backup_root") && [ -d "$vn_snap1" ] \
+  && [ "$(dirname "$vn_snap1")" = "$vn_backup_root/verynginx" ] \
+  && ok "VeryNginx backup lands under backup_dir/verynginx/<timestamp>" \
+  || ko "VeryNginx backup destination is wrong"
+cmp -s "$_bk_vn/configs/config.json" "$vn_snap1/configs/config.json" \
+  && cmp -s "$_bk_vn/configs/waf-rules.json" "$vn_snap1/configs/waf-rules.json" \
+  && cmp -s "$_bk_vn/VERSION" "$vn_snap1/VERSION" \
+  && cmp -s "$_bk_vn/COMMIT" "$vn_snap1/COMMIT" \
+  && ok "VeryNginx backup copies config.json, waf-rules.json, VERSION and COMMIT" \
+  || ko "VeryNginx backup is missing files or changed contents"
+[ "$(stat -c %a "$vn_snap1/configs/config.json")" = 600 ] \
+  && [ "$(stat -c %a "$vn_snap1")" = 700 ] \
+  && ok "VeryNginx backup files are 600 inside a 700 snapshot directory" \
+  || ko "VeryNginx backup permissions are too open"
+vn_snap2=$(verynginx_backup_configs "$vn_backup_root")
+[ -n "$vn_snap2" ] && [ "$vn_snap2" != "$vn_snap1" ] && [ -d "$vn_snap2" ] \
+  && ok "repeated VeryNginx backups create distinct snapshots" \
+  || ko "repeated VeryNginx backup overwrote the first snapshot"
+mv "$_bk_vn/configs/waf-rules.json" "$_bk_vn/configs/waf-rules.json.missing"
+if verynginx_backup_configs "$vn_backup_root" >/dev/null 2>&1; then
+  ko "VeryNginx backup succeeded without waf-rules.json"
+else
+  find "$vn_backup_root/verynginx" -maxdepth 1 -name '.tmp.*' | grep -q . \
+    && ko "failed VeryNginx backup left a temp directory" \
+    || ok "missing waf-rules.json fails the backup and cleans temp files"
+fi
+mv "$_bk_vn/configs/waf-rules.json.missing" "$_bk_vn/configs/waf-rules.json"
+if (unset backup_dir; verynginx_backup_configs "") >/dev/null 2>&1; then
+  ko "VeryNginx backup accepted an empty destination"
+else
+  ok "VeryNginx backup rejects an empty destination"
+fi
+web_install_dir="$_old_web_bk"
+nginx_install_dir="$_old_nginx_bk"
+verynginx_install_dir="$_old_vn_bk"
+
+echo "== post-upgrade validation =="
+_up_vn="$work/upgrade-vn"
+_up_web="$work/upgrade-web"
+mkdir -p "$_up_vn/configs" "$_up_web/conf" "$_up_web/sbin"
+: > "$_up_vn/configs/config.json"
+: > "$_up_vn/on_rewrite.lua"
+: > "$_up_vn/on_access.lua"
+: > "$_up_vn/on_log.lua"
+cat > "$_up_web/conf/nginx.conf" <<EOF
+http {
+    lua_shared_dict vn_config 2m;
+    server {
+        rewrite_by_lua_file ${_up_vn}/on_rewrite.lua;
+        access_by_lua_file ${_up_vn}/on_access.lua;
+        log_by_lua_file ${_up_vn}/on_log.lua;
+    }
+}
+EOF
+cat > "$_up_web/sbin/nginx" <<'EOF'
+#!/bin/bash
+exit "${FAKE_NGINX_TEST_RC:-0}"
+EOF
+chmod +x "$_up_web/sbin/nginx"
+_old_web_up="$web_install_dir"
+_old_nginx_up="$nginx_install_dir"
+_old_vn_up="$verynginx_install_dir"
+_old_lua_up="$verynginx_lua_roots"
+web_install_dir="$_up_web"
+nginx_install_dir="$_up_web"
+tengine_install_dir=""
+openresty_install_dir=""
+verynginx_install_dir="$_up_vn"
+verynginx_lua_roots="$lua_root"
+vn_up_out=$(FAKE_NGINX_TEST_RC=0 verynginx_post_upgrade_check 2>&1) \
+  && printf '%s' "$vn_up_out" | grep -q 'VeryNginx still active' \
+  && ok "post-upgrade check accepts intact VeryNginx integration" \
+  || ko "post-upgrade check rejected intact VeryNginx integration"
+if FAKE_NGINX_TEST_RC=1 verynginx_post_upgrade_check >/dev/null 2>&1; then
+  ko "post-upgrade check accepted a failing nginx -t"
+else
+  ok "post-upgrade check fails when nginx -t fails"
+fi
+rm -f "$_up_vn/on_log.lua"
+if verynginx_post_upgrade_check >/dev/null 2>&1; then
+  ko "post-upgrade check accepted missing runtime lua file"
+else
+  ok "post-upgrade check rejects a missing runtime lua file"
+fi
+: > "$_up_vn/on_log.lua"
+sed -i '/lua_shared_dict/d' "$_up_web/conf/nginx.conf"
+if verynginx_post_upgrade_check >/dev/null 2>&1; then
+  ko "post-upgrade check accepted missing nginx.conf injection"
+else
+  ok "post-upgrade check rejects missing nginx.conf injection"
+fi
+web_install_dir="$_old_web_up"
+nginx_install_dir="$_old_nginx_up"
+verynginx_install_dir="$_old_vn_up"
+verynginx_lua_roots="$_old_lua_up"
+
+echo "== health_check VeryNginx section =="
+cat > "$_up_web/conf/nginx.conf" <<EOF
+http {
+    lua_shared_dict vn_config 2m;
+    server {
+        rewrite_by_lua_file ${_up_vn}/on_rewrite.lua;
+        access_by_lua_file ${_up_vn}/on_access.lua;
+        log_by_lua_file ${_up_vn}/on_log.lua;
+    }
+}
+EOF
+web_install_dir="$_up_web"
+nginx_install_dir="$_up_web"
+verynginx_install_dir="$_up_vn"
+verynginx_lua_roots="$lua_root"
+eval "$(awk '/^check_verynginx\(\) \{/{p=1} p{print} p && /^\}/{exit}' "$ROOT/health_check.sh")"
+health_log="$work/health-vn.log"
+health_run() {
+  : > "$health_log"
+  (
+    check_header() { echo "HEADER $1" >> "$health_log"; }
+    check_pass() { echo "PASS $1" >> "$health_log"; }
+    check_warn() { echo "WARN $1" >> "$health_log"; }
+    check_fail() { echo "FAIL $1" >> "$health_log"; }
+    check_verynginx
+  )
+}
+health_run
+grep -q 'PASS VeryNginx nginx.conf injection: active' "$health_log" \
+  && grep -q 'PASS VeryNginx vhost hooks: present' "$health_log" \
+  && grep -q 'PASS VeryNginx Lua dependencies' "$health_log" \
+  && ! grep -q '^FAIL' "$health_log" \
+  && ok "health_check passes when VeryNginx injection, hooks and Lua deps are intact" \
+  || ko "health_check reported a problem for a healthy VeryNginx integration"
+sed -i '/lua_shared_dict/d' "$_up_web/conf/nginx.conf"
+health_run
+grep -q '^FAIL VeryNginx nginx.conf injection: missing' "$health_log" \
+  && ok "health_check fails when VeryNginx injection is removed" \
+  || ko "health_check did not fail on missing VeryNginx injection"
+sed -i '1s/^http {/http {\n    lua_shared_dict vn_config 2m;/' "$_up_web/conf/nginx.conf"
+rm -f "$_up_vn/on_log.lua"
+health_run
+grep -q '^FAIL VeryNginx runtime file missing' "$health_log" \
+  && ok "health_check fails when a VeryNginx runtime Lua file is missing" \
+  || ko "health_check did not fail on a missing VeryNginx runtime file"
+: > "$_up_vn/on_log.lua"
+web_install_dir="$_old_web_up"
+nginx_install_dir="$_old_nginx_up"
+verynginx_install_dir="$_old_vn_up"
+verynginx_lua_roots="$_old_lua_up"
+
 echo "== OpenResty uninstall reloads the nginx unit =="
 mkdir -p "$work/openresty/nginx/conf" "$work/openresty/nginx/sbin"
 cp "$web_install_dir/sbin/nginx" "$work/openresty/nginx/sbin/nginx"

@@ -26,6 +26,7 @@ init_allocator
 . ./include/color.sh
 . ./include/check_os.sh
 . ./include/check_dir.sh
+. ./include/verynginx.sh
 . ./include/download.sh
 . ./include/check_download.sh
 . ./include/openssl.sh
@@ -184,9 +185,9 @@ What Are You Doing?
     else
       case "${Upgrade_flag}" in
         1)
-          if upgrade_target_installed "${nginx_install_dir}/sbin" "nginx" "Nginx"; then Upgrade_Nginx || upgrade_failed=1; fi
-          if upgrade_target_installed "${tengine_install_dir}/sbin" "nginx" "Tengine"; then Upgrade_Tengine || upgrade_failed=1; fi
-          if upgrade_target_installed "${openresty_install_dir}/nginx/sbin" "nginx" "OpenResty"; then Upgrade_OpenResty || upgrade_failed=1; fi
+          if upgrade_target_installed "${nginx_install_dir}/sbin" "nginx" "Nginx"; then Upgrade_Nginx && verynginx_post_upgrade_check || upgrade_failed=1; fi
+          if upgrade_target_installed "${tengine_install_dir}/sbin" "nginx" "Tengine"; then Upgrade_Tengine && verynginx_post_upgrade_check || upgrade_failed=1; fi
+          if upgrade_target_installed "${openresty_install_dir}/nginx/sbin" "nginx" "OpenResty"; then Upgrade_OpenResty && verynginx_post_upgrade_check || upgrade_failed=1; fi
           ;;
         2)
           Upgrade_DB || upgrade_failed=1
@@ -350,9 +351,9 @@ upgrade_failed=0
 if [[ "${ARG_NUM}" == 0 ]]; then
   Menu
 else
-  [[ "${nginx_flag}" == "y" ]] && { Upgrade_Nginx || upgrade_failed=1; }
-  [[ "${tengine_flag}" == "y" ]] && { Upgrade_Tengine || upgrade_failed=1; }
-  [[ "${openresty_flag}" == "y" ]] && { Upgrade_OpenResty || upgrade_failed=1; }
+  [[ "${nginx_flag}" == "y" ]] && { Upgrade_Nginx && verynginx_post_upgrade_check || upgrade_failed=1; }
+  [[ "${tengine_flag}" == "y" ]] && { Upgrade_Tengine && verynginx_post_upgrade_check || upgrade_failed=1; }
+  [[ "${openresty_flag}" == "y" ]] && { Upgrade_OpenResty && verynginx_post_upgrade_check || upgrade_failed=1; }
   [[ "${db_flag}" == "y" ]] && { Upgrade_DB || upgrade_failed=1; }
   [[ "${php_flag}" == "y" ]] && { Upgrade_PHP || upgrade_failed=1; }
   [[ "${redis_flag}" == "y" ]] && { Upgrade_Redis || upgrade_failed=1; }

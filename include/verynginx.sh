@@ -1183,6 +1183,114 @@ install_verynginx() {
   return 0
 }
 
+# Copy the user-editable VeryNginx configuration plus release metadata into a
+# timestamped snapshot under <backup_dir>/verynginx/. Returns snapshot path.
+verynginx_backup_configs() {
+  local dest_root=${1:-${backup_dir:-}} vn_dir stamp snap tmp seq=1 rel
+  [ -n "${dest_root}" ] || {
+    echo "${CFAILURE}VeryNginx backup destination is empty (backup_dir).${CEND}"
+    return 1
+  }
+  vn_dir=$(get_verynginx_dir) || vn_dir=""
+  if [ -z "${vn_dir}" ]; then
+    echo "${CFAILURE}VeryNginx is installed but its prefix could not be resolved.${CEND}"
+    return 1
+  fi
+  vn_dir=$(_verynginx_safe_prefix "${vn_dir}") || return 1
+  [ -d "${vn_dir}/configs" ] || {
+    echo "${CFAILURE}VeryNginx configs directory is missing: ${vn_dir}/configs${CEND}"
+    return 1
+  }
+
+  local dest_base="${dest_root%/}/verynginx"
+  mkdir -p "${dest_base}" || return 1
+  chmod 700 "${dest_base}" 2>/dev/null || true
+  stamp=$(date +%Y%m%d_%H%M%S)
+  snap="${dest_base}/${stamp}"
+  while [ -e "${snap}" ]; do
+    snap="${dest_base}/${stamp}-${seq}"
+    seq=$((seq + 1))
+  done
+  tmp="${dest_base}/.tmp.$$"
+  rm -rf "${tmp}"
+  mkdir -p "${tmp}/configs" || return 1
+  chmod 700 "${tmp}" "${tmp}/configs" 2>/dev/null || true
+
+  for rel in configs/config.json configs/waf-rules.json; do
+    if [ ! -f "${vn_dir}/${rel}" ]; then
+      echo "${CFAILURE}VeryNginx backup source is missing: ${vn_dir}/${rel}${CEND}"
+      rm -rf "${tmp}"
+      return 1
+    fi
+    cp -p -- "${vn_dir}/${rel}" "${tmp}/${rel}" || { rm -rf "${tmp}"; return 1; }
+    chmod 600 "${tmp}/${rel}" 2>/dev/null || true
+  done
+  for rel in VERSION COMMIT; do
+    if [ -f "${vn_dir}/${rel}" ]; then
+      cp -p -- "${vn_dir}/${rel}" "${tmp}/${rel}" || { rm -rf "${tmp}"; return 1; }
+      chmod 600 "${tmp}/${rel}" 2>/dev/null || true
+    fi
+  done
+
+  if ! mv -- "${tmp}" "${snap}"; then
+    rm -rf "${tmp}"
+    return 1
+  fi
+  printf '%s
+' "${snap}"
+}
+
+# Validate that a web server upgrade (which replaces the binary but keeps
+# nginx.conf) left the VeryNginx integration intact. Does not reload nginx.
+verynginx_post_upgrade_check() {
+  local vn_dir nginx_conf rc=0 f output
+  if ! verynginx_is_installed; then
+    return 0
+  fi
+  _verynginx_resolve_web_dir || {
+    echo "${CFAILURE}VeryNginx post-upgrade check failed: no web server found.${CEND}"
+    return 1
+  }
+  nginx_conf="${web_install_dir}/conf/nginx.conf"
+  vn_dir=$(get_verynginx_dir) || vn_dir=""
+  if [ -z "${vn_dir}" ] || [ ! -f "${vn_dir}/on_access.lua" ]; then
+    echo "${CFAILURE}VeryNginx config detected but runtime files are missing${vn_dir:+ at ${vn_dir}}.${CEND}"
+    echo "${CWARNING}Run ./addons.sh --verynginx -u && ./addons.sh --verynginx -i${CEND}"
+    return 1
+  fi
+  echo "${CMSG}Verifying VeryNginx after web server upgrade (${vn_dir})...${CEND}"
+
+  for f in on_rewrite.lua on_access.lua on_log.lua; do
+    [ -f "${vn_dir}/${f}" ] || {
+      echo "${CFAILURE}VeryNginx runtime file is missing: ${vn_dir}/${f}${CEND}"
+      rc=1
+    }
+  done
+  if ! verynginx_is_enabled; then
+    echo "${CFAILURE}VeryNginx nginx.conf injection is missing (lua_shared_dict/init block).${CEND}"
+    rc=1
+  fi
+  _verynginx_verify_vhost_hooks "${nginx_conf}" "${vn_dir}" || rc=1
+  _verynginx_verify_lua_deps "${nginx_conf}" || rc=1
+  if _verynginx_firewall_helper_artifact_present; then
+    _verynginx_verify_firewall_helper || rc=1
+  fi
+  if [ "${rc}" -eq 0 ] && [ -x "${web_install_dir}/sbin/nginx" ]; then
+    if ! output=$("${web_install_dir}/sbin/nginx" -t 2>&1); then
+      echo "${CFAILURE}nginx -t failed after web server upgrade.${CEND}"
+      printf '%s\n' "${output}" | tail -n 5
+      rc=1
+    fi
+  fi
+  if [ "${rc}" -ne 0 ]; then
+    echo "${CWARNING}VeryNginx post-upgrade validation failed; fix the installation before serving traffic.${CEND}"
+    echo "${CWARNING}Reinstall with: ./addons.sh --verynginx -u && ./addons.sh --verynginx -i${CEND}"
+    return 1
+  fi
+  echo "${CSUCCESS}VeryNginx still active at ${vn_dir} and nginx -t passed.${CEND}"
+  return 0
+}
+
 _verynginx_keep_configs() {
   local vn_dir=$1 move_configs keep_dir local_file
   if ! vn_dir=$(_verynginx_safe_prefix "${vn_dir}"); then

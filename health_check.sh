@@ -12,6 +12,7 @@ pushd ${current_dir} > /dev/null
 . ./include/color.sh
 . ./include/common.sh
 . ./include/check_dir.sh
+. ./include/verynginx.sh
 
 fix_mode="${1}"
 
@@ -257,6 +258,64 @@ check_functional() {
 }
 
 # ============================================
+# 3b. VeryNginx WAF
+# ============================================
+check_verynginx() {
+  check_header "VeryNginx WAF"
+
+  if ! verynginx_is_installed; then
+    check_warn "VeryNginx: not installed"
+    return
+  fi
+
+  local vn_dir f missing=0 nginx_conf
+  vn_dir=$(get_verynginx_dir) || vn_dir=""
+  if [ -z "${vn_dir}" ]; then
+    check_fail "VeryNginx: prefix could not be resolved"
+    return
+  fi
+  for f in on_rewrite.lua on_access.lua on_log.lua; do
+    if [ ! -f "${vn_dir}/${f}" ]; then
+      check_fail "VeryNginx runtime file missing: ${vn_dir}/${f}"
+      missing=1
+    fi
+  done
+  [ "${missing}" -eq 0 ] && check_pass "VeryNginx runtime files: on_rewrite/on_access/on_log"
+
+  if verynginx_is_enabled; then
+    check_pass "VeryNginx nginx.conf injection: active"
+  else
+    check_fail "VeryNginx nginx.conf injection: missing (lua_shared_dict not found)"
+  fi
+
+  nginx_conf=$(_verynginx_nginx_conf 2>/dev/null || true)
+  if [ -n "${nginx_conf}" ] && [ -f "${nginx_conf}" ]; then
+    if _verynginx_verify_vhost_hooks "${nginx_conf}" "${vn_dir}" >/dev/null 2>&1; then
+      check_pass "VeryNginx vhost hooks: present"
+    else
+      check_fail "VeryNginx vhost hooks: missing from nginx.conf/included vhosts"
+    fi
+    if _verynginx_verify_lua_deps "${nginx_conf}" >/dev/null 2>&1; then
+      check_pass "VeryNginx Lua dependencies: lua-resty-core + lua-resty-lrucache"
+    else
+      check_fail "VeryNginx Lua dependencies: resty.core or resty.lrucache missing"
+    fi
+  else
+    check_fail "VeryNginx nginx.conf: not found"
+  fi
+
+  if _verynginx_firewall_helper_artifact_present; then
+    if _verynginx_verify_firewall_helper >/dev/null 2>&1; then
+      check_pass "Firewall Helper: binary, systemd units and socket present"
+    else
+      check_fail "Firewall Helper: installation incomplete (binary/unit/symlink/socket)"
+    fi
+  else
+    check_warn "Firewall Helper: not installed (kernel IP blocking unavailable; WAF active)"
+  fi
+}
+
+# ============================================
 # 4. Backups & Secret Files
 # ============================================
 check_backups() {
@@ -439,6 +498,7 @@ echo "Time: $(date '+%Y-%m-%d %H:%M:%S')"
 check_services
 check_ports
 check_functional
+check_verynginx
 check_backups
 check_resources
 

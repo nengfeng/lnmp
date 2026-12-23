@@ -811,6 +811,41 @@ if grep -q 'Vhosts created before this install are not patched automatically' in
   echo "  install summary still claims existing vhosts are never patched"
   vn_ok=0
 fi
+grep -q '^verynginx_backup_configs()' include/verynginx.sh || {
+  echo "  include/verynginx.sh has no VeryNginx config backup helper"
+  vn_ok=0
+}
+grep -q '^verynginx_post_upgrade_check()' include/verynginx.sh || {
+  echo "  include/verynginx.sh has no post-upgrade validation helper"
+  vn_ok=0
+}
+grep -qF 'include/verynginx.sh' backup.sh \
+  && grep -qF 'verynginx_backup_configs "${backup_dir}"' backup.sh \
+  && grep -qF 'VeryNginx config backup failed' backup.sh || {
+  echo "  backup.sh does not snapshot VeryNginx configs or report failure"
+  vn_ok=0
+}
+hc_body=$(sed -n '/^check_verynginx()/,/^}/p' health_check.sh)
+printf '%s\n' "$hc_body" | grep -q 'verynginx_is_installed' \
+  && printf '%s\n' "$hc_body" | grep -q 'verynginx_is_enabled' \
+  && printf '%s\n' "$hc_body" | grep -q 'on_access.lua' \
+  && printf '%s\n' "$hc_body" | grep -q '_verynginx_verify_vhost_hooks' \
+  && printf '%s\n' "$hc_body" | grep -q '_verynginx_verify_lua_deps' \
+  && grep -q 'include/verynginx.sh' health_check.sh \
+  && grep -q '^check_verynginx$' health_check.sh || {
+  echo "  health_check.sh does not source/run the VeryNginx health checks"
+  vn_ok=0
+}
+grep -q 'include/verynginx.sh' upgrade.sh || {
+  echo "  upgrade.sh does not source include/verynginx.sh"
+  vn_ok=0
+}
+for _vn_web in Nginx Tengine OpenResty; do
+  if [ "$(grep -c "Upgrade_${_vn_web} && verynginx_post_upgrade_check || upgrade_failed=1" upgrade.sh)" -lt 2 ]; then
+    echo "  upgrade.sh does not validate VeryNginx after ${_vn_web} upgrade in every entry path"
+    vn_ok=0
+  fi
+done
 _vn_pin=$(sed -n 's/^verynginx_commit=//p' options.conf | tail -1)
 if [[ ! "${_vn_pin}" =~ ^[0-9a-f]{40}$ ]]; then
   echo "  options.conf does not pin a full 40-hex VeryNginx commit"
