@@ -17,7 +17,7 @@ verynginx_src_dir="${VERYNGINX_SRC_DIR:-}"
 # options.conf supplies the reviewed pin. VERYNGINX_COMMIT is an explicit
 # operator override for testing/pre-release validation and must still be a
 # full 40-hex commit that every source path is checked against.
-verynginx_default_commit="dc17b7c9bcb04ed0d1b7a3a575cb0477d63168aa"
+verynginx_default_commit="42dec8cb60841db2666f59242d009157b91b3417"
 if [ -n "${VERYNGINX_COMMIT:-}" ]; then
   verynginx_commit="${VERYNGINX_COMMIT}"
 elif [ -z "${verynginx_commit:-}" ]; then
@@ -656,6 +656,32 @@ _verynginx_firewall_helper_artifact_present() {
   return 1
 }
 
+# Exit 0 when the installed config declares kernel IP blocking as
+# enabled+enforce (i.e. the helper is required for the stated policy).
+# Any parse/prefix problem is treated as "not required" so this check never
+# turns an unrelated config issue into a helper failure.
+_verynginx_helper_required_by_config() {
+  local vn_dir cfg
+  vn_dir=$(get_verynginx_dir 2>/dev/null) || return 1
+  cfg="${vn_dir}/configs/config.json"
+  [ -f "${cfg}" ] || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  python3 - "${cfg}" <<'PYEOF'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding='utf-8') as handle:
+        cfg = json.load(handle)
+except Exception:
+    sys.exit(1)
+kb = cfg.get('kernel_ip_blocking') or {}
+if kb.get('enabled') is True and (kb.get('mode') or 'observe') == 'enforce':
+    sys.exit(0)
+sys.exit(1)
+PYEOF
+}
+
 _verynginx_verify_firewall_helper() {
   local mode=${1:-y} rc=0
   local socket_path="${verynginx_runtime_dir%/}/firewall-helper.sock"
@@ -671,10 +697,18 @@ _verynginx_verify_firewall_helper() {
       echo "${CFAILURE}Firewall Helper is disabled but helper artifacts are present.${CEND}"
       return 1
     fi
+    if _verynginx_helper_required_by_config; then
+      echo "${CFAILURE}Firewall Helper is disabled but kernel_ip_blocking is enabled in enforce mode; traffic is NOT being blocked.${CEND}"
+      return 1
+    fi
     echo "${CMSG}Firewall Helper disabled by explicit switch; verified no helper artifacts.${CEND}"
     return 0
   fi
   if ! _verynginx_firewall_helper_artifact_present; then
+    if _verynginx_helper_required_by_config; then
+      echo "${CFAILURE}Firewall Helper is missing but kernel_ip_blocking is enabled in enforce mode; traffic is NOT being blocked.${CEND}"
+      return 1
+    fi
     echo "${CWARNING}Firewall Helper is not installed (kernel IP blocking unavailable); WAF remains active.${CEND}"
     return 0
   fi

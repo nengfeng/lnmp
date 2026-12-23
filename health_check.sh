@@ -311,7 +311,11 @@ check_verynginx() {
       check_fail "Firewall Helper: installation incomplete (binary/unit/symlink/socket)"
     fi
   else
-    check_warn "Firewall Helper: not installed (kernel IP blocking unavailable; WAF active)"
+    if _verynginx_helper_required_by_config; then
+      check_fail "Firewall Helper: kernel IP blocking is enabled in enforce mode but the helper is not installed (traffic is NOT being blocked)"
+    else
+      check_warn "Firewall Helper: not installed (kernel IP blocking unavailable; WAF active)"
+    fi
   fi
 }
 

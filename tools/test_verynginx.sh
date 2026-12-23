@@ -1020,6 +1020,33 @@ _verynginx_verify_firewall_helper n >/dev/null 2>&1 \
   && ok "disabled helper policy accepts an absent helper" \
   || ko "disabled helper policy rejected an absent helper"
 
+# A config that declares kernel IP blocking as enforce must not pass while the
+# helper is absent: that combination silently fails open and floods the log.
+# Use the prefix get_verynginx_dir resolves here (the earlier nginx.conf
+# fixtures leave the manual-include shape in place).
+_vn_cfg_dir="$(get_verynginx_dir)/configs"
+mkdir -p "$_vn_cfg_dir"
+_vn_cfg="$_vn_cfg_dir/config.json"
+_vn_cfg_saved="$work/config.json.saved"
+if [ -f "$_vn_cfg" ]; then cp "$_vn_cfg" "$_vn_cfg_saved"; else : > "$_vn_cfg_saved"; fi
+printf '%s\n' '{"kernel_ip_blocking":{"enabled":true,"mode":"enforce"}}' > "$_vn_cfg"
+if _verynginx_helper_required_by_config; then
+  ok "helper-required check detects enabled+enforce config"
+else
+  ko "helper-required check missed enabled+enforce config"
+fi
+if _verynginx_verify_firewall_helper >/dev/null 2>&1; then
+  ko "helper verification accepted enforce config with no helper"
+else
+  ok "helper verification rejects enforce config with no helper"
+fi
+printf '%s\n' '{"version":"2.0","kernel_ip_blocking":{"enabled":false,"mode":"observe"}}' > "$_vn_cfg"
+_verynginx_verify_firewall_helper >/dev/null 2>&1 \
+  && ok "helper verification accepts observe config without helper" \
+  || ko "helper verification rejected observe config without helper"
+cp "$_vn_cfg_saved" "$_vn_cfg"
+rm -f "$_vn_cfg_saved"
+
 : > "$RELOAD_LOG"
 _verynginx_reload_nginx >/dev/null 2>&1 && grep -qx 'nginx' "$RELOAD_LOG" \
   && ok "post-install reload uses the shared nginx service" \
