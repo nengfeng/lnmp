@@ -802,6 +802,21 @@ _vhost_common_locations() {
 EOF
 }
 
+# Replace a standalone marker line with multi-line block content.
+_vhost_replace_marker_block() {
+  local file=$1 marker=$2 content=$3
+  local tmp="${file}.marker.$$"
+  {
+    while IFS= read -r line || [ -n "${line}" ]; do
+      if [ "${line}" = "  ${marker}" ]; then
+        printf '%s\n' "${content}"
+      else
+        printf '%s\n' "${line}"
+      fi
+    done < "${file}"
+  } > "${tmp}" && mv -f "${tmp}" "${file}"
+}
+
 # Insert the HTTP->HTTPS redirect used for ACME challenges and fail loudly
 # when the template no longer carries the anchor it edits.
 _vhost_apply_https_redirect() {
@@ -848,6 +863,7 @@ server {
   ${Nginx_conf}
   server_name ${domain}${moredomainame};
   ${verynginx_include}
+  ${verynginx_tls_include}
   ${Nginx_log}
   index index.html index.htm index.php;
   root ${vhostdir};
@@ -910,6 +926,8 @@ EOF
   }"
     fi
     sed -i "s@__MAGE_ROOT__@${vhostdir}@; s@__DOMAIN_NAME__@${domain}${moredomainame}@; s@unix:__PHP_SOCK__@unix:/dev/shm/php${mphp_ver}-cgi.sock@g" ${_mconf}
+    _vhost_replace_marker_block "${_mconf}" "__VERYNGINX_INCLUDE__" "${verynginx_include}"
+    _vhost_replace_marker_block "${_mconf}" "__VERYNGINX_TLS_INCLUDE__" "${verynginx_tls_include}"
     sed -i "s@^  __ACCESS_LOG__\$@\\"${Nginx_log}\\"@" ${_mconf}
     sed -i "s@^  __SSL_CONF__\$@${_ssl_block}@" ${_mconf}
     sed -i "s@^  __REDIRECT_CONF__\$@${_redirect_block}@" ${_mconf}
@@ -934,6 +952,7 @@ server {
   ${Nginx_conf}
   server_name ${domain}${moredomainame};
   ${verynginx_include}
+  ${verynginx_tls_include}
   ${Nginx_log}
   index index.html index.htm index.php;
   root /dev/null;
@@ -974,6 +993,7 @@ Add_Vhost() {
     # the installed upstream in_server_block.conf so a new vhost matches the
     # VeryNginx version actually running instead of a hard-coded template.
     verynginx_include=""
+    local verynginx_tls_include=""
     local verynginx_dir=""
     if verynginx_is_installed; then
       verynginx_dir=$(get_verynginx_dir)
@@ -988,6 +1008,15 @@ Add_Vhost() {
       fi
     else
       echo "${CWARNING}VeryNginx WAF not installed. Use ./addons.sh --verynginx -i to install.${CEND}"
+    fi
+    if [[ -n "${verynginx_dir}" && "${nginx_ssl_flag}" == y ]]; then
+      if verynginx_tls_include=$(verynginx_tls_fingerprint_include "${verynginx_dir}"); then
+        verynginx_tls_include="  ${verynginx_tls_include}"
+      else
+        echo "${CFAILURE}VeryNginx TLS fingerprint snippet is missing: ${verynginx_dir}/nginx_conf/tls-fingerprint.conf${CEND}"
+        echo "${CWARNING}Refusing to create an SSL vhost that could break TLS handshakes on this port.${CEND}"
+        return 1
+      fi
     fi
 
     if [[ "${proxy_flag}" == "y" ]]; then

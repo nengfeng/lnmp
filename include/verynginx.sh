@@ -712,6 +712,13 @@ _verynginx_verify_install() {
 # vhost in sync with the VeryNginx version actually installed instead of
 # duplicating the block here. The "location /" fallback is dropped because
 # LNMP vhosts define their own root and location /.
+verynginx_tls_fingerprint_include() {
+  local vn_dir=${1%/}
+  [ -n "${vn_dir}" ] || return 1
+  [ -f "${vn_dir}/nginx_conf/tls-fingerprint.conf" ] || return 1
+  printf 'include %s/nginx_conf/tls-fingerprint.conf;\n' "${vn_dir}"
+}
+
 verynginx_vhost_hooks() {
   local vn_dir=${1%/} template hooks
   [ -n "${vn_dir}" ] || return 1

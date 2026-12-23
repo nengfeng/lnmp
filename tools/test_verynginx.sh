@@ -834,6 +834,19 @@ _verynginx_rollback_install "${web_install_dir}/conf/nginx.conf" \
   || ko "rollback did not restore pre-existing helper state"
 rm -f "${verynginx_systemd_dir}/firewall-helper.service"
 
+echo "== shared TLS fingerprint include helper =="
+mkdir -p "$work/vn-tls/nginx_conf"
+printf 'ssl_client_hello_by_lua_block { }\n' > "$work/vn-tls/nginx_conf/tls-fingerprint.conf"
+inc=$(verynginx_tls_fingerprint_include "$work/vn-tls/")
+[ "$inc" = "include $work/vn-tls/nginx_conf/tls-fingerprint.conf;" ] \
+  && ok "TLS fingerprint include helper normalizes the prefix" \
+  || ko "TLS fingerprint include helper returned [$inc]"
+if verynginx_tls_fingerprint_include "$work/no-tls" >/dev/null 2>&1; then
+  ko "TLS fingerprint include helper accepted a missing snippet"
+else
+  ok "TLS fingerprint include helper rejects a missing snippet"
+fi
+
 echo "== post-install functional verification =="
 cat > "$work/verify.conf" <<EOF
 http {

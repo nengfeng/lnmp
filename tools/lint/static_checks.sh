@@ -781,6 +781,32 @@ grep -q 'verify_install "${nginx_conf}"' include/verynginx.sh || {
   echo "  install_verynginx does not call post-install functional verification"
   vn_ok=0
 }
+grep -q '^verynginx_tls_fingerprint_include()' include/verynginx.sh || {
+  echo "  include/verynginx.sh has no shared TLS fingerprint include helper"
+  vn_ok=0
+}
+grep -q 'include/verynginx.sh' include/reverse_proxy.sh || {
+  echo "  include/reverse_proxy.sh does not source the shared VeryNginx helper"
+  vn_ok=0
+}
+rp_body=$(cat include/reverse_proxy.sh)
+printf '%s\n' "$rp_body" | grep -q 'verynginx_is_installed' \
+  && printf '%s\n' "$rp_body" | grep -q 'verynginx_vhost_hooks' \
+  && printf '%s\n' "$rp_body" | grep -q 'tls-fingerprint.conf' || {
+  echo "  reverse_proxy.sh does not inject VeryNginx hooks and TLS fingerprint"
+  vn_ok=0
+}
+vu_body=$(sed -n '/^Add_Vhost()/,/^}/p' vhost.sh)
+printf '%s\n' "$vu_body" | grep -q 'verynginx_tls_fingerprint_include' || {
+  echo "  Add_Vhost does not inject the VeryNginx TLS fingerprint include"
+  vn_ok=0
+}
+grep -qF '__VERYNGINX_INCLUDE__' config/magento2.conf \
+  && grep -qF '__VERYNGINX_TLS_INCLUDE__' config/magento2.conf \
+  && grep -q '_vhost_replace_marker_block' vhost.sh || {
+  echo "  Magento/vhost templates do not render VeryNginx hooks"
+  vn_ok=0
+}
 if grep -q 'Vhosts created before this install are not patched automatically' include/verynginx.sh; then
   echo "  install summary still claims existing vhosts are never patched"
   vn_ok=0

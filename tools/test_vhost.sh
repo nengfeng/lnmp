@@ -24,9 +24,9 @@ extract_fn() {
     p { print }
   ' "$ROOT/vhost.sh"
 }
-for fn in _ssl_install_cert _vhost_common_locations _vhost_apply_https_redirect \
-          _vhost_test_and_reload _vhost_print_summary Create_nginx_phpfpm_conf \
-          Create_nginx_proxy_conf; do
+for fn in _ssl_install_cert _vhost_common_locations _vhost_replace_marker_block \
+          _vhost_apply_https_redirect _vhost_test_and_reload _vhost_print_summary \
+          Create_nginx_phpfpm_conf Create_nginx_proxy_conf; do
   def=$(extract_fn "$fn")
   [ -n "$def" ] || { echo "missing function $fn in vhost.sh" >&2; exit 1; }
   eval "$def"
@@ -83,6 +83,7 @@ render_vhost() {
   (
     web_install_dir="$w/nginx"; PATH_SSL="$w/ssl"; domain=example.com
     moredomainame=" www.example.com"; Nginx_conf="NGX_CONF_LINE"; verynginx_include=""
+    verynginx_include="${VN_INCLUDE:-}"; verynginx_tls_include="${VN_TLS:-}"
     Nginx_log="access_log off;"; vhostdir="/data/wwwroot/example"; Nginx_redirect=""
     anti_hotlinking=""; NGX_CONF=""; rewrite="wordpress"; rewrite_flag="n"
     https_flag="y"; Proxy_Pass="http://127.0.0.1:8080"; nginx_ssl_flag="n"
@@ -116,6 +117,30 @@ for mode in phpfpm proxy; do
   grep -qF 'PRINT_SSL' "$rw/stdout" && ok "$mode vhost prints the summary footer" \
     || ko "$mode vhost summary footer missing"
 done
+VN_INCLUDE="  rewrite_by_lua_file /srv/vn/on_rewrite.lua;
+  access_by_lua_file /srv/vn/on_access.lua;
+  log_by_lua_file /srv/vn/on_log.lua;" VN_TLS="  include /srv/vn/nginx_conf/tls-fingerprint.conf;" render_vhost phpfpm >/dev/null
+rw_vn="$work/render-phpfpm"
+grep -qF 'rewrite_by_lua_file /srv/vn/on_rewrite.lua;' "$rw_vn/nginx/conf/vhost/example.com.conf" \
+  && grep -qF 'include /srv/vn/nginx_conf/tls-fingerprint.conf;' "$rw_vn/nginx/conf/vhost/example.com.conf" \
+  && ok "new SSL vhost renders VeryNginx hooks and TLS fingerprint include" \
+  || ko "new SSL vhost is missing VeryNginx hooks/TLS include"
+
+echo "== marker block replacement for the Magento template =="
+printf 'server {\n  __VN_TEST__\n  after;\n}\n' > "$work/marker.conf"
+_vhost_replace_marker_block "$work/marker.conf" "__VN_TEST__" "  hook one;
+  hook two;"
+if grep -qF 'hook one;' "$work/marker.conf" && grep -qF 'hook two;' "$work/marker.conf" \
+  && grep -qF 'after;' "$work/marker.conf" && ! grep -q '__VN_TEST__' "$work/marker.conf"; then
+  ok "multi-line marker replacement keeps surrounding lines"
+else
+  ko "multi-line marker replacement failed"
+fi
+grep -qF '__VERYNGINX_INCLUDE__' "$ROOT/config/magento2.conf" \
+  && grep -qF '__VERYNGINX_TLS_INCLUDE__' "$ROOT/config/magento2.conf" \
+  && ok "Magento template carries VeryNginx hook/TLS markers" \
+  || ko "Magento template markers are missing"
+
 rw_php=$(render_vhost phpfpm)
 grep -qF 'Directory of:' "$rw_php/stdout" \
   && ok "php-fpm summary lists the site directory" \

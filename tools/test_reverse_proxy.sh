@@ -22,6 +22,8 @@ web_install_dir="${TMP_DIR}/nginx"
 nginx_bin="${TMP_DIR}/nginx/sbin/nginx"
 PATH_SSL="${web_install_dir}/conf/ssl"
 mkdir -p "${RP_CONF_DIR}" "${RP_BACKUP_DIR}" "${RP_LUA_DIR}" "${RP_PUBLIC_LOG_DIR}"
+# Isolate from a real host VeryNginx install unless a test opts in.
+verynginx_install_dir="${TMP_DIR}/no-verynginx"
 
 PASS=0
 FAIL=0
@@ -182,6 +184,54 @@ echo "${conf_none}" | grep -q 'well-known/acme-challenge' && ko "cert none has A
 echo "${conf_none}" | grep -q 'header_filter_by_lua_file' && ko "no-rewrite still has Lua" || ok "no-rewrite omits Lua"
 echo "${conf_none}" | grep -q 'proxy_pass https://b.example.com;' && ok "proxy_pass rendered" || ko "proxy_pass missing"
 echo "${conf_none}" | grep -q 'proxy_redirect off;' && ko "proxy_redirect off in no-rewrite mode" || ok "no-rewrite leaves nginx proxy_redirect default"
+
+echo "== VeryNginx hooks and TLS fingerprint in reverse proxy vhosts =="
+VN_TEST_DIR="${TMP_DIR}/verynginx"
+mkdir -p "${VN_TEST_DIR}/configs" "${VN_TEST_DIR}/nginx_conf"
+: > "${VN_TEST_DIR}/on_access.lua"
+printf '{}\n' > "${VN_TEST_DIR}/configs/config.json"
+cat > "${VN_TEST_DIR}/nginx_conf/in_server_block.conf" <<'EOF'
+# fixture server block
+set $vn_proxy_host $host;
+rewrite_by_lua_file /opt/verynginx/on_rewrite.lua;
+access_by_lua_file /opt/verynginx/on_access.lua;
+log_by_lua_file /opt/verynginx/on_log.lua;
+location / {
+    try_files $uri $uri/ /index.html;
+}
+location @vn_proxy {
+    proxy_pass http://vn_dynamic_upstream;
+}
+location /verynginx/static/ {
+    alias /opt/verynginx/dashboard/;
+}
+EOF
+printf 'ssl_client_hello_by_lua_block { }\n' > "${VN_TEST_DIR}/nginx_conf/tls-fingerprint.conf"
+verynginx_install_dir="${VN_TEST_DIR}"
+conf_vn=$(rp_render_conf a.example auto https://b.example.com b.example.com 10 60 on b.example.com 1)
+[ "$(printf '%s\n' "${conf_vn}" | grep -c "rewrite_by_lua_file ${VN_TEST_DIR}/on_rewrite.lua;")" -eq 2 ] \
+  && [ "$(printf '%s\n' "${conf_vn}" | grep -c "access_by_lua_file ${VN_TEST_DIR}/on_access.lua;")" -eq 2 ] \
+  && [ "$(printf '%s\n' "${conf_vn}" | grep -c "log_by_lua_file ${VN_TEST_DIR}/on_log.lua;")" -eq 2 ] \
+  && ok "reverse proxy HTTP+HTTPS servers run VeryNginx hooks" \
+  || ko "reverse proxy servers are missing VeryNginx hooks"
+[ "$(printf '%s\n' "${conf_vn}" | grep -c "include ${VN_TEST_DIR}/nginx_conf/tls-fingerprint.conf;")" -eq 1 ] \
+  && ! printf '%s\n' "${conf_vn}" | grep -q 'try_files $uri $uri/ /index.html;' \
+  && printf '%s\n' "${conf_vn}" | grep -q 'proxy_pass https://b.example.com;' \
+  && ok "HTTPS server gets the TLS fingerprint include and keeps the reverse proxy location" \
+  || ko "TLS fingerprint include or proxy location is wrong"
+conf_vn_http=$(rp_render_conf a.example none https://b.example.com a.example 10 60 on b.example.com 0)
+[ "$(printf '%s\n' "${conf_vn_http}" | grep -c "rewrite_by_lua_file ${VN_TEST_DIR}/on_rewrite.lua;")" -eq 1 ] \
+  && ! printf '%s\n' "${conf_vn_http}" | grep -q 'tls-fingerprint.conf' \
+  && ok "HTTP-only reverse proxy gets WAF hooks without TLS fingerprint" \
+  || ko "HTTP-only reverse proxy hook/TLS rendering is wrong"
+mv "${VN_TEST_DIR}/nginx_conf/tls-fingerprint.conf" "${VN_TEST_DIR}/nginx_conf/tls-fingerprint.conf.missing"
+if rp_render_conf a.example auto https://b.example.com b.example.com 10 60 on b.example.com 1 >/dev/null 2>&1; then
+  ko "reverse proxy render ignored a missing VeryNginx TLS snippet"
+else
+  ok "reverse proxy render refuses a missing VeryNginx TLS snippet"
+fi
+mv "${VN_TEST_DIR}/nginx_conf/tls-fingerprint.conf.missing" "${VN_TEST_DIR}/nginx_conf/tls-fingerprint.conf"
+verynginx_install_dir="${TMP_DIR}/no-verynginx"
 
 echo "== subcommand domain validation =="
 if rp_command_show '../../etc/cron.d/x' >/dev/null 2>&1; then

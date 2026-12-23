@@ -10,6 +10,10 @@
 RP_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RP_ROOT_DIR="$(cd "${RP_LIB_DIR}/.." && pwd)"
 
+if [ -f "${RP_ROOT_DIR}/include/verynginx.sh" ]; then
+  . "${RP_ROOT_DIR}/include/verynginx.sh"
+fi
+
 if [ -f "${RP_ROOT_DIR}/include/color.sh" ]; then
   . "${RP_ROOT_DIR}/include/color.sh"
 else
@@ -775,6 +779,7 @@ rp_render_server80() {
   local domain="$1" cert_mode="$2" upstream_url="$3" proxy_host="$4"
   local connect_timeout="$5" read_timeout="$6" verify_upstream="$7"
   local upstream_host="$8" rewrite="$9" public_scheme="${10:-http}"
+  local vn_hooks="${11:-}"
 
   local challenge="" redirect=""
   if [ "${cert_mode}" = "auto" ]; then
@@ -803,6 +808,7 @@ server {
     listen 80;
     listen [::]:80;
     server_name ${domain};
+${vn_hooks}
 
     access_log ${RP_PUBLIC_LOG_DIR}/${domain}.proxy.access.log;
     error_log ${RP_PUBLIC_LOG_DIR}/${domain}.proxy.error.log;
@@ -817,6 +823,7 @@ server {
     listen 80;
     listen [::]:80;
     server_name ${domain};
+${vn_hooks}
 ${challenge}
 ${redirect}
 }
@@ -833,6 +840,7 @@ rp_render_rewrite_sets() {
 rp_render_server443() {
   local domain="$1" upstream_url="$2" proxy_host="$3" connect_timeout="$4"
   local read_timeout="$5" verify_upstream="$6" upstream_host="$7" rewrite="$8"
+  local vn_hooks="${9:-}" vn_tls_include="${10:-}"
 
   local listen_lines stapling=""
   if rp_nginx_supports_http2_on; then
@@ -862,6 +870,7 @@ EOF2
 server {
 ${listen_lines}
     server_name ${domain};
+${vn_hooks}
 
     ssl_certificate ${PATH_SSL}/${domain}.crt;
     ssl_certificate_key ${PATH_SSL}/${domain}.key;
@@ -873,6 +882,7 @@ ${listen_lines}
     ssl_session_timeout 10m;
     ssl_session_cache shared:SSL:10m;
     ssl_buffer_size 2k;
+${vn_tls_include}
 ${stapling}
     access_log ${RP_PUBLIC_LOG_DIR}/${domain}.proxy.access.log;
     error_log ${RP_PUBLIC_LOG_DIR}/${domain}.proxy.error.log;
@@ -891,9 +901,31 @@ rp_render_conf() {
   local server80="" server443="" conf
   local public_scheme="https"
   if [ "${cert_mode}" = "none" ]; then public_scheme="http"; fi
-  server80=$(rp_render_server80 "${domain}" "${cert_mode}" "${upstream_url}" "${proxy_host}" "${connect_timeout}" "${read_timeout}" "${verify_upstream}" "${upstream_host}" "${rewrite}" "${public_scheme}")
+
+  local vn_dir="" vn_hooks="" vn_tls_include=""
+  if verynginx_is_installed; then
+    vn_dir=$(get_verynginx_dir) || {
+      rp_die "VeryNginx is installed but its prefix could not be resolved"
+      return 1
+    }
+    [ -n "${vn_dir}" ] && [ -f "${vn_dir}/on_access.lua" ] || {
+      rp_die "VeryNginx is installed but ${vn_dir:-<unknown>}/on_access.lua is missing"
+      return 1
+    }
+    vn_hooks=$(verynginx_vhost_hooks "${vn_dir}") || {
+      rp_die "Failed to render VeryNginx vhost hooks from ${vn_dir}"
+      return 1
+    }
+    [ -f "${vn_dir}/nginx_conf/tls-fingerprint.conf" ] || {
+      rp_die "VeryNginx TLS fingerprint snippet is missing: ${vn_dir}/nginx_conf/tls-fingerprint.conf"
+      return 1
+    }
+    vn_tls_include="    $(verynginx_tls_fingerprint_include "${vn_dir}")"
+  fi
+
+  server80=$(rp_render_server80 "${domain}" "${cert_mode}" "${upstream_url}" "${proxy_host}" "${connect_timeout}" "${read_timeout}" "${verify_upstream}" "${upstream_host}" "${rewrite}" "${public_scheme}" "${vn_hooks}") || return 1
   if [ "${cert_mode}" != "none" ]; then
-    server443=$(rp_render_server443 "${domain}" "${upstream_url}" "${proxy_host}" "${connect_timeout}" "${read_timeout}" "${verify_upstream}" "${upstream_host}" "${rewrite}")
+    server443=$(rp_render_server443 "${domain}" "${upstream_url}" "${proxy_host}" "${connect_timeout}" "${read_timeout}" "${verify_upstream}" "${upstream_host}" "${rewrite}" "${vn_hooks}" "${vn_tls_include}") || return 1
   fi
 
   conf=$(cat "${RP_TEMPLATE}")
