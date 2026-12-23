@@ -452,6 +452,31 @@ else
     && ok "uninstall preserved VeryNginx configs in a sibling backup" \
     || bad "uninstall did not preserve VeryNginx configs"
   rm -rf /opt/verynginx_configs_bak_*
+  if VN_ADMIN_PASSWORD='SmokeVn2026' ./addons.sh --verynginx_firewall_helper off --verynginx -i \
+     >> smoke-verynginx.log 2>&1; then
+    ok "addons.sh --verynginx_firewall_helper off --verynginx -i exited 0"
+  else
+    bad "disabled-Firewall-Helper VeryNginx install failed"
+    tail -n 30 smoke-verynginx.log
+  fi
+  assert_exists /opt/verynginx/on_access.lua
+  assert_run "nginx -t accepts VeryNginx without Firewall Helper" /usr/local/nginx/sbin/nginx -t
+  grep -q 'Firewall Helper disabled by explicit switch' smoke-verynginx.log \
+    && grep -q 'verified no helper artifacts' smoke-verynginx.log \
+    && ok "disabled-Firewall-Helper install reported and verified helper absence" \
+    || bad "disabled-Firewall-Helper install did not verify helper absence"
+  assert_absent /usr/local/bin/firewall-helper
+  assert_absent /etc/systemd/system/firewall-helper.service
+  assert_absent /etc/systemd/system/firewall-helper.socket
+  assert_absent /run/verynginx
+  if ./addons.sh --verynginx -u >> smoke-verynginx.log 2>&1; then
+    ok "addons.sh --verynginx -u exited 0 after disabled-helper install"
+  else
+    bad "uninstall after disabled-helper install failed"
+    tail -n 30 smoke-verynginx.log
+  fi
+  assert_run "nginx -t passes after disabled-helper uninstall" /usr/local/nginx/sbin/nginx -t
+  rm -rf /opt/verynginx_configs_bak_*
   rm -rf ./VeryNginx
 fi
 # Restore a clean options.conf backup-destination state for the idempotency run.

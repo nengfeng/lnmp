@@ -32,6 +32,11 @@ if [ -n "${VN_PREFIX:-}" ]; then
 fi
 verynginx_install_dir="${verynginx_install_dir:-/opt/verynginx}"
 
+# Firewall Helper policy: enabled by default to match upstream's reviewed
+# prompt default. Operators can disable it explicitly with
+# VERYNGINX_FIREWALL_HELPER=off or addons.sh --verynginx_firewall_helper off.
+verynginx_firewall_helper="${VERYNGINX_FIREWALL_HELPER:-${verynginx_firewall_helper:-y}}"
+
 # Overridable system integration paths/commands. Tests point these at temp
 # directories and fake binaries so uninstall never touches the host.
 verynginx_systemctl="${verynginx_systemctl:-systemctl}"
@@ -62,6 +67,17 @@ _verynginx_safe_prefix() {
     *//*|*/./*|*/../*|*/.|*/..|.) return 1 ;;
   esac
   printf '%s\n' "${dir}"
+}
+
+# Normalize the explicit Firewall Helper switch to the y/n answers expected
+# by upstream install-lnmp.sh. Reject unknown values before changing anything.
+_verynginx_normalize_firewall_helper() {
+  local value=${1,,}
+  case "${value}" in
+    y|yes|on|1|true|enabled) printf 'y\n' ;;
+    n|no|off|0|false|disabled) printf 'n\n' ;;
+    *) return 1 ;;
+  esac
 }
 
 _verynginx_nginx_conf() {
@@ -528,10 +544,11 @@ _verynginx_remove_firewall_helper() {
   fi
 }
 
-# The non-interactive answer stream in install_verynginx() is positional: the
-# first y answers the nginx.conf patch prompt, the second the Firewall Helper
-# prompt. If upstream adds, removes or renames either prompt, the answers
-# would land on the wrong question. Detect that before invoking.
+# The answer stream in install_verynginx() is positional: the first y
+# answers the nginx.conf patch prompt, the second answers the Firewall Helper
+# prompt from the explicit switch. If upstream adds, removes or renames either
+# prompt, the answers would land on the wrong question. Detect that before
+# invoking.
 _verynginx_upstream_prompts_changed() {
   local script=$1
   grep -q 'confirm "Patch nginx.conf to enable VeryNginx?"' "${script}" || return 0
@@ -640,8 +657,23 @@ _verynginx_firewall_helper_artifact_present() {
 }
 
 _verynginx_verify_firewall_helper() {
-  local rc=0
+  local mode=${1:-y} rc=0
   local socket_path="${verynginx_runtime_dir%/}/firewall-helper.sock"
+  case "${mode}" in
+    y|n) ;;
+    *)
+      echo "${CFAILURE}Unknown Firewall Helper verification mode: ${mode}${CEND}"
+      return 1
+      ;;
+  esac
+  if [ "${mode}" = n ]; then
+    if _verynginx_firewall_helper_artifact_present; then
+      echo "${CFAILURE}Firewall Helper is disabled but helper artifacts are present.${CEND}"
+      return 1
+    fi
+    echo "${CMSG}Firewall Helper disabled by explicit switch; verified no helper artifacts.${CEND}"
+    return 0
+  fi
   if ! _verynginx_firewall_helper_artifact_present; then
     echo "${CWARNING}Firewall Helper is not installed (kernel IP blocking unavailable); WAF remains active.${CEND}"
     return 0
@@ -690,7 +722,7 @@ _verynginx_reload_nginx() {
 }
 
 _verynginx_verify_install() {
-  local nginx_conf=$1 vn_dir=$2 rc=0
+  local nginx_conf=$1 vn_dir=$2 helper_mode=${3:-y} rc=0
   verynginx_is_installed || {
     echo "${CFAILURE}VeryNginx installation verification failed: prefix/runtime files missing.${CEND}"
     rc=1
@@ -701,7 +733,7 @@ _verynginx_verify_install() {
   }
   _verynginx_verify_vhost_hooks "${nginx_conf}" "${vn_dir}" || rc=1
   _verynginx_verify_lua_deps "${nginx_conf}" || rc=1
-  _verynginx_verify_firewall_helper || rc=1
+  _verynginx_verify_firewall_helper "${helper_mode}" || rc=1
   [ "${rc}" -eq 0 ] || return 1
   _verynginx_reload_nginx || return 1
   return 0
@@ -1032,6 +1064,13 @@ _verynginx_rollback_install() {
 }
 
 install_verynginx() {
+  local helper_answer
+  helper_answer=$(_verynginx_normalize_firewall_helper "${verynginx_firewall_helper}") || {
+    echo "${CFAILURE}Invalid Firewall Helper setting: ${verynginx_firewall_helper}${CEND}"
+    echo "${CWARNING}Use on/off (or y/n); Firewall Helper is enabled by default.${CEND}"
+    return 1
+  }
+
   verynginx_check_prereqs || return 1
 
   if verynginx_is_installed; then
@@ -1053,13 +1092,13 @@ install_verynginx() {
     return 1
   }
 
-  # The non-interactive answer stream is bound to the two prompts in the
-  # reviewed upstream install-lnmp.sh:
+  # The answer stream is bound to the two prompts in the reviewed upstream
+  # install-lnmp.sh:
   #   confirm "Patch nginx.conf to enable VeryNginx?"    -> y
-  #   confirm "Install Firewall Helper for kernel IP blocking?" -> y
+  #   confirm "Install Firewall Helper for kernel IP blocking?" -> helper_answer
   # setup_admin_password() is skipped because the hash is already seeded.
-  # Verify the prompts still exist before feeding y/y, so an upstream prompt
-  # change fails loudly instead of feeding answers into the wrong questions.
+  # Verify the prompts still exist before feeding the answers, so an upstream
+  # prompt change fails loudly instead of feeding answers into wrong questions.
   if _verynginx_upstream_prompts_changed "${src_dir}/install-lnmp.sh"; then
     echo "${CFAILURE}Upstream install-lnmp.sh prompts changed; refusing to feed blind answers.${CEND}"
     echo "${CWARNING}Review ${src_dir}/install-lnmp.sh and update include/verynginx.sh.${CEND}"
@@ -1116,14 +1155,14 @@ install_verynginx() {
     fi
   fi
 
-  if [ -t 0 ]; then
-    VN_PREFIX="${verynginx_install_dir}" bash "${src_dir}/install-lnmp.sh"
-    rc=$?
+  if [ "${helper_answer}" = y ]; then
+    echo "${CMSG}Firewall Helper enabled (default policy).${CEND}"
   else
-    printf 'y\ny\n' \
-      | VN_PREFIX="${verynginx_install_dir}" bash "${src_dir}/install-lnmp.sh"
-    rc=${PIPESTATUS[1]}
+    echo "${CMSG}Firewall Helper disabled by explicit switch; kernel IP blocking will be unavailable.${CEND}"
   fi
+  printf 'y\n%s\n' "${helper_answer}" \
+    | VN_PREFIX="${verynginx_install_dir}" bash "${src_dir}/install-lnmp.sh"
+  rc=${PIPESTATUS[1]}
   if [ "${rc}" -ne 0 ]; then
     echo "${CFAILURE}VeryNginx install-lnmp.sh failed (exit ${rc}).${CEND}"
     rollback_rc=0
@@ -1155,7 +1194,7 @@ install_verynginx() {
     echo "${CWARNING}nginx.conf backup: ${backup}${CEND}"
     return 1
   fi
-  if ! _verynginx_verify_install "${nginx_conf}" "${verynginx_install_dir}"; then
+  if ! _verynginx_verify_install "${nginx_conf}" "${verynginx_install_dir}" "${helper_answer}"; then
     echo "${CFAILURE}VeryNginx post-install functional verification failed.${CEND}"
     echo "${CWARNING}Check ${nginx_conf} for lua_shared_dict / *_by_lua_file injections,${CEND}"
     echo "${CWARNING}lua-resty dependencies, reload status and Firewall Helper units/socket.${CEND}"

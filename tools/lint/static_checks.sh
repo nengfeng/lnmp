@@ -864,6 +864,38 @@ grep -q 'VERYNGINX_TEST_UPSTREAM' tools/test_verynginx.sh \
   echo "  tests do not cover the real pinned upstream contract/integration"
   vn_ok=0
 }
+grep -q 'verynginx_firewall_helper="${VERYNGINX_FIREWALL_HELPER:-${verynginx_firewall_helper:-y}}"' include/verynginx.sh \
+  && grep -q '^_verynginx_normalize_firewall_helper()' include/verynginx.sh || {
+  echo "  Firewall Helper switch is missing or no longer defaults to enabled"
+  vn_ok=0
+}
+printf '%s\n' "$vn_install_body" | grep -q '_verynginx_normalize_firewall_helper' \
+  && printf '%s\n' "$vn_install_body" | grep -qF "printf 'y\n%s\n' \"\${helper_answer}\"" \
+  && ! printf '%s\n' "$vn_install_body" | grep -qF "printf 'y\ny\n'" \
+  && ! printf '%s\n' "$vn_install_body" | grep -q 'if \[ -t 0 \]' || {
+  echo "  install_verynginx does not feed the explicit Firewall Helper answer to upstream"
+  vn_ok=0
+}
+vf_body=$(sed -n '/^_verynginx_verify_firewall_helper()/,/^}/p' include/verynginx.sh)
+printf '%s\n' "$vf_body" | grep -q 'Firewall Helper is disabled but helper artifacts are present' \
+  && printf '%s\n' "$vn_verify_install_body" | grep -q '_verynginx_verify_firewall_helper "${helper_mode}"' || {
+  echo "  post-install verification does not enforce disabled helper absence"
+  vn_ok=0
+}
+grep -q -- '--verynginx_firewall_helper' addons.sh \
+  && grep -q 'verynginx_firewall_helper=$2' addons.sh \
+  && grep -q -- '--verynginx_firewall_helper' README.md \
+  && grep -q 'VERYNGINX_FIREWALL_HELPER' README.md || {
+  echo "  addons.sh/README do not expose the explicit Firewall Helper switch"
+  vn_ok=0
+}
+grep -q 'VN_TEST_SKIP_HELPER' tools/test_verynginx.sh \
+  && grep -q 'firewall_helper=off' tools/test_verynginx.sh \
+  && grep -q '_verynginx_verify_firewall_helper n' tools/test_verynginx.sh \
+  && grep -q 'verynginx_firewall_helper off' tools/container/smoke.sh || {
+  echo "  tests do not cover the explicit Firewall Helper switch"
+  vn_ok=0
+}
 _vn_pin=$(sed -n 's/^verynginx_commit=//p' options.conf | tail -1)
 if [[ ! "${_vn_pin}" =~ ^[0-9a-f]{40}$ ]]; then
   echo "  options.conf does not pin a full 40-hex VeryNginx commit"

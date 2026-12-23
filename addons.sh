@@ -52,6 +52,9 @@ Show_Help() {
   --fail2ban                  Fail2ban
   --verynginx                 VeryNginx (WAF)
   --verynginx_prefix <dir>    Install prefix (default ${verynginx_install_dir})
+  --verynginx_firewall_helper <on|off>
+                              Install Firewall Helper (default on;
+                              env VERYNGINX_FIREWALL_HELPER)
   "
 }
 
@@ -85,6 +88,15 @@ while [ $# -gt 0 ]; do
         exit 1
       fi
       verynginx_install_dir=$2
+      shift 2
+      ;;
+    --verynginx_firewall_helper)
+      if [ -z "${2:-}" ]; then
+        echo "${CWARNING}ERROR: --verynginx_firewall_helper requires on|off${CEND}"
+        Show_Help
+        exit 1
+      fi
+      verynginx_firewall_helper=$2
       shift 2
       ;;
     --)

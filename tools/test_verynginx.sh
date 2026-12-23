@@ -79,7 +79,31 @@ EOF
 chmod +x "$web_install_dir/sbin/nginx"
 
 # shellcheck disable=SC1091
+unset VERYNGINX_FIREWALL_HELPER
 . "$ROOT/include/verynginx.sh"
+
+echo "== Firewall Helper explicit switch =="
+[ "${verynginx_firewall_helper}" = y ] \
+  && ok "Firewall Helper defaults to enabled" \
+  || ko "Firewall Helper default setting is [${verynginx_firewall_helper}]"
+_switch_ok=y
+for _switch_value in y yes on 1 true enabled Y ON; do
+  [ "$(_verynginx_normalize_firewall_helper "${_switch_value}")" = y ] || _switch_ok=n
+done
+for _switch_value in n no off 0 false disabled N OFF; do
+  [ "$(_verynginx_normalize_firewall_helper "${_switch_value}")" = n ] || _switch_ok=n
+done
+[ "${_switch_ok}" = y ] \
+  && ok "Firewall Helper switch normalizes enable/disable values to y/n" \
+  || ko "Firewall Helper switch normalization is wrong"
+if ( verynginx_firewall_helper=bogus; install_verynginx ) >"$work/install-bad-switch.out" 2>&1; then
+  ko "install_verynginx accepted an invalid Firewall Helper switch"
+else
+  ok "install_verynginx rejects an invalid Firewall Helper switch before changes"
+fi
+grep -q 'Invalid Firewall Helper setting' "$work/install-bad-switch.out" \
+  && ok "invalid Firewall Helper switch reports a clear error" \
+  || ko "invalid Firewall Helper switch error message is missing"
 
 echo "== install detection =="
 if verynginx_is_installed; then
@@ -965,6 +989,11 @@ chmod +x "$verynginx_helper_bin"
 _verynginx_verify_firewall_helper >/dev/null 2>&1 \
   && ok "post-install helper check accepts complete binary/unit/symlink/socket state" \
   || ko "post-install helper check rejected a complete helper install"
+if _verynginx_verify_firewall_helper n >/dev/null 2>&1; then
+  ko "disabled helper policy accepted leftover helper artifacts"
+else
+  ok "disabled helper policy rejects leftover helper artifacts"
+fi
 rm -f "$verynginx_runtime_dir/firewall-helper.sock"
 : > "$verynginx_runtime_dir/firewall-helper.sock"
 if _verynginx_verify_firewall_helper >/dev/null 2>&1; then
@@ -987,6 +1016,9 @@ rm -rf "$verynginx_runtime_dir"
 _verynginx_verify_firewall_helper >/dev/null 2>&1 \
   && ok "post-install helper check accepts an intentionally skipped helper" \
   || ko "post-install helper check failed when helper was not installed"
+_verynginx_verify_firewall_helper n >/dev/null 2>&1 \
+  && ok "disabled helper policy accepts an absent helper" \
+  || ko "disabled helper policy rejected an absent helper"
 
 : > "$RELOAD_LOG"
 _verynginx_reload_nginx >/dev/null 2>&1 && grep -qx 'nginx' "$RELOAD_LOG" \
@@ -1014,7 +1046,9 @@ cat > "$work/fake-src/install-lnmp.sh" <<EOF
 #!/bin/bash
 # confirm "Patch nginx.conf to enable VeryNginx?" DO_PATCH "y"
 # confirm "Install Firewall Helper for kernel IP blocking?" DO_HELPER "y"
-cat >/dev/null || true
+IFS= read -r answer_patch || true
+IFS= read -r answer_helper || true
+printf '%s\n%s\n' "\${answer_patch:-}" "\${answer_helper:-}" > "${work}/install-answers.log"
 vn_prefix="\${VN_PREFIX:?}"
 mkdir -p "\${vn_prefix}"
 touch "\${vn_prefix}/on_access.lua" \
@@ -1037,17 +1071,19 @@ server {
     log_by_lua_file \${vn_prefix}/on_log.lua;
 }
 CONF
-mkdir -p "${verynginx_runtime_dir}"
-python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.close()' \
-  "${verynginx_runtime_dir}/firewall-helper.sock"
-: > "${verynginx_systemd_dir}/firewall-helper.service"
-: > "${verynginx_systemd_dir}/firewall-helper.socket"
-ln -sf "${verynginx_systemd_dir}/firewall-helper.service" \
-  "${verynginx_systemd_dir}/multi-user.target.wants/firewall-helper.service"
-ln -sf "${verynginx_systemd_dir}/firewall-helper.socket" \
-  "${verynginx_systemd_dir}/sockets.target.wants/firewall-helper.socket"
-printf '#!/bin/bash\n' > "${verynginx_helper_bin}"
-chmod +x "${verynginx_helper_bin}"
+if [ "\${VN_TEST_SKIP_HELPER:-n}" != "y" ]; then
+  mkdir -p "${verynginx_runtime_dir}"
+  python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.close()' \
+    "${verynginx_runtime_dir}/firewall-helper.sock"
+  : > "${verynginx_systemd_dir}/firewall-helper.service"
+  : > "${verynginx_systemd_dir}/firewall-helper.socket"
+  ln -sf "${verynginx_systemd_dir}/firewall-helper.service" \
+    "${verynginx_systemd_dir}/multi-user.target.wants/firewall-helper.service"
+  ln -sf "${verynginx_systemd_dir}/firewall-helper.socket" \
+    "${verynginx_systemd_dir}/sockets.target.wants/firewall-helper.socket"
+  printf '#!/bin/bash\n' > "${verynginx_helper_bin}"
+  chmod +x "${verynginx_helper_bin}"
+fi
 exit 0
 EOF
 chmod +x "$work/fake-src/install-lnmp.sh"
@@ -1067,6 +1103,72 @@ grep -qx 'nginx' "$RELOAD_LOG" \
   && ! grep -q 'Vhosts created before this install' "$work/install-ok.out" \
   && ok "successful install reloads nginx, removes the snapshot and prints current vhost guidance" \
   || ko "successful install skipped reload/snapshot cleanup or kept outdated vhost guidance"
+printf 'y\ny\n' > "$work/answers-default"
+cmp -s "$work/answers-default" "$work/install-answers.log" \
+  && grep -q 'Firewall Helper enabled (default policy)' "$work/install-ok.out" \
+  && ok "default install feeds y/y to upstream and reports the default helper policy" \
+  || ko "default install did not feed y/y or report helper policy"
+
+echo "== explicit switch disables Firewall Helper and verifies no artifacts =="
+rm -rf "$work/vn-install-ok"
+rm -f "$verynginx_systemd_dir/firewall-helper.service" \
+  "$verynginx_systemd_dir/firewall-helper.socket" \
+  "$verynginx_systemd_dir/multi-user.target.wants/firewall-helper.service" \
+  "$verynginx_systemd_dir/sockets.target.wants/firewall-helper.socket" \
+  "$verynginx_helper_bin"
+rm -rf "$verynginx_runtime_dir"
+cp "$work/nginx.before" "${web_install_dir}/conf/nginx.conf"
+cp "$work/vhost.before" "${web_install_dir}/conf/vhost/example.com.conf"
+verynginx_install_dir="$work/vn-install-no-helper"
+: > "$RELOAD_LOG"
+: > "$work/install-answers.log"
+if ( export VN_TEST_SKIP_HELPER=y; verynginx_firewall_helper=off; \
+  install_verynginx ) > "$work/install-no-helper.out" 2>&1; then
+  ok "install_verynginx succeeds with Firewall Helper explicitly disabled"
+else
+  ko "install_verynginx failed when Firewall Helper was explicitly disabled"
+fi
+printf 'y\nn\n' > "$work/answers-no-helper"
+cmp -s "$work/answers-no-helper" "$work/install-answers.log" \
+  && grep -q 'Firewall Helper disabled by explicit switch' "$work/install-no-helper.out" \
+  && grep -q 'verified no helper artifacts' "$work/install-no-helper.out" \
+  && ok "disabled helper install feeds y/n to upstream and reports the explicit switch" \
+  || ko "disabled helper install did not feed y/n or verify helper absence"
+[ ! -e "$verynginx_systemd_dir/firewall-helper.service" ] \
+  && [ ! -e "$verynginx_systemd_dir/firewall-helper.socket" ] \
+  && [ ! -e "$verynginx_systemd_dir/multi-user.target.wants/firewall-helper.service" ] \
+  && [ ! -e "$verynginx_systemd_dir/sockets.target.wants/firewall-helper.socket" ] \
+  && [ ! -e "$verynginx_helper_bin" ] && [ ! -e "$verynginx_runtime_dir" ] \
+  && grep -qx 'nginx' "$RELOAD_LOG" \
+  && ok "disabled helper install leaves no helper artifacts and still reloads nginx" \
+  || ko "disabled helper install left helper artifacts or skipped reload"
+
+echo "== disabled helper policy rolls back unexpected helper artifacts =="
+rm -rf "$verynginx_install_dir"
+cp "$work/nginx.before" "${web_install_dir}/conf/nginx.conf"
+cp "$work/vhost.before" "${web_install_dir}/conf/vhost/example.com.conf"
+rm -f "$verynginx_systemd_dir/firewall-helper.service" \
+  "$verynginx_systemd_dir/firewall-helper.socket" \
+  "$verynginx_systemd_dir/multi-user.target.wants/firewall-helper.service" \
+  "$verynginx_systemd_dir/sockets.target.wants/firewall-helper.socket" \
+  "$verynginx_helper_bin"
+rm -rf "$verynginx_runtime_dir"
+verynginx_install_dir="$work/vn-install-no-helper-mismatch"
+: > "$RELOAD_LOG"
+if ( verynginx_firewall_helper=off; install_verynginx ) \
+  > "$work/install-no-helper-mismatch.out" 2>&1; then
+  ko "disabled helper install succeeded despite unexpected helper artifacts"
+else
+  ok "disabled helper policy fails when upstream still creates helper artifacts"
+fi
+cmp -s "$work/nginx.before" "${web_install_dir}/conf/nginx.conf" \
+  && [ ! -e "$verynginx_install_dir" ] \
+  && [ ! -e "$verynginx_systemd_dir/firewall-helper.service" ] \
+  && [ ! -e "$verynginx_helper_bin" ] && [ ! -e "$verynginx_runtime_dir" ] \
+  && ! grep -qx 'nginx' "$RELOAD_LOG" \
+  && ok "helper policy mismatch rolls back configs, prefix and helper without reload" \
+  || ko "helper policy mismatch rollback was incomplete"
+rm -rf "$work/vn-install-no-helper-mismatch"
 
 echo "== post-install failure rolls back configs and helper =="
 cp "$work/nginx.before" "${web_install_dir}/conf/nginx.conf"

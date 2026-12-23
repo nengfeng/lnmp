@@ -458,7 +458,9 @@ systemctl {start|stop|restart} redis-server
 
 # 附加组件
 ./addons.sh                   # Composer / Fail2ban / WAF
-./addons.sh --verynginx -i    # 安装 VeryNginx（需先装 Nginx + Lua）
+./addons.sh --verynginx -i    # 安装 VeryNginx（需先装 Nginx + Lua；默认启用 Firewall Helper）
+./addons.sh --verynginx_firewall_helper off --verynginx -i   # 显式禁用内核 IP 封禁 Helper
+VERYNGINX_FIREWALL_HELPER=off ./addons.sh --verynginx -i     # 同上（环境变量）
 ./addons.sh --verynginx -u    # 卸载 VeryNginx（保留 WAF 规则备份）
 ```
 
