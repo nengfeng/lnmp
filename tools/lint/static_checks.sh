@@ -846,6 +846,24 @@ for _vn_web in Nginx Tengine OpenResty; do
     vn_ok=0
   fi
 done
+vp_body=$(sed -n '/^_verynginx_upstream_prompts_changed()/,/^}/p' include/verynginx.sh)
+printf '%s\n' "$vp_body" | grep -q 'Patch nginx.conf to enable VeryNginx?' \
+  && printf '%s\n' "$vp_body" | grep -q 'Install Firewall Helper for kernel IP blocking?' || {
+  echo "  upstream prompt guard no longer pins both reviewed prompts"
+  vn_ok=0
+}
+grep -q 'nginx -t failed after VeryNginx install' include/verynginx.sh \
+  && [ "$(grep -c '_verynginx_rollback_install "${nginx_conf}" "${backup}" "${snapshot_dir}"' include/verynginx.sh)" -ge 3 ] \
+  && grep -q 'Rollback snapshot kept at' include/verynginx.sh || {
+  echo "  install_verynginx does not roll back every post-mutation failure path"
+  vn_ok=0
+}
+grep -q 'VERYNGINX_TEST_UPSTREAM' tools/test_verynginx.sh \
+  && grep -q 'addons.sh --verynginx -i' tools/container/smoke.sh \
+  && grep -q 'VeryNginx real upstream' tools/container/smoke.sh || {
+  echo "  tests do not cover the real pinned upstream contract/integration"
+  vn_ok=0
+}
 _vn_pin=$(sed -n 's/^verynginx_commit=//p' options.conf | tail -1)
 if [[ ! "${_vn_pin}" =~ ^[0-9a-f]{40}$ ]]; then
   echo "  options.conf does not pin a full 40-hex VeryNginx commit"

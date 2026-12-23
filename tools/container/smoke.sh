@@ -368,6 +368,98 @@ else
 fi
 assert_absent /usr/local/bin/composer
 
+# --------------------------------------------- 2f/4 VeryNginx real upstream
+# Exercises addons.sh against the pinned real VeryNginx checkout (not a
+# fixture): install, verify WAF hooks + dashboard + vhost/TLS inheritance,
+# health check, config backup, and uninstall without leftovers or config loss.
+stage "2f/4 addons: VeryNginx real upstream install -> verify -> uninstall"
+VN_PIN=$(sed -n 's/^verynginx_commit=//p' options.conf | tail -n 1)
+if [ -z "${VN_PIN}" ] || ! git clone --no-checkout https://github.com/nengfeng/VeryNginx.git ./VeryNginx > smoke-verynginx.log 2>&1 \
+   || ! git -C ./VeryNginx fetch --depth 1 origin "${VN_PIN}" >> smoke-verynginx.log 2>&1 \
+   || ! git -C ./VeryNginx checkout --detach "${VN_PIN}" >> smoke-verynginx.log 2>&1; then
+  bad "could not clone pinned VeryNginx commit ${VN_PIN:-<empty>}"
+  tail -n 20 smoke-verynginx.log
+else
+  ok "cloned pinned VeryNginx commit ${VN_PIN}"
+  if VN_ADMIN_PASSWORD='SmokeVn2026' ./addons.sh --verynginx -i >> smoke-verynginx.log 2>&1; then
+    ok "addons.sh --verynginx -i exited 0"
+  else
+    bad "addons.sh --verynginx -i failed"
+    tail -n 30 smoke-verynginx.log
+  fi
+  assert_exists /opt/verynginx/on_access.lua
+  assert_exists /opt/verynginx/configs/config.json
+  assert_run "nginx -t accepts VeryNginx injection" /usr/local/nginx/sbin/nginx -t
+  grep -q 'lua_shared_dict vn_config' /usr/local/nginx/conf/nginx.conf \
+    && grep -q 'rewrite_by_lua_file /opt/verynginx/on_rewrite.lua;' /usr/local/nginx/conf/nginx.conf \
+    && grep -q 'access_by_lua_file /opt/verynginx/on_access.lua;' /usr/local/nginx/conf/nginx.conf \
+    && grep -q 'log_by_lua_file /opt/verynginx/on_log.lua;' /usr/local/nginx/conf/nginx.conf \
+    && ok "nginx.conf carries VeryNginx shared dict and server hooks" \
+    || bad "nginx.conf is missing VeryNginx injection"
+  assert_run "VeryNginx dashboard static asset is served" curl -sf --max-time 10 -o /dev/null http://127.0.0.1/verynginx/static/style.css
+  if [ -x /usr/local/bin/firewall-helper ]; then
+    assert_exists /etc/systemd/system/firewall-helper.service
+    assert_exists /etc/systemd/system/firewall-helper.socket
+    systemctl is-active --quiet firewall-helper.socket \
+      && ok "firewall-helper.socket is active" || bad "firewall-helper.socket is inactive"
+  else
+    ok "firewall-helper was not installed (Go/nftables unavailable in smoke image)"
+  fi
+  ./health_check.sh > smoke-health.log 2>&1 || true
+  grep -q 'VeryNginx nginx.conf injection: active' smoke-health.log \
+    && grep -q 'VeryNginx vhost hooks: present' smoke-health.log \
+    && grep -q 'VeryNginx Lua dependencies' smoke-health.log \
+    && ok "health_check reports healthy VeryNginx injection, hooks and Lua dependencies" \
+    || bad "health_check did not report healthy VeryNginx state"
+  if ./backup.sh > smoke-verynginx-backup.log 2>&1 \
+     && compgen -G "${backup_dir}/verynginx/*/configs/config.json" >/dev/null; then
+    ok "backup.sh snapshots VeryNginx configs and rules"
+  else
+    bad "backup.sh did not snapshot VeryNginx configs"
+    tail -n 20 smoke-verynginx-backup.log
+  fi
+  rm -rf "${backup_dir}/verynginx"
+  if expect tools/container/vhost_smoke.exp add smoke-vn.test > smoke-vhost-vn.log 2>&1; then
+    ok "vhost.sh --add after VeryNginx install exited 0"
+  else
+    bad "vhost.sh --add after VeryNginx install failed"
+    tail -n 25 smoke-vhost-vn.log
+  fi
+  grep -q 'access_by_lua_file /opt/verynginx/on_access.lua;' /usr/local/nginx/conf/vhost/smoke-vn.test.conf \
+    && grep -qF 'include /opt/verynginx/nginx_conf/tls-fingerprint.conf;' /usr/local/nginx/conf/vhost/smoke-vn.test.conf \
+    && ok "new SSL vhost inherits VeryNginx WAF hooks and TLS fingerprint include" \
+    || bad "new SSL vhost is missing VeryNginx hooks/TLS fingerprint include"
+  if expect tools/container/vhost_smoke.exp delete smoke-vn.test > smoke-vhost-vn-del.log 2>&1; then
+    ok "vhost.sh --delete after VeryNginx install exited 0"
+  else
+    bad "vhost.sh --delete after VeryNginx install failed"
+  fi
+  if ./addons.sh --verynginx -u >> smoke-verynginx.log 2>&1; then
+    ok "addons.sh --verynginx -u exited 0"
+  else
+    bad "addons.sh --verynginx -u failed"
+    tail -n 30 smoke-verynginx.log
+  fi
+  assert_run "nginx -t passes after VeryNginx uninstall" /usr/local/nginx/sbin/nginx -t
+  assert_absent /opt/verynginx
+  assert_absent /usr/local/bin/firewall-helper
+  assert_absent /etc/systemd/system/firewall-helper.service
+  assert_absent /etc/systemd/system/firewall-helper.socket
+  ! grep -q 'verynginx' /usr/local/nginx/conf/nginx.conf \
+    && ok "nginx.conf has no VeryNginx residue after uninstall" \
+    || bad "nginx.conf still mentions verynginx after uninstall"
+  compgen -G '/opt/verynginx_configs_bak_*' >/dev/null \
+    && ok "uninstall preserved VeryNginx configs in a sibling backup" \
+    || bad "uninstall did not preserve VeryNginx configs"
+  rm -rf /opt/verynginx_configs_bak_*
+  rm -rf ./VeryNginx
+fi
+# Restore a clean options.conf backup-destination state for the idempotency run.
+sed -i 's@^backup_destination=.*@backup_destination=@' options.conf
+sed -i 's@^backup_content=.*@backup_content=@' options.conf
+sed -i 's@^db_name=.*@db_name=@' options.conf
+sed -i 's@^website_name=.*@website_name=@' options.conf
+
 # ------------------------------------------------------- 3/4 idempotent re-run
 stage "3/4 idempotency: re-run the exact same command"
 "${INSTALL_CMD[@]}" 2>&1 | tee smoke-rerun.log

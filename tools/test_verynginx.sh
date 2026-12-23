@@ -481,6 +481,64 @@ echo "$fallback_hooks" | grep -q 'location @vn_proxy' \
   && ok "vhost hooks fallback includes proxy vars, @vn_proxy and dashboard locations" \
   || ko "vhost hooks fallback is incomplete"
 
+echo "== real pinned upstream contract =="
+_upstream=""
+for _cand in "${VERYNGINX_TEST_UPSTREAM:-}" /opt/p/VeryNginx /opt/VeryNginx /root/VeryNginx "$ROOT/VeryNginx"; do
+  [ -n "$_cand" ] || continue
+  if [ -f "$_cand/install-lnmp.sh" ] && [ -d "$_cand/.git" ]; then
+    _upstream="$_cand"
+    break
+  fi
+done
+if [ -z "$_upstream" ]; then
+  echo "  [SKIP] pinned VeryNginx checkout not available (set VERYNGINX_TEST_UPSTREAM)"
+elif [ "$(git -C "$_upstream" rev-parse HEAD 2>/dev/null)" != "$verynginx_default_commit" ]; then
+  echo "  [SKIP] $_upstream is not at pinned commit $verynginx_default_commit"
+else
+  bash -n "$_upstream/install-lnmp.sh" \
+    && ! _verynginx_upstream_prompts_changed "$_upstream/install-lnmp.sh" \
+    && ok "real pinned upstream installer parses and keeps the reviewed prompts" \
+    || ko "real pinned upstream installer prompt contract drifted"
+  _real_vn="$work/real-upstream-prefix"
+  rm -rf "$_real_vn"
+  mkdir -p "$_real_vn"
+  cp -a "$_upstream/verynginx/." "$_real_vn/"
+  _real_hooks=$(verynginx_vhost_hooks "$_real_vn")
+  printf '%s\n' "$_real_hooks" | grep -qF "rewrite_by_lua_file ${_real_vn}/on_rewrite.lua;" \
+    && printf '%s\n' "$_real_hooks" | grep -qF "access_by_lua_file ${_real_vn}/on_access.lua;" \
+    && printf '%s\n' "$_real_hooks" | grep -qF "log_by_lua_file ${_real_vn}/on_log.lua;" \
+    && printf '%s\n' "$_real_hooks" | grep -qF 'location @vn_proxy' \
+    && printf '%s\n' "$_real_hooks" | grep -qF 'location /verynginx/static/' \
+    && ! printf '%s\n' "$_real_hooks" | grep -qF 'try_files $uri $uri/ /index.html;' \
+    && ok "vhost hooks render the real pinned in_server_block.conf without its location / fallback" \
+    || ko "vhost hooks rendering of the real upstream template is wrong"
+  _real_tls=$(verynginx_tls_fingerprint_include "$_real_vn")
+  [ "$_real_tls" = "include ${_real_vn}/nginx_conf/tls-fingerprint.conf;" ] \
+    && ok "real pinned upstream ships the TLS fingerprint snippet used by SSL vhosts" \
+    || ko "real pinned upstream TLS fingerprint helper output is [$real_tls]"
+  cp "$_upstream/verynginx/configs/config.default.json" "$work/real-config.json"
+  VN_ADMIN_PASSWORD='real-config-test' VN_CONFIG="$work/real-config.json" VN_USER='verynginx' \
+    python3 "$verynginx_tool_py" seed-admin >/dev/null
+  if python3 - "$work/real-config.json" <<'PY'
+import json
+import sys
+
+config = json.load(open(sys.argv[1], encoding='utf-8'))
+admin = config['admin'][0]
+assert config.get('version') == '2.0'
+assert admin['user'] == 'verynginx'
+assert admin['enable'] is True
+assert admin['password'] is None
+assert admin['password_hash'].startswith('p1$600000$')
+assert len(config['security'].get('session_secret', '')) == 64
+PY
+  then
+    ok "seed-admin upgrades the real pinned config.default.json with PBKDF2 and session secret"
+  else
+    ko "seed-admin did not preserve/upgrade the real upstream config template"
+  fi
+fi
+
 echo "== pinned upstream source resolution =="
 grep -q "^verynginx_commit=${verynginx_default_commit}$" "$ROOT/options.conf" \
   && ok "repo options.conf pins the reviewed VeryNginx commit" \
@@ -1037,6 +1095,89 @@ cmp -s "$work/nginx.before" "${web_install_dir}/conf/nginx.conf" \
   && ! grep -qx 'nginx' "$RELOAD_LOG" \
   && ok "post-install verification failure restores configs/helper and skips reload" \
   || ko "post-install verification failure rollback was incomplete"
+
+echo "== nginx -t failure rolls back upstream changes and keeps the snapshot =="
+cp "$work/nginx.before" "${web_install_dir}/conf/nginx.conf"
+cp "$work/vhost.before" "${web_install_dir}/conf/vhost/example.com.conf"
+rm -f "$verynginx_systemd_dir/firewall-helper.service" \
+  "$verynginx_systemd_dir/firewall-helper.socket" \
+  "$verynginx_systemd_dir/multi-user.target.wants/firewall-helper.service" \
+  "$verynginx_systemd_dir/sockets.target.wants/firewall-helper.socket" \
+  "$verynginx_helper_bin"
+rm -rf "$verynginx_runtime_dir"
+find "${web_install_dir}/conf" -maxdepth 1 -name 'nginx.conf.lnmp-pre-verynginx.*.files' -exec rm -rf {} +
+cp "${web_install_dir}/sbin/nginx" "$work/nginx.bin.orig"
+cat > "${web_install_dir}/sbin/nginx" <<'EOF'
+#!/bin/bash
+if [ "$1" = "-V" ]; then
+  echo "configure arguments: --add-module=../lua-nginx-module-0.10.32" >&2
+fi
+if [ "$1" = "-t" ]; then
+  echo "injected nginx -t failure" >&2
+  exit 1
+fi
+exit 0
+EOF
+chmod +x "${web_install_dir}/sbin/nginx"
+verynginx_install_dir="$work/vn-install-nginx-t-fail"
+verynginx_lua_roots="$lua_root"
+: > "$RELOAD_LOG"
+if install_verynginx > "$work/install-nginx-t-fail.out" 2>&1; then
+  ko "install_verynginx succeeded despite nginx -t failure"
+else
+  ok "nginx -t failure after upstream install fails the install"
+fi
+cmp -s "$work/nginx.before" "${web_install_dir}/conf/nginx.conf" \
+  && cmp -s "$work/vhost.before" "${web_install_dir}/conf/vhost/example.com.conf" \
+  && [ ! -e "$verynginx_install_dir" ] \
+  && [ ! -e "$verynginx_systemd_dir/firewall-helper.service" ] \
+  && [ ! -e "$verynginx_helper_bin" ] \
+  && [ ! -e "$verynginx_runtime_dir" ] \
+  && ! grep -qx 'nginx' "$RELOAD_LOG" \
+  && ok "nginx -t failure restores configs/helper and never reloads nginx" \
+  || ko "nginx -t failure rollback was incomplete"
+grep -q 'Rollback snapshot kept' "$work/install-nginx-t-fail.out" \
+  && find "${web_install_dir}/conf" -maxdepth 1 -name 'nginx.conf.lnmp-pre-verynginx.*.files' | grep -q . \
+  && ok "failed rollback validation keeps the transaction snapshot for manual recovery" \
+  || ko "failed rollback validation did not keep its recovery snapshot"
+cp "$work/nginx.bin.orig" "${web_install_dir}/sbin/nginx"
+chmod +x "${web_install_dir}/sbin/nginx"
+
+echo "== snapshot failure aborts before touching config or helper =="
+find "${web_install_dir}/conf" -maxdepth 1 -name 'nginx.conf.lnmp-pre-verynginx.*.files' -exec rm -rf {} +
+cp "$work/nginx.before" "${web_install_dir}/conf/nginx.conf"
+cp "$work/vhost.before" "${web_install_dir}/conf/vhost/example.com.conf"
+rm -f "$verynginx_systemd_dir/firewall-helper.service" \
+  "$verynginx_systemd_dir/firewall-helper.socket" \
+  "$verynginx_systemd_dir/multi-user.target.wants/firewall-helper.service" \
+  "$verynginx_systemd_dir/sockets.target.wants/firewall-helper.socket" \
+  "$verynginx_helper_bin"
+rm -rf "$verynginx_runtime_dir"
+mkdir -p "$work/failcp-bin"
+cat > "$work/failcp-bin/cp" <<'EOF'
+#!/bin/bash
+last=""
+for arg in "$@"; do last="$arg"; done
+case "$last" in
+  */files/1) echo "injected snapshot copy failure" >&2; exit 1 ;;
+esac
+exec /bin/cp "$@"
+EOF
+chmod +x "$work/failcp-bin/cp"
+verynginx_install_dir="$work/vn-install-snapshot-fail"
+if ( PATH="$work/failcp-bin:$PATH" install_verynginx ) > "$work/install-snap-fail.out" 2>&1; then
+  ko "install_verynginx succeeded despite snapshot copy failure"
+else
+  ok "snapshot copy failure aborts the install"
+fi
+cmp -s "$work/nginx.before" "${web_install_dir}/conf/nginx.conf" \
+  && cmp -s "$work/vhost.before" "${web_install_dir}/conf/vhost/example.com.conf" \
+  && [ ! -e "$verynginx_install_dir" ] \
+  && [ ! -e "$verynginx_systemd_dir/firewall-helper.service" ] \
+  && [ ! -e "$verynginx_helper_bin" ] \
+  && ! find "${web_install_dir}/conf" -maxdepth 1 -name 'nginx.conf.lnmp-pre-verynginx.*.files' | grep -q . \
+  && ok "snapshot failure leaves nginx config, vhosts and helper untouched" \
+  || ko "snapshot failure changed configuration or left a snapshot"
 
 rm -rf "$work/vn-install-ok"
 rm -rf "$verynginx_install_dir"
