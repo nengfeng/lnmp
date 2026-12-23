@@ -17,7 +17,7 @@ verynginx_src_dir="${VERYNGINX_SRC_DIR:-}"
 # options.conf supplies the reviewed pin. VERYNGINX_COMMIT is an explicit
 # operator override for testing/pre-release validation and must still be a
 # full 40-hex commit that every source path is checked against.
-verynginx_default_commit="2000289cba385226bde2ea9c3c91c17c5918c5ff"
+verynginx_default_commit="dc17b7c9bcb04ed0d1b7a3a575cb0477d63168aa"
 if [ -n "${VERYNGINX_COMMIT:-}" ]; then
   verynginx_commit="${VERYNGINX_COMMIT}"
 elif [ -z "${verynginx_commit:-}" ]; then
