@@ -762,6 +762,29 @@ grep -q 'nginx -t failed after rollback' include/verynginx.sh || {
   echo "  install rollback does not revalidate nginx with nginx -t"
   vn_ok=0
 }
+for _vn_verify in _verynginx_verify_vhost_hooks _verynginx_verify_lua_deps \
+  _verynginx_verify_firewall_helper _verynginx_verify_install _verynginx_reload_nginx; do
+  grep -q "^${_vn_verify}()" include/verynginx.sh || {
+    echo "  include/verynginx.sh is missing post-install verifier ${_vn_verify}"
+    vn_ok=0
+  }
+done
+vn_verify_install_body=$(sed -n '/^_verynginx_verify_install()/,/^}/p' include/verynginx.sh)
+printf '%s\n' "$vn_verify_install_body" | grep -q '_verynginx_verify_vhost_hooks' \
+  && printf '%s\n' "$vn_verify_install_body" | grep -q '_verynginx_verify_lua_deps' \
+  && printf '%s\n' "$vn_verify_install_body" | grep -q '_verynginx_verify_firewall_helper' \
+  && printf '%s\n' "$vn_verify_install_body" | grep -q '_verynginx_reload_nginx' || {
+  echo "  _verynginx_verify_install does not run hooks/Lua/helper/reload checks"
+  vn_ok=0
+}
+grep -q 'verify_install "${nginx_conf}"' include/verynginx.sh || {
+  echo "  install_verynginx does not call post-install functional verification"
+  vn_ok=0
+}
+if grep -q 'Vhosts created before this install are not patched automatically' include/verynginx.sh; then
+  echo "  install summary still claims existing vhosts are never patched"
+  vn_ok=0
+fi
 _vn_pin=$(sed -n 's/^verynginx_commit=//p' options.conf | tail -1)
 if [[ ! "${_vn_pin}" =~ ^[0-9a-f]{40}$ ]]; then
   echo "  options.conf does not pin a full 40-hex VeryNginx commit"

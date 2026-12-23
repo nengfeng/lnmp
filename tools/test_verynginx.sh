@@ -834,6 +834,212 @@ _verynginx_rollback_install "${web_install_dir}/conf/nginx.conf" \
   || ko "rollback did not restore pre-existing helper state"
 rm -f "${verynginx_systemd_dir}/firewall-helper.service"
 
+echo "== post-install functional verification =="
+cat > "$work/verify.conf" <<EOF
+http {
+    lua_shared_dict vn_config 2m;
+    server {
+        listen 80;
+        rewrite_by_lua_file ${verynginx_install_dir}/on_rewrite.lua;
+        access_by_lua_file "${verynginx_install_dir}/on_access.lua";
+        log_by_lua_file ${verynginx_install_dir}/on_log.lua;
+    }
+}
+EOF
+_verynginx_verify_vhost_hooks "$work/verify.conf" "$verynginx_install_dir" >/dev/null 2>&1 \
+  && ok "post-install hook check accepts complete VeryNginx hooks" \
+  || ko "post-install hook check rejected valid hooks"
+cat > "$work/verify-missing.conf" <<EOF
+http {
+    lua_shared_dict vn_config 2m;
+    server {
+        listen 80;
+        access_by_lua_file ${verynginx_install_dir}/on_access.lua;
+    }
+}
+EOF
+if _verynginx_verify_vhost_hooks "$work/verify-missing.conf" "$verynginx_install_dir" >/dev/null 2>&1; then
+  ko "post-install hook check accepted missing rewrite/log hooks"
+else
+  ok "post-install hook check rejects missing vhost hooks"
+fi
+
+lua_root="$work/lua-root"
+mkdir -p "$lua_root/resty"
+: > "$lua_root/resty/core.lua"
+: > "$lua_root/resty/lrucache.lua"
+verynginx_lua_roots="$lua_root"
+_verynginx_verify_lua_deps "$work/verify.conf" >/dev/null 2>&1 \
+  && ok "post-install Lua dependency check accepts resty.core + resty.lrucache" \
+  || ko "post-install Lua dependency check rejected present modules"
+rm -f "$lua_root/resty/lrucache.lua"
+if _verynginx_verify_lua_deps "$work/verify.conf" >/dev/null 2>&1; then
+  ko "post-install Lua dependency check accepted missing resty.lrucache"
+else
+  ok "post-install Lua dependency check rejects missing resty.lrucache"
+fi
+: > "$lua_root/resty/lrucache.lua"
+
+mkdir -p "$verynginx_runtime_dir"
+python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.close()' \
+  "$verynginx_runtime_dir/firewall-helper.sock"
+: > "$verynginx_systemd_dir/firewall-helper.service"
+: > "$verynginx_systemd_dir/firewall-helper.socket"
+ln -sf "$verynginx_systemd_dir/firewall-helper.service" \
+  "$verynginx_systemd_dir/multi-user.target.wants/firewall-helper.service"
+ln -sf "$verynginx_systemd_dir/firewall-helper.socket" \
+  "$verynginx_systemd_dir/sockets.target.wants/firewall-helper.socket"
+printf '#!/bin/bash\n' > "$verynginx_helper_bin"
+chmod +x "$verynginx_helper_bin"
+_verynginx_verify_firewall_helper >/dev/null 2>&1 \
+  && ok "post-install helper check accepts complete binary/unit/symlink/socket state" \
+  || ko "post-install helper check rejected a complete helper install"
+rm -f "$verynginx_runtime_dir/firewall-helper.sock"
+: > "$verynginx_runtime_dir/firewall-helper.sock"
+if _verynginx_verify_firewall_helper >/dev/null 2>&1; then
+  ko "post-install helper check accepted a regular file as helper socket"
+else
+  ok "post-install helper check rejects a non-socket helper socket path"
+fi
+rm -f "$verynginx_runtime_dir/firewall-helper.sock"
+if _verynginx_verify_firewall_helper >/dev/null 2>&1; then
+  ko "post-install helper check accepted a missing helper socket"
+else
+  ok "post-install helper check rejects a missing helper socket"
+fi
+rm -f "$verynginx_systemd_dir/firewall-helper.service" \
+  "$verynginx_systemd_dir/firewall-helper.socket" \
+  "$verynginx_systemd_dir/multi-user.target.wants/firewall-helper.service" \
+  "$verynginx_systemd_dir/sockets.target.wants/firewall-helper.socket" \
+  "$verynginx_helper_bin"
+rm -rf "$verynginx_runtime_dir"
+_verynginx_verify_firewall_helper >/dev/null 2>&1 \
+  && ok "post-install helper check accepts an intentionally skipped helper" \
+  || ko "post-install helper check failed when helper was not installed"
+
+: > "$RELOAD_LOG"
+_verynginx_reload_nginx >/dev/null 2>&1 && grep -qx 'nginx' "$RELOAD_LOG" \
+  && ok "post-install reload uses the shared nginx service" \
+  || ko "post-install reload did not use svc_reload nginx"
+mkdir -p "$work/reload-fail/sbin"
+cat > "$work/reload-fail/sbin/nginx" <<'EOF'
+#!/bin/bash
+exit 1
+EOF
+chmod +x "$work/reload-fail/sbin/nginx"
+if ( svc_reload() { return 1; }; web_install_dir="$work/reload-fail" \
+  _verynginx_reload_nginx >/dev/null 2>&1 ); then
+  ko "post-install reload succeeded after both reload paths failed"
+else
+  ok "post-install reload fails when service reload and nginx -s reload fail"
+fi
+
+echo "== successful install runs post-install checks and cleans its snapshot =="
+cp "$work/nginx.before" "${web_install_dir}/conf/nginx.conf"
+cp "$work/vhost.before" "${web_install_dir}/conf/vhost/example.com.conf"
+verynginx_install_dir="$work/vn-install-ok"
+verynginx_src_dir="$work/fake-src"
+cat > "$work/fake-src/install-lnmp.sh" <<EOF
+#!/bin/bash
+# confirm "Patch nginx.conf to enable VeryNginx?" DO_PATCH "y"
+# confirm "Install Firewall Helper for kernel IP blocking?" DO_HELPER "y"
+cat >/dev/null || true
+vn_prefix="\${VN_PREFIX:?}"
+mkdir -p "\${vn_prefix}"
+touch "\${vn_prefix}/on_access.lua" \
+  "\${vn_prefix}/on_rewrite.lua" \
+  "\${vn_prefix}/on_log.lua"
+cat > "${web_install_dir}/conf/nginx.conf" <<'CONF'
+user www www;
+http {
+    lua_shared_dict vn_config 2m;
+    lua_package_path "/usr/local/share/lua/5.1/?.lua;;";
+    include vhost/*.conf;
+}
+CONF
+cat > "${web_install_dir}/conf/vhost/example.com.conf" <<CONF
+server {
+    listen 80;
+    server_name example.test;
+    rewrite_by_lua_file \${vn_prefix}/on_rewrite.lua;
+    access_by_lua_file \${vn_prefix}/on_access.lua;
+    log_by_lua_file \${vn_prefix}/on_log.lua;
+}
+CONF
+mkdir -p "${verynginx_runtime_dir}"
+python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.close()' \
+  "${verynginx_runtime_dir}/firewall-helper.sock"
+: > "${verynginx_systemd_dir}/firewall-helper.service"
+: > "${verynginx_systemd_dir}/firewall-helper.socket"
+ln -sf "${verynginx_systemd_dir}/firewall-helper.service" \
+  "${verynginx_systemd_dir}/multi-user.target.wants/firewall-helper.service"
+ln -sf "${verynginx_systemd_dir}/firewall-helper.socket" \
+  "${verynginx_systemd_dir}/sockets.target.wants/firewall-helper.socket"
+printf '#!/bin/bash\n' > "${verynginx_helper_bin}"
+chmod +x "${verynginx_helper_bin}"
+exit 0
+EOF
+chmod +x "$work/fake-src/install-lnmp.sh"
+git -C "$work/fake-src" add -A
+git -C "$work/fake-src" commit -qm "successful upstream fixture"
+verynginx_commit=$(git -C "$work/fake-src" rev-parse HEAD)
+verynginx_lua_roots="$lua_root"
+: > "$RELOAD_LOG"
+if install_verynginx > "$work/install-ok.out" 2>&1; then
+  ok "install_verynginx succeeds when post-install checks pass"
+else
+  ko "install_verynginx failed despite complete post-install state"
+fi
+grep -qx 'nginx' "$RELOAD_LOG" \
+  && ! find "${web_install_dir}/conf" -maxdepth 1 -name 'nginx.conf.lnmp-pre-verynginx.*.files' | grep -q . \
+  && grep -q 'Existing server blocks in nginx.conf' "$work/install-ok.out" \
+  && ! grep -q 'Vhosts created before this install' "$work/install-ok.out" \
+  && ok "successful install reloads nginx, removes the snapshot and prints current vhost guidance" \
+  || ko "successful install skipped reload/snapshot cleanup or kept outdated vhost guidance"
+
+echo "== post-install failure rolls back configs and helper =="
+cp "$work/nginx.before" "${web_install_dir}/conf/nginx.conf"
+cp "$work/vhost.before" "${web_install_dir}/conf/vhost/example.com.conf"
+rm -f "$verynginx_systemd_dir/firewall-helper.service" \
+  "$verynginx_systemd_dir/firewall-helper.socket" \
+  "$verynginx_systemd_dir/multi-user.target.wants/firewall-helper.service" \
+  "$verynginx_systemd_dir/sockets.target.wants/firewall-helper.socket" \
+  "$verynginx_helper_bin"
+rm -rf "$verynginx_runtime_dir"
+verynginx_install_dir="$work/vn-install-verify-fail"
+mkdir -p "$work/missing-lua"
+verynginx_lua_roots="$work/missing-lua"
+: > "$RELOAD_LOG"
+if install_verynginx >/dev/null 2>&1; then
+  ko "install_verynginx succeeded despite missing Lua dependencies"
+else
+  ok "post-install verification failure fails the install"
+fi
+cmp -s "$work/nginx.before" "${web_install_dir}/conf/nginx.conf" \
+  && cmp -s "$work/vhost.before" "${web_install_dir}/conf/vhost/example.com.conf" \
+  && [ ! -e "$verynginx_install_dir" ] \
+  && [ ! -e "$verynginx_systemd_dir/firewall-helper.service" ] \
+  && [ ! -e "$verynginx_helper_bin" ] \
+  && [ ! -e "$verynginx_runtime_dir" ] \
+  && ! grep -qx 'nginx' "$RELOAD_LOG" \
+  && ok "post-install verification failure restores configs/helper and skips reload" \
+  || ko "post-install verification failure rollback was incomplete"
+
+rm -rf "$work/vn-install-ok"
+rm -rf "$verynginx_install_dir"
+rm -f "$verynginx_systemd_dir/firewall-helper.service" \
+  "$verynginx_systemd_dir/firewall-helper.socket" \
+  "$verynginx_systemd_dir/multi-user.target.wants/firewall-helper.service" \
+  "$verynginx_systemd_dir/sockets.target.wants/firewall-helper.socket" \
+  "$verynginx_helper_bin"
+rm -rf "$verynginx_runtime_dir"
+verynginx_install_dir="$_old_vn_dir"
+verynginx_src_dir="$_old_src_dir"
+verynginx_commit="$_old_vn_commit"
+verynginx_lua_roots=""
+cp "$work/nginx.before" "${web_install_dir}/conf/nginx.conf"
+cp "$work/vhost.before" "${web_install_dir}/conf/vhost/example.com.conf"
+
 echo "== OpenResty uninstall reloads the nginx unit =="
 mkdir -p "$work/openresty/nginx/conf" "$work/openresty/nginx/sbin"
 cp "$web_install_dir/sbin/nginx" "$work/openresty/nginx/sbin/nginx"

@@ -545,8 +545,166 @@ _verynginx_print_summary() {
   echo "  Dashboard: http://<your-ip>/verynginx/"
   echo "  Upgrade:   ${verynginx_install_dir}/tools/upgrade.sh"
   echo
-  echo "${CWARNING}Vhosts created before this install are not patched automatically.${CEND}"
-  echo "${CWARNING}Add the three *by_lua_file lines from in_server_block.conf to them.${CEND}"
+  echo "${CMSG}Existing server blocks in nginx.conf and one-level includes were patched.${CEND}"
+  echo "${CWARNING}Vhosts from nested includes or manual includes still need the *by_lua_file hooks.${CEND}"
+}
+
+_verynginx_verify_vhost_hooks() {
+  local nginx_conf=$1 vn_dir=$2 f re
+  local found_rewrite=n found_access=n found_log=n files=0
+  re=${vn_dir//./\\.}
+  while IFS= read -r f; do
+    [ -n "${f}" ] || continue
+    files=$((files + 1))
+    grep -Eq "^[[:space:]]*rewrite_by_lua_file[[:space:]]+\"?${re}/on_rewrite\.lua\"?[[:space:]]*;" "${f}" 2>/dev/null && found_rewrite=y
+    grep -Eq "^[[:space:]]*access_by_lua_file[[:space:]]+\"?${re}/on_access\.lua\"?[[:space:]]*;" "${f}" 2>/dev/null && found_access=y
+    grep -Eq "^[[:space:]]*log_by_lua_file[[:space:]]+\"?${re}/on_log\.lua\"?[[:space:]]*;" "${f}" 2>/dev/null && found_log=y
+  done < <(_verynginx_list_config_files "${nginx_conf}")
+  if [ "${files}" -eq 0 ] || [ "${found_rewrite}" != y ] \
+    || [ "${found_access}" != y ] || [ "${found_log}" != y ]; then
+    echo "${CFAILURE}VeryNginx vhost hooks are missing from nginx.conf/included vhosts.${CEND}"
+    echo "${CWARNING}Expected rewrite/access/log *_by_lua_file hooks for ${vn_dir}.${CEND}"
+    return 1
+  fi
+  return 0
+}
+
+_verynginx_lua_dep_roots() {
+  local nginx_conf=$1 f value seg root
+  if [ -n "${verynginx_lua_roots:-}" ]; then
+    for root in ${verynginx_lua_roots}; do
+      printf '%s\n' "${root}"
+    done
+    return 0
+  fi
+  printf '%s\n' \
+    "${web_install_dir}/lualib" \
+    "${web_install_dir}/../lualib" \
+    "/usr/local/share/lua/5.1" \
+    "/usr/local/lib/lua/5.1" \
+    "/usr/share/lua/5.1" \
+    "/usr/lib/lua/5.1"
+  for root in /usr/local/share/luajit-2.1.* /usr/local/openresty/lualib; do
+    [ -d "${root}" ] && printf '%s\n' "${root}"
+  done
+  while IFS= read -r f; do
+    [ -n "${f}" ] || continue
+    while IFS= read -r value; do
+      local old_ifs=$IFS
+      IFS=';'
+      for seg in ${value}; do
+        root=${seg%%\?*}
+        root=${root%/}
+        [ -n "${root}" ] && printf '%s\n' "${root}"
+      done
+      IFS=${old_ifs}
+    done < <(sed -n 's/^[[:space:]]*lua_package_path[[:space:]]*"\([^"]*\)".*/\1/p' "${f}" 2>/dev/null)
+  done < <(_verynginx_list_config_files "${nginx_conf}")
+}
+
+_verynginx_lua_has_module() {
+  local module=$1 nginx_conf=$2 root rel
+  while IFS= read -r root; do
+    [ -n "${root}" ] || continue
+    for rel in "resty/${module}.lua" "resty/${module}/init.lua" "resty/${module}.so"; do
+      [ -f "${root}/${rel}" ] && return 0
+    done
+  done < <(_verynginx_lua_dep_roots "${nginx_conf}" | sort -u)
+  return 1
+}
+
+_verynginx_verify_lua_deps() {
+  local nginx_conf=$1 rc=0
+  _verynginx_lua_has_module core "${nginx_conf}" || {
+    echo "${CFAILURE}Lua dependency lua-resty-core is not installed or not discoverable.${CEND}"
+    echo "${CWARNING}VeryNginx needs resty.core for ngx.re.* regex matching.${CEND}"
+    rc=1
+  }
+  _verynginx_lua_has_module lrucache "${nginx_conf}" || {
+    echo "${CFAILURE}Lua dependency lua-resty-lrucache is not installed or not discoverable.${CEND}"
+    echo "${CWARNING}VeryNginx needs resty.lrucache for rewrite/rule caches.${CEND}"
+    rc=1
+  }
+  return "${rc}"
+}
+
+_verynginx_firewall_helper_artifact_present() {
+  local path
+  while IFS= read -r path; do
+    [ -n "${path}" ] || continue
+    if [ -e "${path}" ] || [ -L "${path}" ]; then
+      return 0
+    fi
+  done < <(_verynginx_helper_artifact_paths)
+  return 1
+}
+
+_verynginx_verify_firewall_helper() {
+  local rc=0
+  local socket_path="${verynginx_runtime_dir%/}/firewall-helper.sock"
+  if ! _verynginx_firewall_helper_artifact_present; then
+    echo "${CWARNING}Firewall Helper is not installed (kernel IP blocking unavailable); WAF remains active.${CEND}"
+    return 0
+  fi
+  [ -x "${verynginx_helper_bin}" ] || {
+    echo "${CFAILURE}Firewall Helper binary is missing or not executable: ${verynginx_helper_bin}${CEND}"
+    rc=1
+  }
+  if command -v "${verynginx_systemctl}" >/dev/null 2>&1 \
+    && [ -d "${verynginx_systemd_dir}" ]; then
+    [ -f "${verynginx_systemd_dir}/firewall-helper.service" ] || {
+      echo "${CFAILURE}firewall-helper.service unit is missing.${CEND}"
+      rc=1
+    }
+    [ -f "${verynginx_systemd_dir}/firewall-helper.socket" ] || {
+      echo "${CFAILURE}firewall-helper.socket unit is missing.${CEND}"
+      rc=1
+    }
+    [ -e "${verynginx_systemd_dir}/multi-user.target.wants/firewall-helper.service" ] || {
+      echo "${CFAILURE}firewall-helper.service enable symlink is missing.${CEND}"
+      rc=1
+    }
+    [ -e "${verynginx_systemd_dir}/sockets.target.wants/firewall-helper.socket" ] || {
+      echo "${CFAILURE}firewall-helper.socket enable symlink is missing.${CEND}"
+      rc=1
+    }
+  fi
+  [ -S "${socket_path}" ] || {
+    echo "${CFAILURE}Firewall Helper socket is missing or not a socket: ${socket_path}${CEND}"
+    rc=1
+  }
+  return "${rc}"
+}
+
+_verynginx_reload_nginx() {
+  local svc=nginx
+  if command -v svc_reload >/dev/null 2>&1 && svc_reload "${svc}"; then
+    return 0
+  fi
+  if [ -x "${web_install_dir}/sbin/nginx" ] \
+    && "${web_install_dir}/sbin/nginx" -s reload >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "${CFAILURE}nginx reload failed after VeryNginx installation.${CEND}"
+  return 1
+}
+
+_verynginx_verify_install() {
+  local nginx_conf=$1 vn_dir=$2 rc=0
+  verynginx_is_installed || {
+    echo "${CFAILURE}VeryNginx installation verification failed: prefix/runtime files missing.${CEND}"
+    rc=1
+  }
+  verynginx_is_enabled || {
+    echo "${CFAILURE}VeryNginx installation verification failed: lua_shared_dict injection missing.${CEND}"
+    rc=1
+  }
+  _verynginx_verify_vhost_hooks "${nginx_conf}" "${vn_dir}" || rc=1
+  _verynginx_verify_lua_deps "${nginx_conf}" || rc=1
+  _verynginx_verify_firewall_helper || rc=1
+  [ "${rc}" -eq 0 ] || return 1
+  _verynginx_reload_nginx || return 1
+  return 0
 }
 
 # Render the server-level VeryNginx block for a new vhost by reading the
@@ -990,9 +1148,10 @@ install_verynginx() {
     echo "${CWARNING}nginx.conf backup: ${backup}${CEND}"
     return 1
   fi
-  if ! verynginx_is_installed || ! verynginx_is_enabled; then
-    echo "${CFAILURE}VeryNginx installation verification failed.${CEND}"
-    echo "${CWARNING}Check ${nginx_conf} for lua_shared_dict / *_by_lua_file injections.${CEND}"
+  if ! _verynginx_verify_install "${nginx_conf}" "${verynginx_install_dir}"; then
+    echo "${CFAILURE}VeryNginx post-install functional verification failed.${CEND}"
+    echo "${CWARNING}Check ${nginx_conf} for lua_shared_dict / *_by_lua_file injections,${CEND}"
+    echo "${CWARNING}lua-resty dependencies, reload status and Firewall Helper units/socket.${CEND}"
     rollback_rc=0
     _verynginx_rollback_install "${nginx_conf}" "${backup}" "${snapshot_dir}" || rollback_rc=1
     if [ "${prefix_created}" = y ] && [ -d "${verynginx_install_dir}" ]; then
