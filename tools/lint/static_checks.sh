@@ -744,6 +744,24 @@ grep -q '_verynginx_rollback_nginx_conf' include/verynginx.sh || {
   echo "  install_verynginx has no nginx.conf rollback path"
   vn_ok=0
 }
+for _vn_tx in _verynginx_snapshot_configs _verynginx_restore_configs \
+  _verynginx_snapshot_helper_state _verynginx_rollback_helper_state; do
+  grep -q "^${_vn_tx}()" include/verynginx.sh || {
+    echo "  include/verynginx.sh is missing transactional helper ${_vn_tx}"
+    vn_ok=0
+  }
+done
+vn_install_body=$(sed -n '/^install_verynginx()/,/^}/p' include/verynginx.sh)
+printf '%s\n' "$vn_install_body" | grep -q '_verynginx_snapshot_configs' \
+  && printf '%s\n' "$vn_install_body" | grep -q '_verynginx_snapshot_helper_state' \
+  && printf '%s\n' "$vn_install_body" | grep -q '_verynginx_rollback_install' || {
+  echo "  install_verynginx does not snapshot/rollback configs and helper state"
+  vn_ok=0
+}
+grep -q 'nginx -t failed after rollback' include/verynginx.sh || {
+  echo "  install rollback does not revalidate nginx with nginx -t"
+  vn_ok=0
+}
 _vn_pin=$(sed -n 's/^verynginx_commit=//p' options.conf | tail -1)
 if [[ ! "${_vn_pin}" =~ ^[0-9a-f]{40}$ ]]; then
   echo "  options.conf does not pin a full 40-hex VeryNginx commit"

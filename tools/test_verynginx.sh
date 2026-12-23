@@ -629,23 +629,76 @@ else
   ok "helper cleanup leaves pre-existing accounts alone when no helper was present"
 fi
 
-echo "== install failure keeps legacy WAF and restores nginx.conf =="
+echo "== install failure rolls back main conf, included vhosts and helper =="
 mkdir -p "${web_install_dir}/conf/waf"
 : > "${web_install_dir}/conf/waf.conf"
 cat > "${web_install_dir}/conf/nginx.conf" <<'EOF'
+user www www;
 http {
     include waf.conf;
+    include vhost/*.conf;
 }
 EOF
+cat > "${web_install_dir}/conf/vhost/example.com.conf" <<'EOF'
+server {
+    listen 80;
+    server_name example.test;
+    location ~ \.php$ {
+        fastcgi_pass unix:/run/php-fpm.sock;
+    }
+}
+EOF
+cp "${web_install_dir}/conf/vhost/example.com.conf" "$work/vhost.before"
+cp "${web_install_dir}/conf/nginx.conf" "$work/nginx.before"
 mkdir -p "$work/fake-src/verynginx/configs"
 : > "$work/fake-src/verynginx/on_access.lua"
 printf '{"admin": [], "security": {}}\n' > "$work/fake-src/verynginx/configs/config.default.json"
+account_state="$work/account-state"
+mkdir -p "$account_state"
+cat > "$work/fake-bin/state-getent" <<EOF
+#!/bin/bash
+if [ "\$1" = "group" ] && [ "\$2" = "verynginx" ]; then
+  [ -f "$account_state/group" ] && exit 0
+  exit 2
+fi
+if [ "\$1" = "passwd" ] && [ "\$2" = "verynginx" ]; then
+  [ -f "$account_state/user" ] && exit 0
+  exit 2
+fi
+exit 2
+EOF
+cat > "$work/fake-bin/state-id" <<EOF
+#!/bin/bash
+if [ "\$1" = "-u" ]; then
+  echo 0
+  exit 0
+fi
+if [ "\$1" = "-nG" ]; then
+  if [ -f "$account_state/member" ]; then
+    echo "www verynginx"
+  else
+    echo "www"
+  fi
+  exit 0
+fi
+exit 0
+EOF
+chmod +x "$work/fake-bin/state-getent" "$work/fake-bin/state-id"
 cat > "$work/fake-src/install-lnmp.sh" <<EOF
 #!/bin/bash
 # confirm "Patch nginx.conf to enable VeryNginx?" DO_PATCH "y"
 # confirm "Install Firewall Helper for kernel IP blocking?" DO_HELPER "y"
 cat >/dev/null || true
 echo '# partial upstream patch' >> "${web_install_dir}/conf/nginx.conf"
+echo '# VeryNginx: expose PHP-FPM status to the panel (loopback only)' >> "${web_install_dir}/conf/vhost/example.com.conf"
+echo 'include ${work}/vn-install-fail/nginx_conf/tls-fingerprint.conf;' >> "${web_install_dir}/conf/vhost/example.com.conf"
+echo 'managed-paths' > "${web_install_dir}/conf/nginx.conf.vn_lpp"
+mkdir -p "${verynginx_runtime_dir}"
+: > "${verynginx_runtime_dir}/firewall-helper.sock"
+touch "${verynginx_systemd_dir}/firewall-helper.service" \
+  "${verynginx_systemd_dir}/firewall-helper.socket" \
+  "${verynginx_helper_bin}"
+touch "$account_state/group" "$account_state/user" "$account_state/member"
 exit 1
 EOF
 chmod +x "$work/fake-src/install-lnmp.sh"
@@ -657,24 +710,68 @@ git -C "$work/fake-src" commit -qm "failing upstream fixture"
 _old_vn_dir="$verynginx_install_dir"
 _old_src_dir="$verynginx_src_dir"
 _old_vn_commit="$verynginx_commit"
+_old_getent="$verynginx_getent"
+_old_id="$verynginx_id"
 verynginx_install_dir="$work/vn-install-fail"
 verynginx_src_dir="$work/fake-src"
 verynginx_commit=$(git -C "$work/fake-src" rev-parse HEAD)
+verynginx_getent="$work/fake-bin/state-getent"
+verynginx_id="$work/fake-bin/state-id"
+: > "$FAKE_LOG"
 if install_verynginx >/dev/null 2>&1; then
   ko "failing upstream installer was reported as success"
 else
   ok "failing upstream installer returns non-zero"
 fi
 [ -e "${web_install_dir}/conf/waf" ] && [ -e "${web_install_dir}/conf/waf.conf" ] \
-  && grep -q 'include waf.conf;' "${web_install_dir}/conf/nginx.conf" \
+  && cmp -s "$work/nginx.before" "${web_install_dir}/conf/nginx.conf" \
   && ! grep -q 'partial upstream patch' "${web_install_dir}/conf/nginx.conf" \
+  && [ ! -e "${web_install_dir}/conf/nginx.conf.vn_lpp" ] \
   && [ ! -d "${verynginx_install_dir}" ] \
   && ls "${web_install_dir}"/conf/nginx.conf.lnmp-pre-verynginx.* >/dev/null 2>&1 \
   && ok "install failure preserves legacy WAF, restores nginx.conf and keeps backup" \
   || ko "install failure damaged legacy WAF or nginx.conf"
+cmp -s "$work/vhost.before" "${web_install_dir}/conf/vhost/example.com.conf" \
+  && ! grep -q 'php-fpm_status\|tls-fingerprint' "${web_install_dir}/conf/vhost/example.com.conf" \
+  && ok "install failure restores included vhost /php-fpm_status and TLS hook edits" \
+  || ko "install failure left included vhost edits behind"
+[ ! -e "${verynginx_systemd_dir}/firewall-helper.service" ] \
+  && [ ! -e "${verynginx_systemd_dir}/firewall-helper.socket" ] \
+  && [ ! -e "${verynginx_helper_bin}" ] \
+  && [ ! -e "${verynginx_runtime_dir}" ] \
+  && ok "install failure removes newly created firewall-helper artifacts" \
+  || ko "install failure left firewall-helper artifacts behind"
+grep -q '^gpasswd -d www verynginx$' "$FAKE_LOG" \
+  && grep -q '^userdel verynginx$' "$FAKE_LOG" \
+  && grep -q '^groupdel verynginx$' "$FAKE_LOG" \
+  && ok "install failure removes accounts/groups created by the failed install" \
+  || ko "install failure did not roll back created verynginx accounts/groups"
 verynginx_install_dir="$_old_vn_dir"
 verynginx_src_dir="$_old_src_dir"
 verynginx_commit="$_old_vn_commit"
+verynginx_getent="$_old_getent"
+verynginx_id="$_old_id"
+
+echo "== rollback restores pre-existing helper artifacts =="
+touch "${verynginx_systemd_dir}/firewall-helper.service"
+printf 'old-unit\n' > "${verynginx_systemd_dir}/firewall-helper.service"
+mkdir -p "$work/rollback-pre"
+_rollback_snap="$work/rollback-pre/snap"
+mkdir -p "$_rollback_snap"
+cp "$work/nginx.before" "${web_install_dir}/conf/nginx.conf"
+_verynginx_snapshot_configs "${web_install_dir}/conf/nginx.conf" "$_rollback_snap" >/dev/null 2>&1
+_verynginx_snapshot_helper_state "$_rollback_snap" "${web_install_dir}/conf/nginx.conf" >/dev/null 2>&1
+printf 'new-unit\n' > "${verynginx_systemd_dir}/firewall-helper.service"
+touch "${verynginx_helper_bin}"
+mkdir -p "${verynginx_runtime_dir}"
+: > "${verynginx_runtime_dir}/firewall-helper.sock"
+_verynginx_rollback_install "${web_install_dir}/conf/nginx.conf" \
+  "$work/nginx.before" "$_rollback_snap" >/dev/null 2>&1
+[ "$(cat "${verynginx_systemd_dir}/firewall-helper.service")" = "old-unit" ] \
+  && [ ! -e "${verynginx_helper_bin}" ] && [ ! -e "${verynginx_runtime_dir}" ] \
+  && ok "rollback restores pre-existing helper unit and removes newly added artifacts" \
+  || ko "rollback did not restore pre-existing helper state"
+rm -f "${verynginx_systemd_dir}/firewall-helper.service"
 
 echo "== OpenResty uninstall reloads the nginx unit =="
 mkdir -p "$work/openresty/nginx/conf" "$work/openresty/nginx/sbin"

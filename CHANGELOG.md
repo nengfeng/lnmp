@@ -14,7 +14,7 @@ fixes, they are grouped by area rather than listed one by one.
 
 ### 新增
 
-- **VeryNginx WAF 替换 ngx_lua_waf**：`addons.sh` 菜单 3 改为安装/卸载 VeryNginx（`--verynginx` / `--verynginx_prefix`）；新增 `include/verynginx.sh` 负责前置检查、源码 clone、admin 密码预置、旧 WAF 清理、与上游一致的 Firewall Helper 安装/卸载清理，新增 `include/verynginx_tool.py` 负责 nginx.conf/vhost 注入清理与 PBKDF2 密码写入；`vhost.sh` 改为按实际安装前缀自动注入 WAF 钩子，`uninstall.sh --web` 会先移除 VeryNginx。卸载清理仅移除 VeryNginx 标记归属的配置，保留用户自己的 init/map/lua_ssl/env/lua_code_cache 等通用指令，并支持引号 include 与上游 `# vn2-managed` 行尾标记；安装前缀统一规范化/校验，配置备份始终落在前缀之外；安装失败会回滚 nginx.conf 并保留旧 WAF；VeryNginx 源码固定到 `options.conf` 中的完整 commit，安装前强制校验所有源码路径的 HEAD 与干净工作树，clone/fetch/checkout 失败会清理半成品目录；Firewall Helper 卸载先禁用 service/socket 再清理启用软链及 `verynginx` 账户/组成员；vhost 钩子生成失败会明确告警。新增 `tools/test_verynginx.sh` 56 项离线断言（主套件计 1 例）与静态护栏第 27 项。
+- **VeryNginx WAF 替换 ngx_lua_waf**：`addons.sh` 菜单 3 改为安装/卸载 VeryNginx（`--verynginx` / `--verynginx_prefix`）；新增 `include/verynginx.sh` 负责前置检查、源码 clone、admin 密码预置、旧 WAF 清理、与上游一致的 Firewall Helper 安装/卸载清理，新增 `include/verynginx_tool.py` 负责 nginx.conf/vhost 注入清理与 PBKDF2 密码写入；`vhost.sh` 改为按实际安装前缀自动注入 WAF 钩子，`uninstall.sh --web` 会先移除 VeryNginx。卸载清理仅移除 VeryNginx 标记归属的配置，保留用户自己的 init/map/lua_ssl/env/lua_code_cache 等通用指令，并支持引号 include 与上游 `# vn2-managed` 行尾标记；安装前缀统一规范化/校验，配置备份始终落在前缀之外；安装前对 `nginx.conf`、一级 include/vhost、`/php-fpm_status` 与 TLS 指纹注入目标及 Firewall Helper 的 unit/软链/二进制/runtime/账户与组状态做事务快照，失败时全部恢复并执行 `nginx -t` 校验，保留旧 WAF 与配置备份；VeryNginx 源码固定到 `options.conf` 中的完整 commit，安装前强制校验所有源码路径的 HEAD 与干净工作树，clone/fetch/checkout 失败会清理半成品目录；Firewall Helper 卸载先禁用 service/socket 再清理启用软链及 `verynginx` 账户/组成员；vhost 钩子生成失败会明确告警。新增 `tools/test_verynginx.sh` 60 项离线断言（主套件计 1 例）与静态护栏第 27 项。
 
 ### 移除
 

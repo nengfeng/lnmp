@@ -626,16 +626,244 @@ PYEOF
 EOF
 }
 
+_verynginx_nginx_web_user() {
+  local conf=$1
+  [ -f "${conf}" ] || return 0
+  awk '/^[ \t]*user[ \t]+/ { print $2; exit }' "${conf}" | tr -d ';'
+}
+
+# List the main nginx.conf plus every literal/glob include it directly names.
+# This mirrors upstream install-lnmp.sh's collect_files() scope (one include
+# level): those are exactly the configuration files it can rewrite.
+_verynginx_list_config_files() {
+  local nginx_conf=$1
+  python3 - "${nginx_conf}" <<'PYEOF'
+import glob
+import os
+import re
+import sys
+
+nginx_conf = sys.argv[1]
+seen = set()
+files = []
+
+
+def add(path):
+    if not os.path.isfile(path):
+        return
+    real = os.path.realpath(path)
+    if real in seen:
+        return
+    seen.add(real)
+    files.append(path)
+
+
+add(nginx_conf)
+try:
+    with open(nginx_conf, encoding='utf-8') as handle:
+        text = handle.read()
+except OSError:
+    print(nginx_conf)
+    sys.exit(0)
+text = re.sub(r'(?m)#.*$', '', text)
+base = os.path.dirname(nginx_conf) or '.'
+for match in re.finditer(r'^[ \t]*include[ \t]+([^;]+);', text, re.M):
+    inc = match.group(1).strip().strip('"\'')
+    if not inc:
+        continue
+    if not os.path.isabs(inc):
+        inc = os.path.join(base, inc)
+    for expanded in sorted(glob.glob(inc)):
+        add(expanded)
+for path in files:
+    print(path)
+PYEOF
+}
+
+_verynginx_snapshot_configs() {
+  local nginx_conf=$1 snap_dir=$2 f saved idx=0
+  mkdir -p "${snap_dir}/files" || return 1
+  : > "${snap_dir}/config-files.manifest" || return 1
+  while IFS= read -r f; do
+    [ -n "${f}" ] || continue
+    idx=$((idx + 1))
+    saved="${snap_dir}/files/${idx}"
+    if ! cp -a -- "${f}" "${saved}"; then
+      echo "${CFAILURE}Failed to snapshot ${f}.${CEND}"
+      return 1
+    fi
+    printf '%s\t%s\n' "${f}" "${saved}" >> "${snap_dir}/config-files.manifest"
+  done < <(_verynginx_list_config_files "${nginx_conf}")
+  if [ "${idx}" -eq 0 ]; then
+    echo "${CFAILURE}No nginx configuration files were snapshotted.${CEND}"
+    return 1
+  fi
+  if [ -f "${nginx_conf}.vn_lpp" ]; then
+    cp -a -- "${nginx_conf}.vn_lpp" "${snap_dir}/vn_lpp" || return 1
+    printf 'y\n' > "${snap_dir}/vn_lpp.existed"
+  else
+    printf 'n\n' > "${snap_dir}/vn_lpp.existed"
+  fi
+  return 0
+}
+
+_verynginx_restore_configs() {
+  local nginx_conf=$1 snap_dir=$2 orig saved rc=0 count=0
+  [ -f "${snap_dir}/config-files.manifest" ] || return 1
+  while IFS=$'\t' read -r orig saved; do
+    [ -n "${orig}" ] || continue
+    count=$((count + 1))
+    if [ ! -e "${saved}" ] && [ ! -L "${saved}" ]; then
+      echo "${CFAILURE}Snapshot copy missing for ${orig}.${CEND}"
+      rc=1
+      continue
+    fi
+    mkdir -p "$(dirname "${orig}")" || { rc=1; continue; }
+    cp -a -- "${saved}" "${orig}" || rc=1
+  done < "${snap_dir}/config-files.manifest"
+  [ "${count}" -gt 0 ] || rc=1
+  if [ "$(cat "${snap_dir}/vn_lpp.existed" 2>/dev/null)" = y ]; then
+    cp -a -- "${snap_dir}/vn_lpp" "${nginx_conf}.vn_lpp" || rc=1
+  else
+    rm -f -- "${nginx_conf}.vn_lpp"
+  fi
+  return "${rc}"
+}
+
+_verynginx_helper_artifact_paths() {
+  printf '%s\n' \
+    "${verynginx_systemd_dir}/firewall-helper.service" \
+    "${verynginx_systemd_dir}/firewall-helper.socket" \
+    "${verynginx_systemd_dir}/multi-user.target.wants/firewall-helper.service" \
+    "${verynginx_systemd_dir}/sockets.target.wants/firewall-helper.socket" \
+    "${verynginx_helper_bin}" \
+    "${verynginx_runtime_dir}"
+}
+
+_verynginx_snapshot_helper_state() {
+  local snap_dir=$1 nginx_conf=$2 helper_dir path saved idx=0 present=n web_user
+  helper_dir="${snap_dir}/helper"
+  mkdir -p "${helper_dir}/artifacts" || return 1
+  : > "${helper_dir}/artifact-manifest" || return 1
+  : > "${helper_dir}/managed-paths" || return 1
+  while IFS= read -r path; do
+    [ -n "${path}" ] || continue
+    printf '%s\n' "${path}" >> "${helper_dir}/managed-paths"
+    if [ -e "${path}" ] || [ -L "${path}" ]; then
+      present=y
+      idx=$((idx + 1))
+      saved="${helper_dir}/artifacts/${idx}"
+      cp -a -- "${path}" "${saved}" || return 1
+      printf '%s\t%s\n' "${path}" "${saved}" >> "${helper_dir}/artifact-manifest"
+    fi
+  done < <(_verynginx_helper_artifact_paths)
+  printf '%s\n' "${present}" > "${helper_dir}/helper-present"
+  if "${verynginx_getent}" group verynginx >/dev/null 2>&1; then
+    printf 'y\n' > "${helper_dir}/group-existed"
+  else
+    printf 'n\n' > "${helper_dir}/group-existed"
+  fi
+  if "${verynginx_getent}" passwd verynginx >/dev/null 2>&1; then
+    printf 'y\n' > "${helper_dir}/user-existed"
+  else
+    printf 'n\n' > "${helper_dir}/user-existed"
+  fi
+  web_user=$(_verynginx_nginx_web_user "${nginx_conf}")
+  printf '%s\n' "${web_user}" > "${helper_dir}/web-user"
+  if [ -n "${web_user}" ] && "${verynginx_id}" "${web_user}" >/dev/null 2>&1 \
+    && "${verynginx_id}" -nG "${web_user}" 2>/dev/null | tr ' ' '\n' | grep -qx 'verynginx'; then
+    printf 'y\n' > "${helper_dir}/member-existed"
+  else
+    printf 'n\n' > "${helper_dir}/member-existed"
+  fi
+  return 0
+}
+
+_verynginx_rollback_helper_state() {
+  local snap_dir=$1 helper_dir present path saved rc=0
+  local web_user group_existed user_existed member_existed
+  helper_dir="${snap_dir}/helper"
+  [ -d "${helper_dir}" ] || return 0
+  present=$(cat "${helper_dir}/helper-present" 2>/dev/null || printf 'n')
+  if [ "${present}" != y ] && command -v "${verynginx_systemctl}" >/dev/null 2>&1; then
+    "${verynginx_systemctl}" stop firewall-helper.socket >/dev/null 2>&1 || true
+    "${verynginx_systemctl}" stop firewall-helper.service >/dev/null 2>&1 || true
+    "${verynginx_systemctl}" disable firewall-helper.socket >/dev/null 2>&1 || true
+    "${verynginx_systemctl}" disable firewall-helper.service >/dev/null 2>&1 || true
+  fi
+  if [ -f "${helper_dir}/managed-paths" ]; then
+    while IFS= read -r path; do
+      [ -n "${path}" ] || continue
+      saved=$(awk -F '\t' -v p="${path}" '$1 == p { print $2; exit }' "${helper_dir}/artifact-manifest" 2>/dev/null)
+      rm -rf -- "${path}" || rc=1
+      if [ -n "${saved}" ]; then
+        mkdir -p "$(dirname "${path}")" || { rc=1; continue; }
+        cp -a -- "${saved}" "${path}" || rc=1
+      fi
+    done < "${helper_dir}/managed-paths"
+  fi
+  if command -v "${verynginx_systemctl}" >/dev/null 2>&1; then
+    "${verynginx_systemctl}" daemon-reload >/dev/null 2>&1 || true
+    if [ "${present}" != y ]; then
+      "${verynginx_systemctl}" reset-failed firewall-helper.service >/dev/null 2>&1 || true
+    fi
+  fi
+
+  web_user=$(cat "${helper_dir}/web-user" 2>/dev/null || true)
+  group_existed=$(cat "${helper_dir}/group-existed" 2>/dev/null || printf 'y')
+  user_existed=$(cat "${helper_dir}/user-existed" 2>/dev/null || printf 'y')
+  member_existed=$(cat "${helper_dir}/member-existed" 2>/dev/null || printf 'y')
+  if [ "${member_existed}" = n ] && [ -n "${web_user}" ] \
+    && "${verynginx_getent}" group verynginx >/dev/null 2>&1 \
+    && "${verynginx_id}" "${web_user}" >/dev/null 2>&1 \
+    && "${verynginx_id}" -nG "${web_user}" 2>/dev/null | tr ' ' '\n' | grep -qx 'verynginx'; then
+    if command -v "${verynginx_gpasswd}" >/dev/null 2>&1; then
+      "${verynginx_gpasswd}" -d "${web_user}" verynginx >/dev/null 2>&1 || rc=1
+    fi
+  fi
+  if [ "${user_existed}" = n ] \
+    && "${verynginx_getent}" passwd verynginx >/dev/null 2>&1 \
+    && command -v "${verynginx_userdel}" >/dev/null 2>&1; then
+    "${verynginx_userdel}" verynginx >/dev/null 2>&1 || rc=1
+  fi
+  if [ "${group_existed}" = n ] \
+    && "${verynginx_getent}" group verynginx >/dev/null 2>&1 \
+    && command -v "${verynginx_groupdel}" >/dev/null 2>&1; then
+    "${verynginx_groupdel}" verynginx >/dev/null 2>&1 || rc=1
+  fi
+  return "${rc}"
+}
+
 _verynginx_rollback_nginx_conf() {
   local nginx_conf=$1 backup=$2
-  # Restore only the file we backed up. Running a tree cleanup here could
-  # modify included vhosts that are not covered by this backup.
-  if cp -a "${backup}" "${nginx_conf}"; then
+  if cp -a -- "${backup}" "${nginx_conf}"; then
     echo "${CWARNING}Restored ${nginx_conf} from ${backup}.${CEND}"
     return 0
   fi
   echo "${CFAILURE}Failed to restore ${nginx_conf} from ${backup}; restore it manually.${CEND}"
   return 1
+}
+
+_verynginx_rollback_install() {
+  local nginx_conf=$1 backup=$2 snap_dir=$3 rc=0
+  if ! _verynginx_restore_configs "${nginx_conf}" "${snap_dir}"; then
+    echo "${CFAILURE}Failed to restore all nginx configuration files.${CEND}"
+    _verynginx_rollback_nginx_conf "${nginx_conf}" "${backup}" || true
+    rc=1
+  fi
+  if ! _verynginx_rollback_helper_state "${snap_dir}"; then
+    echo "${CFAILURE}Failed to fully roll back Firewall Helper state.${CEND}"
+    rc=1
+  fi
+  if [ "${rc}" -eq 0 ] && [ -x "${web_install_dir}/sbin/nginx" ]; then
+    if "${web_install_dir}/sbin/nginx" -t >/dev/null 2>&1; then
+      echo "${CWARNING}Rolled back nginx.conf, included vhosts and Firewall Helper; nginx -t passed.${CEND}"
+    else
+      echo "${CFAILURE}nginx -t failed after rollback; inspect restored configuration manually.${CEND}"
+      rc=1
+    fi
+  fi
+  return "${rc}"
 }
 
 install_verynginx() {
@@ -647,9 +875,10 @@ install_verynginx() {
     return 0
   fi
 
-  local src_dir nginx_conf backup rc legacy_waf=n prefix_created=n
-  # Validate everything and create backups BEFORE changing nginx.conf or
-  # removing the legacy WAF, so an early failure leaves the old setup intact.
+  local src_dir nginx_conf backup snapshot_dir rc legacy_waf=n prefix_created=n rollback_rc=0
+  # Validate everything and snapshot every file upstream can rewrite BEFORE
+  # changing nginx.conf or removing the legacy WAF, so an early failure leaves
+  # the old setup intact.
   src_dir=$(_verynginx_source_dir) || return 1
   _verynginx_validate_source "${src_dir}" || return 1
 
@@ -673,16 +902,29 @@ install_verynginx() {
   fi
 
   backup="${nginx_conf}.lnmp-pre-verynginx.$(date +%Y%m%d%H%M%S)"
-  cp -a "${nginx_conf}" "${backup}" || {
+  local backup_seq=1
+  while [ -e "${backup}" ]; do
+    backup="${nginx_conf}.lnmp-pre-verynginx.$(date +%Y%m%d%H%M%S)-${backup_seq}"
+    backup_seq=$((backup_seq + 1))
+  done
+  cp -a -- "${nginx_conf}" "${backup}" || {
     echo "${CFAILURE}Failed to back up ${nginx_conf}.${CEND}"
     return 1
   }
+  snapshot_dir="${backup}.files"
+  if ! _verynginx_snapshot_configs "${nginx_conf}" "${snapshot_dir}" \
+    || ! _verynginx_snapshot_helper_state "${snapshot_dir}" "${nginx_conf}"; then
+    echo "${CFAILURE}Failed to snapshot nginx configuration/helper state; nothing changed.${CEND}"
+    rm -rf -- "${snapshot_dir}"
+    return 1
+  fi
 
   [ -e "${verynginx_install_dir}" ] || prefix_created=y
   if ! _verynginx_prepare_admin "${src_dir}"; then
     if [ "${prefix_created}" = y ]; then
-      rm -rf "${verynginx_install_dir}"
+      rm -rf -- "${verynginx_install_dir}"
     fi
+    rm -rf -- "${snapshot_dir}"
     return 1
   fi
 
@@ -695,6 +937,16 @@ install_verynginx() {
     echo "${CMSG}Detected legacy ngx_lua_waf, removing it...${CEND}"
     if ! _verynginx_disable_legacy_lua_waf; then
       echo "${CFAILURE}Failed to remove legacy ngx_lua_waf include from ${nginx_conf}.${CEND}"
+      rollback_rc=0
+      _verynginx_rollback_install "${nginx_conf}" "${backup}" "${snapshot_dir}" || rollback_rc=1
+      if [ "${prefix_created}" = y ]; then
+        rm -rf -- "${verynginx_install_dir}"
+      fi
+      if [ "${rollback_rc}" -eq 0 ]; then
+        rm -rf -- "${snapshot_dir}"
+      else
+        echo "${CWARNING}Rollback snapshot kept at ${snapshot_dir}${CEND}"
+      fi
       return 1
     fi
   fi
@@ -709,9 +961,15 @@ install_verynginx() {
   fi
   if [ "${rc}" -ne 0 ]; then
     echo "${CFAILURE}VeryNginx install-lnmp.sh failed (exit ${rc}).${CEND}"
-    _verynginx_rollback_nginx_conf "${nginx_conf}" "${backup}" || true
+    rollback_rc=0
+    _verynginx_rollback_install "${nginx_conf}" "${backup}" "${snapshot_dir}" || rollback_rc=1
     if [ "${prefix_created}" = y ] && [ -d "${verynginx_install_dir}" ]; then
-      rm -rf "${verynginx_install_dir}"
+      rm -rf -- "${verynginx_install_dir}"
+    fi
+    if [ "${rollback_rc}" -eq 0 ]; then
+      rm -rf -- "${snapshot_dir}"
+    else
+      echo "${CWARNING}Rollback snapshot kept at ${snapshot_dir}${CEND}"
     fi
     echo "${CWARNING}nginx.conf backup kept at ${backup}${CEND}"
     return 1
@@ -719,9 +977,15 @@ install_verynginx() {
 
   if ! "${web_install_dir}/sbin/nginx" -t; then
     echo "${CFAILURE}nginx -t failed after VeryNginx install.${CEND}"
-    _verynginx_rollback_nginx_conf "${nginx_conf}" "${backup}" || true
+    rollback_rc=0
+    _verynginx_rollback_install "${nginx_conf}" "${backup}" "${snapshot_dir}" || rollback_rc=1
     if [ "${prefix_created}" = y ] && [ -d "${verynginx_install_dir}" ]; then
-      rm -rf "${verynginx_install_dir}"
+      rm -rf -- "${verynginx_install_dir}"
+    fi
+    if [ "${rollback_rc}" -eq 0 ]; then
+      rm -rf -- "${snapshot_dir}"
+    else
+      echo "${CWARNING}Rollback snapshot kept at ${snapshot_dir}${CEND}"
     fi
     echo "${CWARNING}nginx.conf backup: ${backup}${CEND}"
     return 1
@@ -729,13 +993,21 @@ install_verynginx() {
   if ! verynginx_is_installed || ! verynginx_is_enabled; then
     echo "${CFAILURE}VeryNginx installation verification failed.${CEND}"
     echo "${CWARNING}Check ${nginx_conf} for lua_shared_dict / *_by_lua_file injections.${CEND}"
-    _verynginx_rollback_nginx_conf "${nginx_conf}" "${backup}" || true
+    rollback_rc=0
+    _verynginx_rollback_install "${nginx_conf}" "${backup}" "${snapshot_dir}" || rollback_rc=1
     if [ "${prefix_created}" = y ] && [ -d "${verynginx_install_dir}" ]; then
-      rm -rf "${verynginx_install_dir}"
+      rm -rf -- "${verynginx_install_dir}"
     fi
+    if [ "${rollback_rc}" -eq 0 ]; then
+      rm -rf -- "${snapshot_dir}"
+    else
+      echo "${CWARNING}Rollback snapshot kept at ${snapshot_dir}${CEND}"
+    fi
+    echo "${CWARNING}nginx.conf backup: ${backup}${CEND}"
     return 1
   fi
 
+  rm -rf -- "${snapshot_dir}"
   if [ "${legacy_waf}" = y ]; then
     _verynginx_remove_legacy_lua_waf_files || true
     echo "${CMSG}Legacy ngx_lua_waf removed.${CEND}"
