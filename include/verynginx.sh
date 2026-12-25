@@ -14,15 +14,16 @@ _verynginx_script_dir=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && 
 verynginx_tool_py="${verynginx_tool_py:-${_verynginx_script_dir}/verynginx_tool.py}"
 verynginx_repo_url="${VERYNGINX_REPO_URL:-https://github.com/nengfeng/VeryNginx.git}"
 verynginx_src_dir="${VERYNGINX_SRC_DIR:-}"
-# options.conf supplies the reviewed pin. VERYNGINX_COMMIT is an explicit
-# operator override for testing/pre-release validation and must still be a
-# full 40-hex commit that every source path is checked against.
-verynginx_default_commit="ddc5fcb1a73780318baac1c14234125210764ddb"
+# Source version selection:
+# - a non-empty verynginx_commit (options.conf or VERYNGINX_COMMIT) pins an
+#   exact full 40-hex commit for releases/rollbacks;
+# - leaving it empty follows verynginx_ref (default main) when cloning, or the
+#   current clean HEAD of an existing local checkout, so routine VeryNginx
+#   updates do not require editing options.conf.
 if [ -n "${VERYNGINX_COMMIT:-}" ]; then
   verynginx_commit="${VERYNGINX_COMMIT}"
-elif [ -z "${verynginx_commit:-}" ]; then
-  verynginx_commit="${verynginx_default_commit}"
 fi
+verynginx_ref="${VERYNGINX_REF:-${verynginx_ref:-main}}"
 
 # VN_PREFIX is the upstream contract; options.conf provides the LNMP-side
 # default. An explicit --verynginx_prefix wins because addons.sh assigns it
@@ -279,18 +280,33 @@ _verynginx_pinned_commit() {
   printf '%s\n' "${pin}"
 }
 
+_verynginx_validate_ref() {
+  local ref="${verynginx_ref:-main}"
+  if [[ ! "${ref}" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "${ref}" == -* ]]; then
+    echo "${CFAILURE}Invalid VeryNginx ref: ${ref}${CEND}" >&2
+    return 1
+  fi
+  printf '%s\n' "${ref}"
+}
+
 _verynginx_verify_source_pin() {
-  local src_dir=$1 pin actual dirty
-  pin=$(_verynginx_pinned_commit) || return 1
+  local src_dir=$1 pin="" actual dirty
+  if [ -n "${verynginx_commit:-}" ]; then
+    pin=$(_verynginx_pinned_commit) || return 1
+  fi
   if [ ! -d "${src_dir}/.git" ]; then
-    echo "${CFAILURE}VeryNginx source is not a git checkout; cannot verify pinned commit ${pin}: ${src_dir}${CEND}" >&2
+    if [ -n "${pin}" ]; then
+      echo "${CFAILURE}VeryNginx source is not a git checkout; cannot verify pinned commit ${pin}: ${src_dir}${CEND}" >&2
+    else
+      echo "${CFAILURE}VeryNginx source is not a git checkout: ${src_dir}${CEND}" >&2
+    fi
     return 1
   fi
   actual=$(git -C "${src_dir}" rev-parse HEAD 2>/dev/null) || {
     echo "${CFAILURE}Unable to read VeryNginx source HEAD in ${src_dir}.${CEND}" >&2
     return 1
   }
-  if [ "${actual}" != "${pin}" ]; then
+  if [ -n "${pin}" ] && [ "${actual}" != "${pin}" ]; then
     echo "${CFAILURE}VeryNginx source HEAD mismatch in ${src_dir}.${CEND}" >&2
     echo "${CWARNING}Expected pinned commit ${pin}, found ${actual}.${CEND}" >&2
     echo "${CWARNING}Remove/update the checkout or set VERYNGINX_COMMIT only after review.${CEND}" >&2
@@ -314,10 +330,13 @@ _verynginx_verify_source_pin() {
 }
 
 _verynginx_source_dir() {
-  local base candidate
+  local base candidate ref pin_mode=n
   base="${current_dir:-$(cd "${_verynginx_script_dir}/.." && pwd)}"
 
-  _verynginx_pinned_commit >/dev/null || return 1
+  if [ -n "${verynginx_commit:-}" ]; then
+    _verynginx_pinned_commit >/dev/null || return 1
+    pin_mode=y
+  fi
 
   if [ -n "${verynginx_src_dir}" ]; then
     _verynginx_validate_source "${verynginx_src_dir}" || return 1
@@ -347,22 +366,32 @@ _verynginx_source_dir() {
     return 1
   fi
 
-  echo "${CMSG}Cloning VeryNginx from ${verynginx_repo_url} (commit ${verynginx_commit})...${CEND}" >&2
-  if ! git clone --depth 1 "${verynginx_repo_url}" "${base}/VeryNginx"; then
-    rm -rf "${base}/VeryNginx"
-    echo "${CFAILURE}Failed to clone VeryNginx.${CEND}" >&2
-    return 1
-  fi
+  if [ "${pin_mode}" = y ]; then
+    echo "${CMSG}Cloning VeryNginx from ${verynginx_repo_url} (commit ${verynginx_commit})...${CEND}" >&2
+    if ! git clone --depth 1 "${verynginx_repo_url}" "${base}/VeryNginx"; then
+      rm -rf "${base}/VeryNginx"
+      echo "${CFAILURE}Failed to clone VeryNginx.${CEND}" >&2
+      return 1
+    fi
 
-  if ! git -C "${base}/VeryNginx" fetch --depth 1 origin "${verynginx_commit}"; then
-    rm -rf "${base}/VeryNginx"
-    echo "${CFAILURE}Failed to fetch VeryNginx commit ${verynginx_commit}.${CEND}" >&2
-    return 1
-  fi
-  if ! git -C "${base}/VeryNginx" checkout --detach "${verynginx_commit}"; then
-    rm -rf "${base}/VeryNginx"
-    echo "${CFAILURE}Failed to checkout VeryNginx commit ${verynginx_commit}.${CEND}" >&2
-    return 1
+    if ! git -C "${base}/VeryNginx" fetch --depth 1 origin "${verynginx_commit}"; then
+      rm -rf "${base}/VeryNginx"
+      echo "${CFAILURE}Failed to fetch VeryNginx commit ${verynginx_commit}.${CEND}" >&2
+      return 1
+    fi
+    if ! git -C "${base}/VeryNginx" checkout --detach "${verynginx_commit}"; then
+      rm -rf "${base}/VeryNginx"
+      echo "${CFAILURE}Failed to checkout VeryNginx commit ${verynginx_commit}.${CEND}" >&2
+      return 1
+    fi
+  else
+    ref=$(_verynginx_validate_ref) || return 1
+    echo "${CMSG}Cloning VeryNginx from ${verynginx_repo_url} (ref ${ref})...${CEND}" >&2
+    if ! git clone --depth 1 --branch "${ref}" "${verynginx_repo_url}" "${base}/VeryNginx"; then
+      rm -rf "${base}/VeryNginx"
+      echo "${CFAILURE}Failed to clone VeryNginx ref ${ref}.${CEND}" >&2
+      return 1
+    fi
   fi
 
   if ! _verynginx_validate_source "${base}/VeryNginx" \

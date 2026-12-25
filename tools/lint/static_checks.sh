@@ -897,8 +897,14 @@ grep -q 'VN_TEST_SKIP_HELPER' tools/test_verynginx.sh \
   vn_ok=0
 }
 _vn_pin=$(sed -n 's/^verynginx_commit=//p' options.conf | tail -1)
-if [[ ! "${_vn_pin}" =~ ^[0-9a-f]{40}$ ]]; then
-  echo "  options.conf does not pin a full 40-hex VeryNginx commit"
+_vn_ref=$(sed -n 's/^verynginx_ref=//p' options.conf | tail -1)
+if [ -n "${_vn_pin}" ]; then
+  if [[ ! "${_vn_pin}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "  options.conf verynginx_commit is neither empty nor a full 40-hex commit"
+    vn_ok=0
+  fi
+elif [ -z "${_vn_ref}" ]; then
+  echo "  options.conf needs verynginx_ref when verynginx_commit is empty"
   vn_ok=0
 fi
 grep -q '_verynginx_verify_source_pin' include/verynginx.sh || {

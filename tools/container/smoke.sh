@@ -374,13 +374,27 @@ assert_absent /usr/local/bin/composer
 # health check, config backup, and uninstall without leftovers or config loss.
 stage "2f/4 addons: VeryNginx real upstream install -> verify -> uninstall"
 VN_PIN=$(sed -n 's/^verynginx_commit=//p' options.conf | tail -n 1)
-if [ -z "${VN_PIN}" ] || ! git clone --no-checkout https://github.com/nengfeng/VeryNginx.git ./VeryNginx > smoke-verynginx.log 2>&1 \
-   || ! git -C ./VeryNginx fetch --depth 1 origin "${VN_PIN}" >> smoke-verynginx.log 2>&1 \
-   || ! git -C ./VeryNginx checkout --detach "${VN_PIN}" >> smoke-verynginx.log 2>&1; then
-  bad "could not clone pinned VeryNginx commit ${VN_PIN:-<empty>}"
+VN_REF=$(sed -n 's/^verynginx_ref=//p' options.conf | tail -n 1)
+VN_REF=${VN_REF:-main}
+VN_CLONE_OK=n
+if [ -n "${VN_PIN}" ]; then
+  if git clone --no-checkout https://github.com/nengfeng/VeryNginx.git ./VeryNginx > smoke-verynginx.log 2>&1 \
+     && git -C ./VeryNginx fetch --depth 1 origin "${VN_PIN}" >> smoke-verynginx.log 2>&1 \
+     && git -C ./VeryNginx checkout --detach "${VN_PIN}" >> smoke-verynginx.log 2>&1; then
+    VN_CLONE_OK=y
+  fi
+  VN_TARGET_DESC="pinned VeryNginx commit ${VN_PIN}"
+else
+  if git clone --depth 1 --branch "${VN_REF}" https://github.com/nengfeng/VeryNginx.git ./VeryNginx > smoke-verynginx.log 2>&1; then
+    VN_CLONE_OK=y
+  fi
+  VN_TARGET_DESC="VeryNginx ref ${VN_REF}"
+fi
+if [ "${VN_CLONE_OK}" != y ]; then
+  bad "could not clone ${VN_TARGET_DESC}"
   tail -n 20 smoke-verynginx.log
 else
-  ok "cloned pinned VeryNginx commit ${VN_PIN}"
+  ok "cloned ${VN_TARGET_DESC} ($(git -C ./VeryNginx rev-parse --short HEAD 2>/dev/null || echo unknown))"
   if VN_ADMIN_PASSWORD='SmokeVn2026' ./addons.sh --verynginx -i >> smoke-verynginx.log 2>&1; then
     ok "addons.sh --verynginx -i exited 0"
   else

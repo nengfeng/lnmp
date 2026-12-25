@@ -505,7 +505,7 @@ echo "$fallback_hooks" | grep -q 'location @vn_proxy' \
   && ok "vhost hooks fallback includes proxy vars, @vn_proxy and dashboard locations" \
   || ko "vhost hooks fallback is incomplete"
 
-echo "== real pinned upstream contract =="
+echo "== real upstream contract =="
 _upstream=""
 for _cand in "${VERYNGINX_TEST_UPSTREAM:-}" /opt/p/VeryNginx /opt/VeryNginx /root/VeryNginx "$ROOT/VeryNginx"; do
   [ -n "$_cand" ] || continue
@@ -515,9 +515,7 @@ for _cand in "${VERYNGINX_TEST_UPSTREAM:-}" /opt/p/VeryNginx /opt/VeryNginx /roo
   fi
 done
 if [ -z "$_upstream" ]; then
-  echo "  [SKIP] pinned VeryNginx checkout not available (set VERYNGINX_TEST_UPSTREAM)"
-elif [ "$(git -C "$_upstream" rev-parse HEAD 2>/dev/null)" != "$verynginx_default_commit" ]; then
-  echo "  [SKIP] $_upstream is not at pinned commit $verynginx_default_commit"
+  echo "  [SKIP] VeryNginx checkout not available (set VERYNGINX_TEST_UPSTREAM)"
 else
   bash -n "$_upstream/install-lnmp.sh" \
     && ! _verynginx_upstream_prompts_changed "$_upstream/install-lnmp.sh" \
@@ -563,11 +561,20 @@ PY
   fi
 fi
 
-echo "== pinned upstream source resolution =="
-grep -q "^verynginx_commit=${verynginx_default_commit}$" "$ROOT/options.conf" \
-  && ok "repo options.conf pins the reviewed VeryNginx commit" \
-  || ko "options.conf does not pin the reviewed VeryNginx commit"
+echo "== upstream source resolution =="
+_vn_options_pin=$(sed -n 's/^verynginx_commit=//p' "$ROOT/options.conf" | tail -n 1)
+_vn_options_ref=$(sed -n 's/^verynginx_ref=//p' "$ROOT/options.conf" | tail -n 1)
+if [ -n "$_vn_options_pin" ]; then
+  [[ "$_vn_options_pin" =~ ^[0-9a-f]{40}$ ]] \
+    && ok "options.conf pins a full VeryNginx commit" \
+    || ko "options.conf has an invalid VeryNginx commit pin"
+else
+  [ -n "$_vn_options_ref" ] \
+    && ok "options.conf follows VeryNginx ref ${_vn_options_ref} without editing a pin" \
+    || ko "options.conf neither pins a commit nor sets verynginx_ref"
+fi
 _saved_commit="$verynginx_commit"
+_saved_ref="$verynginx_ref"
 verynginx_commit="not-a-full-sha"
 if _verynginx_pinned_commit >/dev/null 2>&1; then
   ko "non-SHA VeryNginx pin was accepted"
@@ -587,6 +594,7 @@ make_vn_repo() {
   git -C "$dir" config user.name test
   git -C "$dir" add -A
   git -C "$dir" commit -qm "fixture"
+  git -C "$dir" branch -M main
   git -C "$dir" rev-parse HEAD
 }
 _repo_commit=$(make_vn_repo "$work/pin-src")
@@ -594,6 +602,35 @@ _saved_src="$verynginx_src_dir"
 _saved_repo_url="$verynginx_repo_url"
 _saved_current_dir="$current_dir"
 verynginx_src_dir="$work/pin-src"
+
+# Default mode: no pin; use the clean local checkout's current HEAD.
+verynginx_commit=""
+verynginx_ref="main"
+[ "$(_verynginx_source_dir)" = "$work/pin-src" ] \
+  && ok "explicit clean source is accepted without a commit pin" \
+  || ko "unpinned explicit source was rejected"
+printf '# dirty\n' >> "$work/pin-src/install-lnmp.sh"
+if _verynginx_source_dir >/dev/null 2>&1; then
+  ko "dirty VeryNginx source was accepted without a commit pin"
+else
+  ok "dirty VeryNginx source is rejected without a commit pin"
+fi
+git -C "$work/pin-src" reset --hard -q
+mkdir -p "$work/pin-src/luajit2/src"
+: > "$work/pin-src/luajit2/src/luajit.h"
+[ "$(_verynginx_source_dir 2>/dev/null)" = "$work/pin-src" ] \
+  && ok "untracked luajit2 reference dir does not fail the clean check" \
+  || ko "untracked luajit2 reference dir was rejected as dirty"
+rm -rf "$work/pin-src/luajit2"
+printf 'scratch\n' > "$work/pin-src/scratch.txt"
+if _verynginx_source_dir >/dev/null 2>&1; then
+  ko "unrelated untracked file in VeryNginx source was accepted"
+else
+  ok "unrelated untracked file in VeryNginx source is still rejected"
+fi
+rm -f "$work/pin-src/scratch.txt"
+
+# Optional strict pin mode.
 verynginx_commit="$_repo_commit"
 [ "$(_verynginx_source_dir)" = "$work/pin-src" ] \
   && ok "explicit source at the pinned commit is accepted" \
@@ -604,30 +641,49 @@ if _verynginx_source_dir >/dev/null 2>&1; then
 else
   ok "explicit source at a different commit is rejected"
 fi
-verynginx_commit="$_repo_commit"
-printf '# dirty\n' >> "$work/pin-src/install-lnmp.sh"
-if _verynginx_source_dir >/dev/null 2>&1; then
-  ko "dirty VeryNginx source was accepted"
-else
-  ok "dirty VeryNginx source is rejected"
-fi
-git -C "$work/pin-src" reset --hard -q
-mkdir -p "$work/pin-src/luajit2/src"
-: > "$work/pin-src/luajit2/src/luajit.h"
-[ "$(_verynginx_source_dir 2>/dev/null)" = "$work/pin-src" ] \
-  && ok "untracked luajit2 reference dir does not fail the pin check" \
-  || ko "untracked luajit2 reference dir was rejected as dirty"
-rm -rf "$work/pin-src/luajit2"
-printf 'scratch\n' > "$work/pin-src/scratch.txt"
-if _verynginx_source_dir >/dev/null 2>&1; then
-  ko "unrelated untracked file in VeryNginx source was accepted"
-else
-  ok "unrelated untracked file in VeryNginx source is still rejected"
-fi
-rm -f "$work/pin-src/scratch.txt"
+verynginx_commit=""
 verynginx_src_dir=""
 
 verynginx_repo_url="file://$work/pin-src"
+
+# Default mode: clone follows verynginx_ref.
+verynginx_ref="main"
+current_dir="$work/clone-unpinned-base"
+mkdir -p "$current_dir"
+_cloned_dir=$(_verynginx_source_dir)
+[ "$_cloned_dir" = "$current_dir/VeryNginx" ] \
+  && [ "$(git -C "$_cloned_dir" rev-parse HEAD 2>/dev/null)" = "$_repo_commit" ] \
+  && ok "unpinned clone checks out the configured ref (main)" \
+  || ko "unpinned clone did not land on the configured ref"
+
+current_dir="$work/badref-base"
+mkdir -p "$current_dir"
+verynginx_ref="--upload-pack=evil"
+if _verynginx_source_dir >/dev/null 2>&1; then
+  ko "unsafe VeryNginx ref was accepted"
+else
+  ok "unsafe VeryNginx ref is rejected"
+fi
+[ ! -e "$current_dir/VeryNginx" ] \
+  && ok "rejected ref does not leave a clone" \
+  || ko "rejected ref left a clone behind"
+
+verynginx_ref="no-such-branch"
+current_dir="$work/failclone-unpinned-base"
+mkdir -p "$current_dir"
+if _verynginx_source_dir >/dev/null 2>&1; then
+  ko "clone of a missing ref was reported as success"
+else
+  ok "clone of a missing ref fails"
+fi
+[ ! -e "$current_dir/VeryNginx" ] \
+  && ok "failed unpinned clone removes the partial clone" \
+  || ko "failed unpinned clone left a partial checkout"
+
+verynginx_ref="main"
+
+# Optional strict pin mode: clone checks out the pinned commit.
+verynginx_commit="$_repo_commit"
 current_dir="$work/clone-base"
 mkdir -p "$current_dir"
 _cloned_dir=$(_verynginx_source_dir)
@@ -661,10 +717,17 @@ fi
   && ok "rejected existing checkout is left untouched for operator review" \
   || ko "rejected existing checkout was modified unexpectedly"
 
+# Without a pin, the existing clean checkout is used as-is.
+verynginx_commit=""
+[ "$(_verynginx_source_dir 2>/dev/null)" = "$current_dir/VeryNginx" ] \
+  && ok "existing clean checkout is accepted when no commit is pinned" \
+  || ko "existing clean checkout was rejected without a pin"
+
 verynginx_src_dir="$_saved_src"
 verynginx_repo_url="$_saved_repo_url"
 current_dir="$_saved_current_dir"
 verynginx_commit="$_saved_commit"
+verynginx_ref="$_saved_ref"
 
 echo "== legacy ngx_lua_waf cleanup =="
 mkdir -p "${web_install_dir}/conf/waf"
