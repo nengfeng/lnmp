@@ -50,9 +50,14 @@ ensure_luajit() {
   local header="${WEB_LUAJIT_INC}/luajit.h"
   local file="luajit2-${luajit2_ver}.tar.gz"
   local dir="luajit2-${luajit2_ver}"
+  # 与默认 5.1 行为相比，开启 LUA52COMPAT 才能拿到 table.unpack、__pairs、
+  # os.execute 返回布尔值等 Lua 5.2 兼容语义；stamp 带上构建变体，旧安装会
+  # 在下次安装/升级时自动重编译一次，而不是一直复用未开该开关的库。
+  local luajit_xcflags="-DLUAJIT_ENABLE_LUA52COMPAT"
+  local stamp="${luajit2_ver}+lua52compat"
   local reason
 
-  reason=$(_lib_rebuild_reason "${luajit2_ver}" "${marker}" _luajit2_installed_ver)
+  reason=$(_lib_rebuild_reason "${stamp}" "${marker}" _luajit2_installed_ver)
   if [ ! -e "${marker}" ] || [ ! -f "${header}" ] || [ -n "${reason}" ]; then
     if [ -n "${reason}" ]; then
       echo "${CWARNING}LuaJIT rebuild required (${reason}); rebuilding...${CEND}"
@@ -64,11 +69,12 @@ ensure_luajit() {
     rm -rf "${dir}"
     tar xzf "${file}" || return 1
     pushd "${dir}" > /dev/null || return 1
-    if ! make -j"$(nproc)" || ! make install; then
+    if ! make -j"$(nproc)" XCFLAGS="${luajit_xcflags}" \
+      || ! make install XCFLAGS="${luajit_xcflags}"; then
       popd > /dev/null
       return 1
     fi
-    echo "${luajit2_ver}" > "${WEB_LUAJIT_LIB%/*}/.lnmp-luajit2.version"
+    echo "${stamp}" > "${WEB_LUAJIT_LIB%/*}/.lnmp-luajit2.version"
     popd > /dev/null
     rm -rf "${dir}"
     ldconfig

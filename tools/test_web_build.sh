@@ -66,7 +66,7 @@ tar(){
 }
 
 make(){
-  echo "$PWD" >> "$MAKE_LOG"
+  echo "$PWD $*" >> "$MAKE_LOG"
   case "$PWD" in
     */luajit2-*)
       mkdir -p "${WEB_LUAJIT_LIB%/*}" "${WEB_LUAJIT_INC}"
@@ -107,20 +107,30 @@ export_lua_env
 echo "== ensure_luajit =="
 mkdir -p "${WEB_LUAJIT_LIB%/*}" "${WEB_LUAJIT_INC}"
 : > "${WEB_LUAJIT_LIB}"; : > "${WEB_LUAJIT_INC}/luajit.h"
-echo "${luajit2_ver}" > "${WEB_LUAJIT_LIB%/*}/.lnmp-luajit2.version"
+echo "${luajit2_ver}+lua52compat" > "${WEB_LUAJIT_LIB%/*}/.lnmp-luajit2.version"
 : > "$MAKE_LOG"
 ensure_luajit >/dev/null 2>&1
 [ $? -eq 0 ] && [ ! -s "$MAKE_LOG" ] \
   && ok "current LuaJIT is reused without rebuilding" \
   || ko "current LuaJIT was rebuilt or failed"
 
+# A stamp from before LUA52COMPAT was enabled must trigger one rebuild.
+echo "${luajit2_ver}" > "${WEB_LUAJIT_LIB%/*}/.lnmp-luajit2.version"
+: > "$MAKE_LOG"
+ensure_luajit y >/dev/null 2>&1
+[ $? -eq 0 ] && [ -s "$MAKE_LOG" ] \
+  && [ "$(cat "${WEB_LUAJIT_LIB%/*}/.lnmp-luajit2.version")" = "${luajit2_ver}+lua52compat" ] \
+  && ok "legacy LuaJIT stamp triggers rebuild with the new build variant" \
+  || ko "legacy LuaJIT stamp was reused without enabling LUA52COMPAT"
+
 rm -f "${WEB_LUAJIT_LIB}" "${WEB_LUAJIT_INC}/luajit.h" "${WEB_LUAJIT_LIB%/*}/.lnmp-luajit2.version"
 : > "$MAKE_LOG"
 ensure_luajit y >/dev/null 2>&1
 [ -s "${WEB_LUAJIT_LIB}" ] && [ -s "${WEB_LUAJIT_INC}/luajit.h" ] \
   && [ -s "$MAKE_LOG" ] && [ -s "$FETCH_LOG" ] \
-  && ok "missing LuaJIT is fetched and rebuilt" \
-  || ko "LuaJIT rebuild did not produce the marker/header"
+  && grep -q 'LUAJIT_ENABLE_LUA52COMPAT' "$MAKE_LOG" \
+  && ok "missing LuaJIT is fetched and rebuilt with LUA52COMPAT" \
+  || ko "LuaJIT rebuild did not produce the marker/header or missed LUA52COMPAT"
 
 echo "== _web_fetch =="
 : > "$FETCH_LOG"

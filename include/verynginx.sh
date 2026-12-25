@@ -300,6 +300,11 @@ _verynginx_verify_source_pin() {
     echo "${CFAILURE}Unable to inspect VeryNginx source worktree in ${src_dir}.${CEND}" >&2
     return 1
   }
+  # luajit2/ is a local, untracked copy of the LuaJIT build LNMP compiles nginx
+  # against. It is kept out of version control on purpose (used to verify Lua
+  # feature support), so it must not fail the dirty-worktree check. Other
+  # untracked or modified files are still rejected.
+  dirty=$(printf '%s\n' "${dirty}" | grep -vE '^\?\? luajit2(/|$)' || true)
   if [ -n "${dirty}" ]; then
     echo "${CFAILURE}VeryNginx source worktree is not clean: ${src_dir}${CEND}" >&2
     printf '%s\n' "${dirty}" | head -n 5 >&2

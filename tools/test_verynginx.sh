@@ -612,6 +612,19 @@ else
   ok "dirty VeryNginx source is rejected"
 fi
 git -C "$work/pin-src" reset --hard -q
+mkdir -p "$work/pin-src/luajit2/src"
+: > "$work/pin-src/luajit2/src/luajit.h"
+[ "$(_verynginx_source_dir 2>/dev/null)" = "$work/pin-src" ] \
+  && ok "untracked luajit2 reference dir does not fail the pin check" \
+  || ko "untracked luajit2 reference dir was rejected as dirty"
+rm -rf "$work/pin-src/luajit2"
+printf 'scratch\n' > "$work/pin-src/scratch.txt"
+if _verynginx_source_dir >/dev/null 2>&1; then
+  ko "unrelated untracked file in VeryNginx source was accepted"
+else
+  ok "unrelated untracked file in VeryNginx source is still rejected"
+fi
+rm -f "$work/pin-src/scratch.txt"
 verynginx_src_dir=""
 
 verynginx_repo_url="file://$work/pin-src"
