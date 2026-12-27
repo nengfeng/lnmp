@@ -1284,7 +1284,10 @@
             <button class="primary small" @click="runRecAnalysis" :disabled="recLoading">{{ recLoading ? '分析中...' : '分析流量' }}</button>
           </div>
           <div v-if="recError" class="error" style="margin-bottom:8px">{{ recError }}</div>
-          <div v-if="recs.length === 0" class="empty">暂无推荐。点击"分析流量"扫描最近被拦截的命中。</div>
+          <div v-if="recs.length === 0" class="empty">
+            <div>暂无推荐。</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:6px">点击「分析流量」扫描最近被拦截的命中；推荐基于 WAF 规则命中记录，需先启用规则或让推荐引擎运行一段时间。</div>
+          </div>
            <table v-else style="font-size:13px">
              <thead><tr><th scope="col">模式</th><th scope="col">分类</th><th scope="col">严重级别</th><th scope="col">动作</th><th scope="col">命中</th><th scope="col">状态</th><th scope="col"></th></tr></thead>
             <tbody>
