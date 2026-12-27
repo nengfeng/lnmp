@@ -146,9 +146,15 @@ function _M.apply(ctx, phase)
             ngx.var.vn_proxy_sni    = action.data.sni or action.data.host or ""
             -- Upstream + node identity for the log-phase passive circuit
             -- breaker (plugin/proxy_pass on_log). Empty on non-proxy requests.
+            -- NOTE: the port is embedded with the same tostring semantics the
+            -- breaker key uses (balancer._circuit_breaker_key:
+            -- "cb:<upstream>:<host>:<tostring(port)>"), so a config node with
+            -- a nil port keys as "...:nil" on BOTH the select side and the
+            -- log side — do NOT normalize to 80 here or the breaker keys
+            -- would never match.
             ngx.var.vn_proxy_upstream = action.data.upstream or ""
             ngx.var.vn_proxy_node     = (action.data.node_host or "")
-                .. ":" .. (tostring(action.data.node_port) or "80")
+                .. ":" .. tostring(action.data.node_port)
         end)
         -- Second pass after the exec: the target variables were just
         -- re-applied above, so fall through to the (WS or non-WS) proxy
