@@ -163,14 +163,14 @@
       const healthOk = kbStatus.value.health && kbStatus.value.health.state === 'ok';
       const hasRules = (c.cc_rule_ids && c.cc_rule_ids.length) || (kbStatus.value.cc_rules && kbStatus.value.cc_rules.length);
       return [
-        { id: 'enabled', label: '全局已启用', ok: !!c.enabled },
-        { id: 'observe_first', label: '功能已启用（建议先使用观察模式）', ok: !!c.enabled },
-        { id: 'topology', label: 'topology=direct 已配置（enforce 安装必需）', ok: c.topology === 'direct' },
-        { id: 'scope', label: '已配置受保护地址和端口', ok: (c.protected_addresses||[]).length > 0 && (c.protected_ports||[]).length > 0 },
-        { id: 'helper', label: 'Helper 健康', ok: !!healthOk },
-        { id: 'cc_rules', label: 'CC 规则 ID 已配置（如使用 CC）', ok: !!hasRules || c.cc_enabled === false },
-          { id: 'migration', label: '频率规则 ID 已分配（每条规则独立计数）', ok: m.status === 'completed' || m.status === 'no_rules' },
-        { id: 'cc_ready', label: 'CC enforce_ready 已确认（如需 CC 执行）', ok: !!c.cc_enforce_ready || c.cc_enabled === false, auto_ready: kbStatus.value.effective && kbStatus.value.effective.cc && kbStatus.value.effective.cc.auto_ready },
+        { id: 'enabled', label: '全局已启用（内核封禁总开关）', ok: !!c.enabled },
+        { id: 'observe_first', label: '功能已启用，建议先跑观察模式再切 enforce', ok: !!c.enabled },
+        { id: 'topology', label: 'topology=direct 已配置（enforce 模式写 nftables 必需）', ok: c.topology === 'direct' },
+        { id: 'scope', label: '已配置受保护地址和端口（scope binding 未定则写不进 nftables）', ok: (c.protected_addresses||[]).length > 0 && (c.protected_ports||[]).length > 0 },
+        { id: 'helper', label: 'Helper 健康（nftables 执行进程可达）', ok: !!healthOk },
+        { id: 'cc_rules', label: 'CC 规则 ID 已配置（仅使用 CC 自动封禁时需要）', ok: !!hasRules || c.cc_enabled === false },
+          { id: 'migration', label: '频率规则 ID 已分配（v2 计数器命名空间冷切换完成）', ok: m.status === 'completed' || m.status === 'no_rules' },
+        { id: 'cc_ready', label: 'CC enforce_ready 已确认（仅使用 CC 执行时需要；自动就绪后可一键启用）', ok: !!c.cc_enforce_ready || c.cc_enabled === false, auto_ready: kbStatus.value.effective && kbStatus.value.effective.cc && kbStatus.value.effective.cc.auto_ready },
       ];
     });
 

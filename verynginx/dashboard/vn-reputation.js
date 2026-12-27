@@ -324,6 +324,13 @@
     // the previous IP; the requested tab always refetches for fresh numbers.
     async function repOpenDetail(ip, tab) {
       const t = tab || 'overview';
+      // 已打开同一 IP 的详情框时仅切换 tab，避免重复拉取数据。
+      if (repDetailModal.show && repDetailModal.ip === ip && repDetailModal.dataIp === ip && repDetailModal.data) {
+        repDetailModal.tab = t;
+        if (t === 'hits') repLoadHits(ip);
+        if (t === 'geo') repLoadGeo(ip);
+        return;
+      }
       if (repDetailModal.dataIp !== ip) {
         repDetailModal.data = null;
         repDetailModal.hits = null;

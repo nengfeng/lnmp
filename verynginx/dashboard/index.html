@@ -2478,7 +2478,7 @@
               @input="kbNewTTLErr = ''"
               @blur="kbNewTTLErr = (!Number.isInteger(kbNewTTL) || kbNewTTL < 60) ? '请输入整数秒数，最少 60 秒' : ''">
             <div v-if="kbNewTTLErr" id="kb-new-ttl-err" role="alert" style="font-size:11px;color:var(--danger);margin-top:2px">{{ kbNewTTLErr }}</div>
-            <button class="small primary" :disabled="kbBusy" @click="kbPromote"><span v-if="kbBusy" class="spinner"></span>封禁 IP</button>
+            <button class="small primary" :disabled="kbBusy || !kbNewIP.trim() || !!kbNewIPErr" @click="kbPromote"><span v-if="kbBusy" class="spinner"></span>封禁 IP</button>
           </div>
         </div>
 
