@@ -172,10 +172,17 @@ http {
     server {
         listen 80;
         set $vn_proxy_scheme "http";
+        set $vn_proxy_host $host;
+        set $vn_proxy_port "80";
+        set $vn_proxy_sni '';
+        set $vn_proxy_peer '';
+        set $vn_proxy_upstream '';
+        set $vn_proxy_node '';
         rewrite_by_lua_file /opt/verynginx/on_rewrite.lua;
         access_by_lua_file /opt/verynginx/on_access.lua;
         log_by_lua_file /opt/verynginx/on_log.lua;
-        location @vn_proxy { proxy_pass http://vn_dynamic_upstream; }
+        location @vn_proxy { proxy_pass $vn_proxy_scheme://vn_dynamic_upstream; }
+        location @vn_proxy_ws { proxy_pass $vn_proxy_scheme://vn_dynamic_upstream; }
         location /verynginx/static/ { alias /opt/verynginx/dashboard/; }
         location /verynginx/ { }
     }
@@ -455,12 +462,18 @@ mkdir -p "${verynginx_install_dir}/nginx_conf" "${verynginx_install_dir}/dashboa
 cat > "${verynginx_install_dir}/nginx_conf/in_server_block.conf" <<'EOF'
 # VeryNginx v2 - server block configuration
 set $vn_proxy_scheme "http";
+set $vn_proxy_peer '';
+set $vn_proxy_upstream '';
+set $vn_proxy_node '';
 rewrite_by_lua_file /opt/verynginx/on_rewrite.lua;
 location / {
     try_files $uri $uri/ /index.html;
 }
 location @vn_proxy {
-    proxy_pass http://vn_dynamic_upstream;
+    proxy_pass $vn_proxy_scheme://vn_dynamic_upstream;
+}
+location @vn_proxy_ws {
+    proxy_pass $vn_proxy_scheme://vn_dynamic_upstream;
 }
 location /verynginx/static/ {
     alias /opt/verynginx/dashboard/;
@@ -473,8 +486,9 @@ hooks=$(verynginx_vhost_hooks "${verynginx_install_dir}")
 echo "$hooks" | grep -q "rewrite_by_lua_file ${verynginx_install_dir}/on_rewrite.lua" \
   && ok "vhost hooks rewrite prefix paths from the upstream template" \
   || ko "vhost hooks did not rewrite the prefix"
-echo "$hooks" | grep -q 'location @vn_proxy' && echo "$hooks" | grep -q 'location /verynginx/static/' \
-  && ok "vhost hooks include @vn_proxy and dashboard static" \
+echo "$hooks" | grep -q 'location @vn_proxy' && echo "$hooks" | grep -q 'location @vn_proxy_ws' \
+  && echo "$hooks" | grep -qF 'set $vn_proxy_upstream' && echo "$hooks" | grep -q 'location /verynginx/static/' \
+  && ok "vhost hooks include @vn_proxy, @vn_proxy_ws, M10 vars and dashboard static" \
   || ko "vhost hooks are missing upstream blocks"
 ! echo "$hooks" | grep -q 'try_files \$uri \$uri/ /index.html' \
   && ok "vhost hooks drop the upstream location / fallback" \
@@ -499,10 +513,15 @@ fi
 mkdir -p "$work/vn-notemplate"
 fallback_hooks=$(verynginx_vhost_hooks "$work/vn-notemplate")
 echo "$fallback_hooks" | grep -q 'location @vn_proxy' \
+  && echo "$fallback_hooks" | grep -q 'location @vn_proxy_ws' \
   && echo "$fallback_hooks" | grep -qF 'set $vn_proxy_host' \
+  && echo "$fallback_hooks" | grep -qF 'set $vn_proxy_peer' \
+  && echo "$fallback_hooks" | grep -qF 'set $vn_proxy_upstream' \
+  && echo "$fallback_hooks" | grep -qF 'set $vn_proxy_node' \
+  && echo "$fallback_hooks" | grep -q 'proxy_pass \$vn_proxy_scheme://vn_dynamic_upstream' \
   && echo "$fallback_hooks" | grep -q 'location /verynginx/' \
   && echo "$fallback_hooks" | grep -q 'access_by_lua_file' \
-  && ok "vhost hooks fallback includes proxy vars, @vn_proxy and dashboard locations" \
+  && ok "vhost hooks fallback includes proxy vars, @vn_proxy, @vn_proxy_ws and dashboard locations" \
   || ko "vhost hooks fallback is incomplete"
 
 echo "== real upstream contract =="

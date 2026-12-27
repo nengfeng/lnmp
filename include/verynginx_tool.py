@@ -187,11 +187,13 @@ def cleanup_text(text, prefix=''):
     # Proxy variables used by the injected @vn_proxy location.
     text = _drop(
         r'^[ \t]*set[ \t]+\$vn_(?:proxy_scheme|proxy_host|proxy_port|proxy_sni|'
-        r'in_exec|static_root|static_expires)[ \t]+[^;]+;[ \t]*\n?', text)
+        r'proxy_peer|proxy_upstream|proxy_node|in_exec|static_root|'
+        r'static_expires)[ \t]+[^;]+;[ \t]*\n?', text)
 
     # Location / upstream blocks whose names are unambiguously VeryNginx's.
     text = _drop_block(text, r'location[ \t]+/verynginx/static/')
     text = _drop_block(text, r'location[ \t]+/verynginx/')
+    text = _drop_block(text, r'location[ \t]+@vn_proxy_ws')
     text = _drop_block(text, r'location[ \t]+@vn_proxy')
     text = _drop_block(text, r'upstream[ \t]+vn_dynamic_upstream')
 
