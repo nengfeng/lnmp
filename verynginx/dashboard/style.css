@@ -48,6 +48,8 @@ a:focus-visible,button:focus-visible,select:focus-visible,textarea:focus-visible
 .seg button{background:transparent;color:var(--muted);border:none;border-radius:0;padding:2px 9px;font-size:11px}
 .seg button+button{border-left:1px solid var(--border)}
 .seg button.active{background:var(--primary);color:#fff}
+/* Generic active state for toggle-style filter buttons (e.g. "only disabled"). */
+.outline.active{background:var(--primary);color:#fff;border-color:var(--primary)}
 .spinner{display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:vnspin .7s linear infinite;vertical-align:-2px;margin-right:6px}
 @keyframes vnspin{to{transform:rotate(360deg)}}
 button.primary{background:var(--primary);color:#fff}button.primary:hover{background:var(--primary-hover)}
@@ -93,6 +95,9 @@ textarea.code-editor:focus{outline:1px solid var(--primary)}
 .mb-8{margin-bottom:8px}.mb-16{margin-bottom:16px}.mt-16{margin-top:16px}
 .tag{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600}
 .tag-ok{background:var(--success-bg);color:var(--success-text)}
+/* Disabled WAF rule rows: muted so operators can spot inactive rules at a glance. */
+tr.row-disabled{opacity:.55}
+tr.row-disabled:hover{opacity:.85}
 .tag-err{background:var(--danger-bg);color:var(--danger-text)}
 .tag-warn{background:var(--warning-bg);color:var(--warning-text)}
 .tag-info{background:var(--info-bg);color:var(--info-text)}

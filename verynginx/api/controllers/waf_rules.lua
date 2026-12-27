@@ -113,6 +113,18 @@ local function handle_list_waf_rules()
         rules = filtered
     end
 
+    -- Filter by enabled state (only "false" is meaningful: show disabled rules)
+    local enabled = args.enabled
+    if enabled and enabled == 'false' then
+        local filtered = {}
+        for _, r in ipairs(rules) do
+            if r.enable == false then
+                filtered[#filtered + 1] = r
+            end
+        end
+        rules = filtered
+    end
+
     -- Pagination
     local page = tonumber(args.page) or 1
     local limit = tonumber(args.limit) or 20

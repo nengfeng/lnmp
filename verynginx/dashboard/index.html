@@ -996,6 +996,7 @@
                <option value="medium">中</option>
                <option value="low">低</option>
              </select>
+             <button type="button" class="outline small" :class="{active:wafFilterDisabled===true}" @click="wafToggleDisabledFilter" title="只显示已禁用的规则" :aria-pressed="wafFilterDisabled===true">仅已禁用</button>
              <input v-model="wafRulesTbl.state.filter" class="tbl-filter" style="flex:1;min-width:160px;margin-bottom:0" placeholder="过滤当前页规则（名称/分类/标签…）">
           </div>
           <div v-if="wafSelectedIds.length" class="mb-8" style="gap:8px;align-items:center;display:flex;flex-wrap:wrap">
@@ -1041,7 +1042,7 @@
                      <div style="font-size:12px;color:var(--muted);margin-top:6px">也可以在「分析」页运行推荐引擎，从被拦截流量自动生成规则建议</div>
                    </template>
                  </td></tr>
-                 <tr v-for="r in wafRulesTbl.rows" :key="r.id">
+                 <tr v-for="r in wafRulesTbl.rows" :key="r.id" :class="r.enable === false ? 'row-disabled' : ''" :title="r.enable === false ? '该规则已禁用，不会拦截任何请求' : ''">
                   <td style="text-align:center"><input type="checkbox" :value="r.id" v-model="wafSelectedIds" :aria-label="'选择规则 ' + (r.name || r.id)"></td>
                   <td style="text-align:center">
                     <span class="tag" :class="r.enable !== false ? 'tag-ok' : 'tag-warn'"

@@ -23,6 +23,8 @@
     const wafAttackView = ref('stats');
     const wafError = ref('');
     const wafRules = ref([]);
+    // 仅显示已禁用规则过滤器（null=关闭，true=开启）。
+    const wafFilterDisabled = ref(null);
     const wafCategories = ref({});
     const wafPagination = reactive({ page: 1, limit: 20, total: 0, total_pages: 0 });
     const wafFilterCat = ref('');
@@ -201,6 +203,7 @@
         params.append('limit', wafPagination.limit);
         if (wafFilterCat.value) params.append('category', wafFilterCat.value);
         if (wafFilterSev.value) params.append('severity', wafFilterSev.value);
+        if (wafFilterDisabled.value) params.append('enabled', 'false');
         const d = await api('GET', '/verynginx/waf/rules?' + params.toString());
         if (!gWafRules.isCurrent(tok)) return;
         if (d.ret === 'success') {
@@ -1132,6 +1135,13 @@
       loadWafRules();
     }
 
+    // 「仅显示已禁用」叠加在分类/级别筛选之上，同样触发重新拉取。
+    function wafToggleDisabledFilter() {
+      wafFilterDisabled.value = wafFilterDisabled.value === true ? null : true;
+      wafPagination.page = 1;
+      loadWafRules();
+    }
+
     async function wafRefreshAll() {
       await loadWafData();
     }
@@ -1248,6 +1258,8 @@
     view('wafPagination', wafPagination);
     view('wafFilterCat', wafFilterCat);
     view('wafFilterSev', wafFilterSev);
+    view('wafFilterDisabled', wafFilterDisabled);
+    view('wafToggleDisabledFilter', wafToggleDisabledFilter);
     view('wafStatsData', wafStatsData);
     view('wafStatsError', wafStatsError);
     view('wafHistory', wafHistory);
