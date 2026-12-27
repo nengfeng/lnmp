@@ -43,19 +43,34 @@ end
 --- POST /logout - revoke current session
 local function handle_logout()
     local cookie_obj = require("cookie"):new()
+    local rev_ok = true
+    local rev_err
     if cookie_obj then
         local fields = cookie_obj:get_all()
         if fields then
             local prefix = (config and config.cookie_prefix) or "verynginx"
             local token = fields[prefix .. "_session"]
             if token then
-                require("core.session").revoke(token)
+                local ok, err = require("core.session").revoke(token)
+                if not ok then
+                    rev_ok = false
+                    rev_err = err
+                end
                 audit.log("logout", "")
             end
         end
     end
     -- Clear the cookie regardless
     ngx.header["Set-Cookie"] = ((config and config.cookie_prefix) or "verynginx") .. "_session=; Path=/; Max-Age=0"
+    if not rev_ok then
+        -- The client cookie is cleared, but the server-side revocation FAILED,
+        -- so the session token is still usable on the server. surface it rather
+        -- than reporting a clean logout (a silently-valid token is a security
+        -- gap; session.revoke documents this exact risk).
+        ngx.log(ngx.WARN, "logout: session revocation failed: ", tostring(rev_err))
+        return json.encode({ ret = "failed",
+            message = "cookie cleared but session revocation failed: " .. tostring(rev_err) })
+    end
     return json.encode({ ret = "success" })
 end
 

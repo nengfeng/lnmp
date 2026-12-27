@@ -77,9 +77,22 @@ local function pending_index_remove(rule_id)
 end
 
 
+-- A duplicated query key (?page=1&page=2) makes get_uri_args() return an ARRAY
+-- for that key. tonumber(array) raises "bad argument #1 to 'tonumber'" -> 500,
+-- and an equality filter (r.severity == severity) silently matches nothing.
+-- Collapse each key to its FIRST value so handlers see scalars.
+local function normalize_uri_args(args)
+    if type(args) ~= "table" then return args end
+    for k, v in pairs(args) do
+        if type(v) == "table" then args[k] = v[1] end
+    end
+    return args
+end
+
+
 --- GET /waf/rules - list rules with filtering and pagination
 local function handle_list_waf_rules()
-    local args = ngx.req.get_uri_args()
+    local args = normalize_uri_args(ngx.req.get_uri_args())
     local rules_obj = waf_manager.load_rules()
     local rules = (rules_obj and rules_obj.rules) or {}
 
@@ -203,7 +216,7 @@ end
 
 --- GET /waf/rules/history - get change history
 local function handle_waf_rule_history()
-    local args = ngx.req.get_uri_args()
+    local args = normalize_uri_args(ngx.req.get_uri_args())
     local limit = tonumber(args.limit) or 50
     local history = waf_manager.get_history(limit)
     -- Omit full rule_data for list view to reduce payload size
@@ -392,11 +405,30 @@ local DELETE_SENTINEL_FIELDS = {
     hosts = true,
 }
 
+-- Manager-owned bookkeeping / runtime fields. A staged proposal is plain JSON
+-- from the panel; letting it set or delete any of these would corrupt
+-- bookkeeping (version/created_at/updated_at/created_by) or overwrite
+-- runtime statistics the manager aggregates separately (hit_count,
+-- last_triggered, last_matched_uri — the same set merge_rule excludes from
+-- direct updates). Reject at stage AND confirm time.
+local PROTECTED_FIELDS = {
+    created_at = true,
+    created_by = true,
+    updated_at = true,
+    version = true,
+    hit_count = true,
+    last_triggered = true,
+    last_matched_uri = true,
+}
+
 -- Returns ok, err. Empty hosts arrays are normalized to "all hosts" (nil) so
 -- the API behaves the same whether the caller sends [] or the sentinel.
 local function apply_proposed(candidate, proposed)
     for k, v in pairs(proposed) do
         if k ~= "id" then
+            if PROTECTED_FIELDS[k] then
+                return false, "field is manager-owned and cannot be set in a proposal: " .. k
+            end
             if v == DELETE_SENTINEL then
                 if not DELETE_SENTINEL_FIELDS[k] then
                     return false, "field cannot be deleted: " .. tostring(k)
@@ -409,6 +441,13 @@ local function apply_proposed(candidate, proposed)
             end
         end
     end
+    -- Confirm-time bookkeeping, mirroring update_rule (§ update_rule bumps the
+    -- per-rule revision and stamps updated_at): a confirmed staged change IS a
+    -- rule update, so it must advance version and updated_at too. Without this
+    -- the staged path froze the rule's revision, diverging from the direct
+    -- update endpoint.
+    candidate.version = (candidate.version or 1) + 1
+    candidate.updated_at = os.date("!%Y-%m-%dT%H:%M:%SZ")
     return true
 end
 

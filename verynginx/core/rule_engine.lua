@@ -79,8 +79,11 @@ function _M.apply(ctx, phase)
             return
         end
         -- No rule matched — clear proxy vars so the balancer skips.
-        -- Wrap in pcall in case $vn_proxy_host is not defined in nginx.conf.
-        pcall(function() ngx.var.vn_proxy_host = "" end)
+        -- Wrap in pcall in case $vn_proxy_peer is not defined in nginx.conf.
+        pcall(function()
+            ngx.var.vn_proxy_host = ""
+            ngx.var.vn_proxy_peer = ""
+        end)
         return
     end
 
@@ -131,16 +134,27 @@ function _M.apply(ctx, phase)
         -- losing it (peer would fall back to the upstream's 0.0.0.1 dummy
         -- server).
         pcall(function()
-            ngx.var.vn_proxy_host   = action.data.host
+            -- $vn_proxy_host feeds the Host header + SNI name (the upstream
+            -- hostname, NOT the dial IP). $vn_proxy_peer is the resolved IP
+            -- the balancer's set_current_peer actually connects to. Sending
+            -- the IP as the Host header broke vhost routing and desynced Host
+            -- from SNI (which was the hostname).
+            ngx.var.vn_proxy_host   = action.data.proxy_host or action.data.host
+            ngx.var.vn_proxy_peer   = action.data.host
             ngx.var.vn_proxy_port   = action.data.port or "80"
             ngx.var.vn_proxy_scheme = action.data.scheme or "http"
             ngx.var.vn_proxy_sni    = action.data.sni or action.data.host or ""
+            -- Upstream + node identity for the log-phase passive circuit
+            -- breaker (plugin/proxy_pass on_log). Empty on non-proxy requests.
+            ngx.var.vn_proxy_upstream = action.data.upstream or ""
+            ngx.var.vn_proxy_node     = (action.data.node_host or "")
+                .. ":" .. (tostring(action.data.node_port) or "80")
         end)
         -- Second pass after the exec: the target variables were just
-        -- re-applied above, so fall through to the @vn_proxy content phase
-        -- (which proxies) — do NOT exec again. $vn_in_exec cannot guard
-        -- this: the redirect's re-run `set` directives reset it, so the
-        -- marker lives in the per-worker table keyed by the request id.
+        -- re-applied above, so fall through to the (WS or non-WS) proxy
+        -- content phase (which proxies) — do NOT exec again. $vn_in_exec
+        -- cannot guard this: the redirect's re-run `set` directives reset it,
+        -- so the marker lives in the per-worker table keyed by the request id.
         if phase_guard.executed() then
             return
         end
@@ -150,7 +164,11 @@ function _M.apply(ctx, phase)
         end
         pcall(function() ngx.var.vn_in_exec = "1" end)
         phase_guard.mark_executed(action.data)
-        return ngx.exec("@vn_proxy")
+        -- WebSocket rules exec to @vn_proxy_ws (long read/send timeouts so
+        -- idle connections aren't dropped after 60s); everything else uses
+        -- @vn_proxy. This is what consumes the proxy action's `websocket` flag.
+        local target = (action.data.websocket == true) and "@vn_proxy_ws" or "@vn_proxy"
+        return ngx.exec(target)
     elseif action.type == RESULT.STATIC then
         if not static_file or not static_file.serve then
             ngx.log(ngx.ERR, "rule_engine: static_file plugin not loaded")

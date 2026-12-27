@@ -152,14 +152,21 @@ function _M.run()
     -- The target travels in REQUEST VARIABLES set by rule_engine before
     -- ngx.exec — variables survive internal redirects unconditionally,
     -- unlike ngx.ctx (observed lost across exec in the container runtime).
-    local host = ngx.var.vn_proxy_host
-    if not host or host == "" then
-        return
+    -- $vn_proxy_peer is the resolved IP to dial; $vn_proxy_host (the Host
+    -- header / SNI name) is a DIFFERENT variable and is not read here.
+    local peer = ngx.var.vn_proxy_peer
+    if not peer or peer == "" then
+        -- No target resolved (a non-proxy request reached @vn_proxy, or the
+        -- DNS-failure path should have already blocked). Fail closed with 502
+        -- instead of falling through to the upstream's 0.0.0.1 dummy server,
+        -- which surfaces as a raw nginx 500.
+        ngx.log(ngx.WARN, "balancer: no vn_proxy_peer; failing closed")
+        return ngx.exit(502)
     end
     local port = tonumber(ngx.var.vn_proxy_port) or 80
 
     local ngx_balancer = require "ngx.balancer"
-    local ok, err = ngx_balancer.set_current_peer(host, port)
+    local ok, err = ngx_balancer.set_current_peer(peer, port)
     if not ok then
         ngx.log(ngx.ERR, "balancer: set_current_peer failed: ", err)
         return ngx.exit(502)

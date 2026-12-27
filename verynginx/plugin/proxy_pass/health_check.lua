@@ -15,6 +15,38 @@ local function state_key(upstream_name, node)
 end
 
 -- ---------------------------------------------------------------------------
+-- SNI for active TLS probes. Without an SNI the server presents a default /
+-- wrong certificate for virtual-hosted HTTPS upstreams and the probe fails,
+-- so a healthy upstream gets marked unhealthy. Mirrors the proxy_pass SNI
+-- resolution (plugin/proxy_pass/init.lua: rule.sni or node.sni or node.host).
+-- An IP address is not a valid SNI, so IP-named nodes send none.
+-- ---------------------------------------------------------------------------
+local function is_ip_literal(host)
+    if type(host) ~= "string" or host == "" then
+        return false
+    end
+    if host:match("^%d+%.%d+%.%d+%.%d+$") then
+        return true
+    end
+    local bare = host:match("^%[(.-)%]$") or host
+    if bare:find(":") and bare:match("^[%dA-Fa-f.:]+$") then
+        return true
+    end
+    return false
+end
+
+local function probe_sni(node)
+    local sni = node.sni or node.host
+    if type(sni) ~= "string" or sni == "" then
+        return nil
+    end
+    if is_ip_literal(sni) then
+        return nil
+    end
+    return sni
+end
+
+-- ---------------------------------------------------------------------------
 -- Initialization (called from init_worker_by_lua)
 -- ---------------------------------------------------------------------------
 function _M.init()
@@ -81,7 +113,7 @@ function _M.probe_node(node)
         sock:settimeout(timeout)
         local ok, _ = sock:connect(node.host, port)
         if ok and use_ssl then
-            ok = sock:sslhandshake()
+            ok = sock:sslhandshake(nil, probe_sni(node))
         end
         sock:close()
         return ok
@@ -97,7 +129,7 @@ function _M.probe_node(node)
     end
 
     if use_ssl then
-        ok, err = sock:sslhandshake()
+        ok, err = sock:sslhandshake(nil, probe_sni(node))
         if not ok then
             sock:close()
             return false, err

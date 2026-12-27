@@ -86,9 +86,18 @@ function _M.split(desired_entries, remove_entries, opts)
     return chunks, snapshot_id
 end
 
-function _M.chunk_count(desired_entries, remove_entries, chunk_size)
+function _M.chunk_count(desired, remove_entries, chunk_size)
     chunk_size = chunk_size or DEFAULT_CHUNK_SIZE
-    local n = math.ceil(#desired_entries / chunk_size)
+    -- `desired` is either a list of entries (historical callers) or a plain
+    -- count of them (reconciliation passes the to_add+to_update total without
+    -- materialising the list just to measure its length).
+    local n_desired
+    if type(desired) == "number" then
+        n_desired = desired
+    else
+        n_desired = #desired
+    end
+    local n = math.ceil(n_desired / chunk_size)
     if #(remove_entries or {}) > 0 then
         n = math.max(n, 1)
     end

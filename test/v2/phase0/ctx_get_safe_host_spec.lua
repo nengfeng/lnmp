@@ -65,14 +65,15 @@ describe("ctx exposes get_safe_host as a method", function()
 
     it("does not hand out a raw Host header when server_name is absent", function()
         -- get_safe_host exists to prevent Host-header injection into a
-        -- redirect, so it must never return the attacker-controlled value
-        -- when there is a better one.
+        -- redirect, so it must never return the attacker-controlled value.
+        -- With no trusted source (no dashboard_host, no server_name) it
+        -- returns nil; callers build a same-origin (relative) redirect.
         _G.ngx.var.server_name = ""
         _G.ngx.var.host = "evil.example.net"
         package.loaded["core.context"] = nil
         local ctx3 = require "core.context".new()
         local host = ctx3:get_safe_host()
-        assert.is_truthy(host, "a host must always be produced")
+        assert.is_nil(host, "must not fall back to the attacker Host header")
         _G.ngx.var.server_name = "www.hostwyn.com"
     end)
 

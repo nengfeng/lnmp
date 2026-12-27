@@ -47,7 +47,15 @@ function cookie_fake.new(_self)
 end
 
 local session_fake = {}
-function session_fake.revoke(token) session_revoked = token end
+-- Models core.session.revoke's real contract: true on success, false + err on
+-- failure (a silent failure would leave the token usable server-side).
+function session_fake.revoke(token)
+    session_revoked = token
+    if session_fake.fail then
+        return false, session_fake.fail
+    end
+    return true
+end
 
 local KEYS = { "core.config", "api.auth", "api.helpers", "core.audit" }
 local orig = {}
@@ -73,6 +81,7 @@ describe("Auth controller (P2-7)", function()
         login_args = {}
         cookie_fields = {}
         session_revoked = nil
+        session_fake.fail = nil
         auth_fake.cookie_set = nil
         audit_fake.events = {}
         config_fake.auth_strategy = nil
@@ -142,6 +151,17 @@ describe("Auth controller (P2-7)", function()
         local data = json.decode(route("/logout", "POST").h())
         assert.are.equal("success", data.ret)
         assert.is_nil(session_revoked)
+        assert.equal("verynginx_session=; Path=/; Max-Age=0", ngx.header["Set-Cookie"])
+    end)
+
+    it("POST /logout surfaces a failed revocation (token still usable)", function()
+        cookie_fields = { verynginx_session = "tok-999" }
+        session_fake.fail = "shared dict not available"
+        local data = json.decode(route("/logout", "POST").h())
+        assert.are.equal("failed", data.ret)
+        assert.match("revocation failed", data.message)
+        -- The cookie is still cleared even when the server-side revoke fails.
+        assert.are.equal("tok-999", session_revoked)
         assert.equal("verynginx_session=; Path=/; Max-Age=0", ngx.header["Set-Cookie"])
     end)
 

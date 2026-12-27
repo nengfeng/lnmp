@@ -48,7 +48,10 @@ local function lru_add(shared, index_key, value, max_keys)
     local list = {}
     if data then
         local ok, decoded = pcall(json.decode, data)
-        if ok then
+        -- Only a TABLE is a valid LRU index. A corrupted / hand-edited value
+        -- that decodes to a scalar (or a non-list table) must be discarded,
+        -- not indexed with #list, which would raise.
+        if ok and type(decoded) == "table" then
             list = decoded
         end
     end
@@ -73,7 +76,9 @@ local function lru_list(shared, index_key)
         return {}
     end
     local ok, decoded = pcall(json.decode, data)
-    if ok then
+    -- Callers ipairs() this: only a TABLE is iterable; a scalar decode must
+    -- degrade to an empty index rather than raise.
+    if ok and type(decoded) == "table" then
         return decoded
     end
     return {}

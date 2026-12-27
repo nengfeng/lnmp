@@ -26,6 +26,11 @@ function _M.test(condition, ctx)
         end
         return true
     end
-    return true
+    -- Unknown / typo'd operator (e.g. "and", "ANDD", nil): fail safe to
+    -- "match nothing". A match-all fall-through here turned one misspelled
+    -- operator in a block rule into a site-wide 403 (or in a frequency rule,
+    -- a global 429 storm). The empty-conditions guard above already handles
+    -- the no-conditions case; this covers non-empty conditions with a bad op.
+    return false
 end
 return _M

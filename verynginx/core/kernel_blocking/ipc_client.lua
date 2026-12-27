@@ -169,8 +169,14 @@ local function acquire_request_lock()
     local deadline = ngx.time() + 5  -- 5s max wait
     local token = random.hex(8)      -- ownership token
     while ngx.time() < deadline do
-        -- Try to acquire lock (TTL 5s to prevent deadlock on crash)
-        local ok, err = locks:add(request_mutex_key(), token, 5)
+        -- Acquire the lock with a TTL that exceeds the worst-case hold time,
+        -- so a second coroutine in this worker can never steal the socket
+        -- while the first is still using it. Worst-case hold = BACKOFF_MAX
+        -- (5s, a backoff sleep happens inside the lock before reconnect) +
+        -- WRITE_TIMEOUT (2s) + READ_TIMEOUT (2s) = 9s. A 15s TTL keeps the
+        -- lock owned for the whole hold; the older 5s TTL expired mid-hold
+        -- and let two coroutines interleave on one cosocket.
+        local ok, err = locks:add(request_mutex_key(), token, 15)
         if ok then return token end
         if err ~= "exists" then
             ngx.log(ngx.ERR, "ipc_client: lock add error: ", tostring(err))

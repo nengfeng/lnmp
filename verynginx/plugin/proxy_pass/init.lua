@@ -17,7 +17,21 @@ local health_check = require "plugin.proxy_pass.health_check"
 local dns_cache = require "plugin.proxy_pass.dns_cache"
 
 local function is_ip(host)
-    return host and host:match("^%d+%.%d+%.%d+%.%d+$")
+    if not host then
+        return false
+    end
+    -- IPv4 dotted quad.
+    if host:match("^%d+%.%d+%.%d+%.%d+$") then
+        return true
+    end
+    -- IPv6 literal (bare or [bracketed]). Treating any string that contains a
+    -- ':' and only hex digits / '.' / ':' as an IP prevents a pointless
+    -- A-record lookup that would 502 an IPv6-only upstream.
+    local bare = host:match("^%[(.+)%]$") or host
+    if bare:find(":") and bare:match("^[%dA-Fa-f.:]+$") then
+        return true
+    end
+    return false
 end
 
 local rr_idx = {}
@@ -99,7 +113,11 @@ function _M.on_access(ctx)
             local resolved, err = resolve_host(node.host)
             if not resolved then
                 ngx.log(ngx.ERR, "proxy_pass: DNS resolution failed for '", node.host, "': ", err)
-                ctx.set_action(ctx, "block", { code = 502, response = "DNS resolution failed" })
+                -- Inline table, not a string: response.resolve treats a string
+                -- as a template NAME (a miss reads "response template not
+                -- found" to the client). Match the sibling failures above.
+                ctx.set_action(ctx, "block", { code = 502,
+                    response = { body = "Upstream DNS resolution failed: " .. tostring(node.host) } })
                 return
             end
 
@@ -111,10 +129,65 @@ function _M.on_access(ctx)
                 proxy_host = rule.proxy_host or node.host,
                 sni = rule.sni or node.sni or node.host,
                 websocket = rule.websocket == true,
+                -- Identity of the chosen node, carried to the log phase so the
+                -- passive circuit breaker (balancer.report_success/failure)
+                -- can key on the exact upstream + node that was dialed.
+                upstream = rule.upstream,
+                node_host = node.host,
+                node_port = node.port,
             })
             return
         end
         ::continue::
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Log phase: report the outcome to the passive circuit breaker.
+--
+-- select_healthy() consults _is_circuit_open() (a node opened by
+-- balancer.report_failure after 3 consecutive failures is skipped for 30s),
+-- but nothing in the live pipeline ever called report_success/report_failure
+-- — the breaker could only be driven by the spec battery and never opened in
+-- production. on_log closes that gap: it reads the upstream + node that the
+-- balancer actually dialed (carried in request vars, which survive the
+-- @vn_proxy internal redirect, unlike ngx.ctx) plus the upstream outcome,
+-- and reports success/failure so the breaker arms itself from real traffic.
+-- ---------------------------------------------------------------------------
+function _M.on_log()
+    local upstream = ngx.var.vn_proxy_upstream
+    if not upstream or upstream == "" then
+        return  -- not a dynamic-proxy request (blocked / non-proxy)
+    end
+    local node_ref = ngx.var.vn_proxy_node
+    if not node_ref or node_ref == "" then
+        return
+    end
+    local host, port = node_ref:match("^(.*):(.+)$")
+    if not host or host == "" then
+        return
+    end
+    local node = { host = host, port = port }
+
+    -- $upstream_status is space-separated across retries; the last entry is
+    -- the one that produced the response. Empty means the connect itself
+    -- failed (no HTTP status) — count that as a failure too.
+    local status = ngx.var.upstream_status
+    local last
+    if status and status ~= "" then
+        for s in status:gmatch("%S+") do last = s end
+    end
+    local ok
+    if last then
+        ok = tonumber(last) and tonumber(last) < 400
+    else
+        ok = false
+    end
+
+    if ok then
+        balancer.report_success(upstream, node)
+    else
+        balancer.report_failure(upstream, node)
     end
 end
 

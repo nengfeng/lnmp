@@ -156,15 +156,15 @@ local function index_add_under_lock(ip, policy)
     for _, v in ipairs(idx) do if v == idx_key then found = true; break end end
     if not found then
         if #idx >= MAX_CANDIDATES then
-            -- Index full: refuse to add rather than silently creating an
-            -- orphan (data entry with no index entry = invisible to reconcile
-            -- forever). Returning false makes upsert roll back the data entry,
-            -- staying consistent with the "never leave entry-without-index"
-            -- rule (§12.2). Self-healing: the next reconcile re-derives state.
+            -- Index full: a PERSISTENT condition. Refuse to add rather than
+            -- silently creating an orphan (data entry with no index entry =
+            -- invisible to reconcile forever). The caller rolls the data
+            -- entry back to stay consistent with "never leave
+            -- entry-without-index" (§12.2); the next reconcile re-derives.
             index_unlock(token)
             ngx.log(ngx.ERR, "kb: candidate index full (", MAX_CANDIDATES,
                 "), cannot add ", idx_key)
-            return false
+            return false, "index_full"
         end
         idx[#idx + 1] = idx_key
         s:set(INDEX_KEY, json.encode(idx), INDEX_TTL)
@@ -245,7 +245,7 @@ function _M.upsert(ip, policy, state, evidence, extra)
         -- surface the failure. State entries are re-derived every cycle, so
         -- dropping one is self-healing on the next reconciliation.
         s:delete(key)
-        return false, "index lock unavailable"
+        return false, "candidate index full or index lock unavailable"
     end
     return true
 end

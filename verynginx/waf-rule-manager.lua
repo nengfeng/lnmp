@@ -764,6 +764,13 @@ function _M.validate_rule(rule)
                 .. tostring(k)
         end
     end
+    -- `enable` must be a real boolean when present. A JSON "false" that arrives
+    -- as the string "false" is a Lua truthy value, so create_rule's
+    -- `rule.enable ~= false` would keep a would-be-disabled rule enabled, and
+    -- the per-request filter's `rule.enable == false` gate would never trip.
+    if rule.enable ~= nil and type(rule.enable) ~= "boolean" then
+        return false, "enable must be a boolean (true/false)"
+    end
     -- Optional per-host scoping (exact hostnames / "*.domain" wildcards).
     -- An explicit empty list means "all hosts" and is accepted everywhere.
     local hosts = rule.hosts
@@ -840,6 +847,19 @@ function _M.validate_rule(rule)
             for cond_key, cond in pairs(node) do
                 if cond_key == "Composite" and type(cond) == "table" then
                     local subs = cond.conditions
+                    local has_subs = type(subs) == "table" and #subs > 0
+                    -- A composite that actually has conditions must name a
+                    -- known operator. An unknown/typo'd one ("and", "ANDD",
+                    -- nil) now fails to "no match" at runtime, but we catch it
+                    -- at save time so it is not a silent dead rule. An empty
+                    -- composite (no conditions) is a harmless no-match and is
+                    -- left allowed.
+                    if has_subs
+                        and (cond.operator ~= "AND" and cond.operator ~= "OR"
+                            and cond.operator ~= "NOT") then
+                        return false, "Composite operator must be AND, OR or NOT"
+                            .. " (got " .. tostring(cond.operator) .. ")"
+                    end
                     if type(subs) == "table" then
                         for i, sub in ipairs(subs) do
                             local ok, err = validate_matcher_node(sub, path .. ".Composite[" .. i .. "]")

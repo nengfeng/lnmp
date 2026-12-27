@@ -232,7 +232,7 @@ function _M.write_atomic(path, data, mode, opts)
     local tmp_path = temp_path(path)
 
     if ffi_ok then
-        local ok, result = pcall(function()
+        local ok, success, errmsg = pcall(function()
             -- O_WRONLY(1) | O_CREAT(64) | O_EXCL(128) = 193 ; mode 0600 = 384
             local fd = ffi.C.open(tmp_path, 193, 384)
             if not fd or fd < 0 then return false, "open temporary file failed" end
@@ -258,12 +258,14 @@ function _M.write_atomic(path, data, mode, opts)
             if opts.dir_sync and not fsync_parent_dir(path) then
                 return false, "directory fsync failed"
             end
-            return true
+            return true, nil
         end)
-        if ok and result == true then return true end
+        if ok and success then return true end
         pcall(function() ffi.C.unlink(tmp_path) end)
-        if ok then return false, result end
-        return false, tostring(result)
+        -- ok=true: the inner block returned false with the real error in errmsg.
+        -- ok=false: pcall caught a Lua/ffi error; success holds the message.
+        if ok then return false, tostring(errmsg or "write failed") end
+        return false, tostring(success)
     end
 
     -- Fallback when FFI is unavailable (e.g. Lua 5.3 test runner). Pre-create

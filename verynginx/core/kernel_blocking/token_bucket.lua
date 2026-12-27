@@ -26,12 +26,17 @@
 local _M = {}
 
 local json = require "dkjson"
+local random = require "core.random"
 
 local DICT = "vn_locks"
 local MICROUNITS_PER_TOKEN = 1000000
 
 local OBSERVE_KEY = "kb:promotion_bucket:v1:observe:state"
 local ENFORCE_KEY = "kb:promotion_bucket:v1:enforce:state"
+-- Lock that serializes the enforce bucket's read-modify-write across workers.
+local ENFORCE_LOCK_KEY = "kb:promotion_bucket:v1:enforce:lock"
+local ENFORCE_LOCK_TTL = 2     -- s; far beyond a single read/compute/write
+local ENFORCE_LOCK_WAIT = 1.0  -- s; give up and fail closed rather than over-provision
 
 local function shared()
     return ngx.shared[DICT]
@@ -62,6 +67,41 @@ local function write_state(key, state)
     local s = shared()
     if not s then return end
     s:set(key, json.encode(state), 0)
+end
+
+-- Serialize the enforce bucket's read-modify-write. The bucket lives in the
+-- cross-worker shared dict, so without a lock two workers (a batch that
+-- outlives the BATCH_LEASE and the next batch) can read the same balance and
+-- both consume one token, over-provisioning promotions. Holding a lock token
+-- across read -> compute -> write makes the RMW atomic. Fail-closed: if the
+-- lock can't be taken in time we do NOT consume (safe direction).
+local function with_enforce_lock(fn)
+    local s = shared()
+    if not s then
+        -- No shared dict: no cross-worker contention, run unlocked.
+        return fn()
+    end
+    local token = random.hex(8)
+    local deadline = ngx.time() + ENFORCE_LOCK_WAIT
+    while true do
+        local ok, err = s:add(ENFORCE_LOCK_KEY, token, ENFORCE_LOCK_TTL)
+        if ok then
+            local r = fn()
+            -- Release only if we still own it (a stolen/expired lock is a
+            -- no-op delete, matching the ipc_client token-ownership pattern).
+            if s:get(ENFORCE_LOCK_KEY) == token then
+                s:delete(ENFORCE_LOCK_KEY)
+            end
+            return r
+        end
+        if err ~= "exists" then
+            return false
+        end
+        if ngx.time() >= deadline then
+            return false
+        end
+        ngx.sleep(0.005)
+    end
 end
 
 -- Get rate config from current kernel_ip_blocking config.
@@ -165,18 +205,22 @@ function _M.refill_enforce()
 end
 
 -- Consume one enforce token. Returns true if available and consumed.
+-- The whole read -> check -> decrement -> write is atomic under the enforce
+-- lock so two concurrent consumers cannot both take a single token.
 function _M.consume_enforce()
     local cfg = rate_config()
     if not cfg then return false end
-    local state = read_state(ENFORCE_KEY)
-    local updated = maybe_reload(state, cfg)
-    if updated.tokens_microunits < MICROUNITS_PER_TOKEN then
+    return with_enforce_lock(function()
+        local state = read_state(ENFORCE_KEY)
+        local updated = maybe_reload(state, cfg)
+        if updated.tokens_microunits < MICROUNITS_PER_TOKEN then
+            write_state(ENFORCE_KEY, updated)
+            return false
+        end
+        updated.tokens_microunits = updated.tokens_microunits - MICROUNITS_PER_TOKEN
         write_state(ENFORCE_KEY, updated)
-        return false
-    end
-    updated.tokens_microunits = updated.tokens_microunits - MICROUNITS_PER_TOKEN
-    write_state(ENFORCE_KEY, updated)
-    return true
+        return true
+    end)
 end
 
 -- Check enforce bucket availability without consuming.

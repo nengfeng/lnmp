@@ -382,15 +382,14 @@ local function handle_flush_auto()
     local desired = require "core.kernel_blocking.desired_state"
     local sm = require "core.kernel_blocking.state_machine"
 
-    local ok, flush_ok, flush_result, flush_err = pcall(function()
-        return exec.flush_owned("auto")
-    end)
-
-    if not ok or not flush_ok then
-        ngx.status = 500
-        return json.encode({ ret = "failed", message = tostring(flush_err or flush_result) })
-    end
-
+    -- Record the intent to clear BEFORE touching the kernel. If the kernel
+    -- flush below fails or the process dies in between, the desired/state
+    -- stores already say "cleared", so the next reconcile's to_remove
+    -- (kernel entries not present in desired) finishes the job. The brief
+    -- window where desired is cleared but the kernel still blocks is a
+    -- fail-safe over-block, not a fail-open. The OLD order (flush kernel
+    -- first, clear desired second) let a crash in that window be undone by a
+    -- reconcile that still saw the entries as desired and re-added them.
     desired.clear_auto()
     for _, policy in ipairs({ "scanner", "cc" }) do
         local cursor = 0
@@ -404,6 +403,22 @@ local function handle_flush_auto()
             end
             cursor = page.next_cursor or 0
         until not page.next_cursor or cursor == 0
+    end
+
+    local ok, flush_ok, flush_result, flush_err = pcall(function()
+        return exec.flush_owned("auto")
+    end)
+
+    if not ok or not flush_ok then
+        -- desired is already cleared, so reconcile will remove the kernel
+        -- entries even though the explicit flush failed. Surface the failure
+        -- honestly rather than pretending success.
+        ngx.status = 500
+        return json.encode({
+            ret = "failed",
+            message = "desired state cleared; kernel flush failed (reconcile will finish it): "
+                .. tostring(flush_err or flush_result)
+        })
     end
 
     return json.encode({

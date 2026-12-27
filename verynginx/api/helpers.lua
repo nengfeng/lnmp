@@ -60,7 +60,15 @@ function _M.parse_rate_limit(spec)
     return tonumber(n), window
 end
 
---- Read request args from a JSON body or fall back to POST form args.
+--- Read request args from a JSON body, or (for non-JSON content types) from
+-- POST form args.
+--
+-- For a JSON content type the body is JSON-decoded and the result is returned
+-- as a table. It NEVER falls back to form-parsing: silently re-reading a
+-- malformed (or scalar) JSON body as key=val form fields let a broken payload
+-- masquerade as valid args, and a valid scalar JSON body (e.g. "123") used to
+-- come back as a non-table, 500-ing any caller that indexed it (auth login
+-- does `args.user`). Callers always receive a table, so indexing is safe.
 function _M.get_request_args()
     ngx.req.read_body()
     local content_type = ngx.var.content_type or ""
@@ -68,8 +76,13 @@ function _M.get_request_args()
         local body = ngx.req.get_body_data()
         if body and body ~= "" then
             local ok, parsed = pcall(json.decode, body)
-            if ok then return parsed end
+            if ok and type(parsed) == "table" then
+                return parsed
+            end
         end
+        -- Empty body, malformed JSON, or a non-table JSON value: no usable
+        -- args, but still hand back a table so callers can index safely.
+        return {}
     end
     return ngx.req.get_post_args()
 end

@@ -39,6 +39,56 @@ local function validate_rule_ip_matchers(rule)
     return true
 end
 
+--- Validate the runtime fields a frequency rule carries (the MERGED final state).
+--- A string `limit` makes the plugin's `current > limit` comparison raise on
+--- every request (critical plugin -> 503); `window == 0` means the counter
+--- never expires (permanent block); an unknown `key` collapses every client
+--- into one global bucket (429 storm). Catch all of it at save time.
+local VALID_DIMS = { ip = true, uri = true, user = true, host = true }
+
+local function validate_frequency_fields(rule)
+    if rule.limit ~= nil then
+        if type(rule.limit) ~= "number" or rule.limit ~= rule.limit
+            or rule.limit < 1 then
+            return "limit must be an integer >= 1"
+        end
+    end
+    if rule.window ~= nil then
+        if type(rule.window) ~= "number" or rule.window ~= rule.window
+            or rule.window < 1 then
+            return "window must be an integer (seconds) >= 1"
+        end
+    end
+    if rule.key ~= nil then
+        local key = rule.key
+        if type(key) == "string" then
+            if not VALID_DIMS[key] then
+                return "key must be one of ip/uri/user/host, or a list of them"
+            end
+        elseif type(key) == "table" then
+            if #key == 0 then
+                return "key list must not be empty"
+            end
+            for _, dim in ipairs(key) do
+                if type(dim) ~= "string" or not VALID_DIMS[dim] then
+                    return "key must contain only ip/uri/user/host dimensions"
+                end
+            end
+        else
+            return "key must be a dimension string or a list of them"
+        end
+    end
+    if rule.code ~= nil then
+        if type(rule.code) ~= "number" or rule.code < 100 or rule.code > 599 then
+            return "code must be a valid HTTP status (100-599)"
+        end
+    end
+    if rule.enable ~= nil and type(rule.enable) ~= "boolean" then
+        return "enable must be a boolean (true/false)"
+    end
+    return nil
+end
+
 local function handle_frequency_stats()
     local shared = ngx.shared.frequency_limit
     if not shared then
@@ -151,6 +201,15 @@ local function handle_frequency_rule_save()
         -- "block", so that is the fallback for a brand-new rule.
         if type(merged.action) ~= "string" or merged.action == "" then
             merged.action = "block"
+        end
+
+        -- Reject malformed runtime fields on the MERGED final state (a string
+        -- limit, a zero window, or an unknown key would break every matching
+        -- request at run time). Failing here rolls the save back and returns
+        -- the reason to the panel.
+        local ferr = validate_frequency_fields(merged)
+        if ferr then
+            return nil, ferr
         end
 
         local updated = false

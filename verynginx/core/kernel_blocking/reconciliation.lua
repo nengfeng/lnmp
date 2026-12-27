@@ -301,7 +301,13 @@ local function apply_chunked(exec, drift, _now, kb_cfg, result)
         if scope_err then
             -- scope issue reported but chunk_result present
             result.last_error = scope_err
-            invalidate_scope(scope_err)
+            -- Only invalidate the scope on a genuine scope error. A non-scope
+            -- chunk failure (transient IPC error, helper hiccup) still lands in
+            -- this slot and must NOT force a full scope re-validation
+            -- (over-wide resync) — the scope is still valid.
+            if is_scope_err(scope_err) then
+                invalidate_scope(scope_err)
+            end
             return false
         end
 
@@ -443,8 +449,13 @@ function _M.reconcile(now)
     result.failed = drift.failed or 0
 
     -- Compute snapshot metadata (chunk count) for observability even in dry-run.
-    local total_chunks = snapshot.chunk_count(drift.to_add, drift.to_remove,
-        kb_cfg.reconcile_chunk_size or 500)
+    -- Must count the SAME set apply_chunked splits: to_add + to_update (the
+    -- desired entries), not to_add alone. Otherwise a batch with many to_update
+    -- but few to_add reports total_chunks=1 and skips assigning a snapshot_id
+    -- that the chunked apply actually uses.
+    local desired_total = #drift.to_add + #drift.to_update
+    local total_chunks = snapshot.chunk_count(
+        desired_total, drift.to_remove, kb_cfg.reconcile_chunk_size or 500)
     result.total_chunks = total_chunks
     if total_chunks > 1 then
         result.snapshot_id = snapshot.new_id()

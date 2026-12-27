@@ -112,7 +112,13 @@ function _M.challenge(ctx)
     -- target, as defense in depth against response-splitting / header injection
     -- (the target is HTML/JS-escaped on injection, but remove CRLF at source).
     local uri = (ctx.request.uri or ""):gsub("[\r\n]", "")
-    local target = ctx.request.scheme .. "://" .. ctx:get_safe_host() .. uri
+    local safe_host = ctx:get_safe_host()
+    local target
+    if safe_host then
+        target = ctx.request.scheme .. "://" .. safe_host .. uri
+    else
+        target = uri  -- no trusted host: stay on the current origin (relative)
+    end
     local qs = ngx.var.query_string
     if qs and qs ~= "" then
         target = target .. "?" .. qs:gsub("[\r\n]", "")

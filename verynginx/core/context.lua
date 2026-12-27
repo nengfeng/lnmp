@@ -629,7 +629,12 @@ function _M.get_data(ctx, key)
 end
 
 --- Get a safe host for redirects (prevents Host header injection).
--- Priority: config.dashboard_host > ngx.var.server_name > ngx.var.host
+-- Priority: config.dashboard_host > ngx.var.server_name > nil
+-- Only admin-controlled sources are trusted. The client-supplied Host header
+-- (ngx.var.host) is deliberately NOT used: falling back to it let an attacker
+-- redirect a victim to an arbitrary origin (open redirect / Host-header
+-- injection) via a forged Host header. Callers must handle a nil host by
+-- building a same-origin (relative) redirect.
 function _M.get_safe_host(_)
     local cfg_host = config.dashboard_host
     if cfg_host and cfg_host ~= "" then
@@ -639,7 +644,7 @@ function _M.get_safe_host(_)
     if server_name and server_name ~= "" then
         return server_name
     end
-    return ngx.var.host
+    return nil
 end
 
 local ctx_methods = {
