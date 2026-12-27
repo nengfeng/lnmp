@@ -29,7 +29,7 @@ check('FPM uses verified historical/current fields and no misleading max_listen_
     assert(!html.includes('FPM 活跃/上限'));
     assert(html.includes('FPM 监听队列（当前/峰值）'));
     assert(!html.includes('FPM 监听队列（峰值）'));
-    assert(html.includes("(live.backend.fpm.listen_queue||0) > 0"));
+    assert(html.includes("(live.backend.fpm.listen_queue||0) > 10"));
     assert(!html.includes("(live.backend.fpm.max_listen_queue||0) > 0"));
     assert(html.includes("(live.backend.fpm.max_children_reached || 0) > 0"));
     assert(html.includes("live.backend.fpm.available === false"));

@@ -20,6 +20,8 @@
       { id: 'loyalsoldier_release', url: 'https://github.com/Loyalsoldier/geoip/releases/latest/download/Country.mmdb' },
     ];
     const geoipLookupIP = ref('');
+    const geoipLookupIPErr = ref('');
+    const geoipLookupBusy = ref(false);
     const geoipLookupResult = ref(null);
     const geoipStats = ref([]);
     const geoipMaxCount = computed(() => (geoipStats.value.length ? geoipStats.value[0].count : 0));
@@ -59,6 +61,16 @@
 
     // ---- Load ----
     const geoipStatusError = ref('');
+    // ISO 国家/大洲代码即时校验：2 位大写字母（US、GB、EU 等）。
+    // 用户输入小写或非法字符时立即提示，而非等保存后被后端拒绝。
+    const geoipCountryCodesErr = ref('');
+    function checkGeoIPCodes(raw) {
+      if (!raw || !raw.trim()) { geoipCountryCodesErr.value = ''; return; }
+      const bad = raw.split(',').map(s => s.trim()).filter(s => s).filter(c => !/^[A-Z]{2}$/.test(c));
+      geoipCountryCodesErr.value = bad.length ? '国家代码须为 2 位大写字母（如 US、GB、DE）: ' + bad.join(', ') : '';
+    }
+    view('geoipCountryCodesErr', geoipCountryCodesErr);
+    view('checkGeoIPCodes', checkGeoIPCodes);
     async function loadGeoIPStatus() {
       geoipStatusError.value = '';
       try {
@@ -120,9 +132,11 @@
 
     // ---- Lookup ----
     async function lookupGeoIP() {
-      if (!geoipLookupIP.value) return;
+      geoipLookupIPErr.value = '';
+      if (!geoipLookupIP.value || geoipLookupBusy.value) return;
       const ip = geoipLookupIP.value.trim();
-      if (!isValidIpLiteral(ip)) { showToast('IP 格式无效: ' + ip, 'error'); return; }
+      if (!isValidIpLiteral(ip)) { geoipLookupIPErr.value = 'IP 格式无效'; showToast('IP 格式无效: ' + ip, 'error'); return; }
+      geoipLookupBusy.value = true;
       try {
         const d = await api('GET', '/verynginx/geoip/lookup?ip=' + encodeURIComponent(ip));
         geoipLookupResult.value = d;
@@ -134,6 +148,8 @@
       } catch (e) {
         geoipQuality.value = null;
         showToast(e.message || '查询失败', 'error');
+      } finally {
+        geoipLookupBusy.value = false;
       }
     }
 
@@ -214,6 +230,8 @@
 
     // ---- Exports ----
     view('geoipLookupIP', geoipLookupIP);
+    view('geoipLookupIPErr', geoipLookupIPErr);
+    view('geoipLookupBusy', geoipLookupBusy);
     view('geoipLookupResult', geoipLookupResult);
     view('geoipStats', geoipStats);
     view('geoipMaxCount', geoipMaxCount);
@@ -222,6 +240,7 @@
     view('geoipStatusError', geoipStatusError);
     view('geoipLoading', geoipLoading);
     view('geoipUpdating', geoipUpdating);
+    view('geoipSaving', geoipSaving);
     view('geoipError', geoipError);
     view('geoipQuality', geoipQuality);
     view('geoipQualityLoading', geoipQualityLoading);
@@ -234,6 +253,7 @@
     // Wipe per-session GeoIP data on logout.
     shared.onLogout(() => {
       geoipLookupResult.value = null;
+      geoipLookupIPErr.value = '';
       geoipLookupIP.value = '';
       geoipStats.value = [];
       geoipStatus.value = { available: false, size: 0, last_check: 0, last_update: 0, geodb_path: '' };

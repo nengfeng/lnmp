@@ -17,8 +17,11 @@
     const repWhitelist = ref([]);
     const repError = ref('');
     const repNewWhitelist = ref('');
+    const repNewWhitelistErr = ref('');
     const repLookupIP = ref('');
+    const repLookupIPErr = ref('');
     const repLookupResult = ref(null);
+    const repLookupBusy = ref(false);
     const repClearBusy = ref({});
 
     // Flagged-row detail modal: overview+reason / related hits / IP info.
@@ -108,10 +111,11 @@
     }
 
     async function repAddWhitelist() {
+      repNewWhitelistErr.value = '';
       const ip = repNewWhitelist.value.trim();
       if (!ip) return;
       // Client-side IP format validation (allows CIDR prefix for whitelist)
-      if (!isValidIpLiteral(ip, true)) { repError.value = 'IP 格式无效: ' + ip; return; }
+      if (!isValidIpLiteral(ip, true)) { repNewWhitelistErr.value = 'IP 或 CIDR 格式无效'; repError.value = 'IP 格式无效: ' + ip; return; }
       try {
         await api('POST', '/verynginx/reputation/whitelist', { ip });
         repNewWhitelist.value = '';
@@ -227,15 +231,19 @@
     }
 
     async function repLookup() {
+      repLookupIPErr.value = '';
       const ip = repLookupIP.value.trim();
       if (!ip) return;
-      if (!isValidIpLiteral(ip)) { repError.value = 'IP 格式无效: ' + ip; return; }
+      if (!isValidIpLiteral(ip)) { repLookupIPErr.value = 'IP 格式无效'; repError.value = 'IP 格式无效: ' + ip; return; }
       repLookupResult.value = null;
+      repLookupBusy.value = true;
       try {
         const d = await api('GET', '/verynginx/reputation/score?ip=' + encodeURIComponent(ip));
         repLookupResult.value = d.data;
       } catch (e) {
         repError.value = e.message;
+      } finally {
+        repLookupBusy.value = false;
       }
     }
 
@@ -384,7 +392,10 @@
     view('repWhitelist', repWhitelist);
     view('repError', repError);
     view('repNewWhitelist', repNewWhitelist);
+    view('repNewWhitelistErr', repNewWhitelistErr);
     view('repLookupIP', repLookupIP);
+    view('repLookupIPErr', repLookupIPErr);
+    view('repLookupBusy', repLookupBusy);
     view('repLookupResult', repLookupResult);
     view('repClearBusy', repClearBusy);
     view('loadRepData', loadRepData);
@@ -418,7 +429,9 @@
       repError.value = '';
       repLookupResult.value = null;
       repNewWhitelist.value = '';
+      repNewWhitelistErr.value = '';
       repLookupIP.value = '';
+      repLookupIPErr.value = '';
       Object.assign(repDetailModal, {
         show: false, ip: '', tab: 'overview',
         loading: false, error: '', data: null, dataIp: '',

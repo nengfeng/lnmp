@@ -74,8 +74,7 @@
         <label for="f-密码">密码</label>
         <div class="pass-wrap">
           <input id="f-密码" v-model="loginPass" :type="loginPassVisible ? 'text' : 'password'" placeholder="输入密码" autocomplete="current-password"
-                 @keyup="loginCapsLock = !!(($event.getModifierState) && $event.getModifierState('CapsLock'))"
-                 @blur="loginCapsLock = false">
+                 @keyup="loginCapsLock = !!(($event.getModifierState) && $event.getModifierState('CapsLock'))">
           <button type="button" class="outline small pass-toggle" @click="loginPassVisible = !loginPassVisible">{{ loginPassVisible ? '隐藏' : '显示' }}</button>
         </div>
         <div v-if="loginCapsLock" class="caps-warn">⚠ 大写锁定（Caps Lock）已开启</div>
@@ -397,10 +396,10 @@
                 <span style="font-size:12px;color:var(--muted)">/ {{ live.backend.fpm.max_active_processes != null ? live.backend.fpm.max_active_processes : '—' }}</span>
               </div>
             </div>
-            <div class="stat-card" style="padding:8px">
+            <div class="stat-card" style="padding:8px" title="FPM 监听队列：等待后端处理的连接数；> 10 表示后端处理不过来，需扩容 max_children 或排查慢请求">
               <div class="stat-label">FPM 监听队列（当前/峰值）</div>
               <div class="stat-value" style="font-size:18px"
-                   :class="{'val-danger': (live.backend.fpm.listen_queue||0) > 0}">
+                   :class="{'val-danger': (live.backend.fpm.listen_queue||0) > 10}">
                 {{ live.backend.fpm.listen_queue != null ? live.backend.fpm.listen_queue : '—' }}
                 <span style="font-size:12px;color:var(--muted)">/ {{ live.backend.fpm.max_listen_queue != null ? live.backend.fpm.max_listen_queue : '—' }}</span>
               </div>
@@ -460,10 +459,11 @@
                   <td>{{ d.sampled_keys != null ? d.sampled_keys : '—' }}<span v-if="d.sample_truncated" style="color:var(--muted)"> (截断)</span></td>
                   <td style="font-size:12px;color:var(--muted)">
                     <template v-if="(d.namespaces || []).length">
-                      <span v-for="(n, i) in d.namespaces.slice(0, 6)" :key="n.label">
-                        {{ n.label }} <b style="color:var(--text)">{{ n.keys }}</b><span v-if="i < Math.min(d.namespaces.length, 6) - 1"> · </span>
+                      <span v-for="(n, i) in (dictDiagExpanded[d.name] ? d.namespaces : d.namespaces.slice(0, 6))" :key="n.label">
+                        {{ n.label }} <b style="color:var(--text)">{{ n.keys }}</b><span v-if="i < (dictDiagExpanded[d.name] ? d.namespaces : d.namespaces.slice(0, 6)).length - 1"> · </span>
                       </span>
-                      <span v-if="d.namespaces.length > 6"> · …共 {{ d.namespaces.length }} 组</span>
+                      <button v-if="d.namespaces.length > 6 && !dictDiagExpanded[d.name]" type="button" class="linklike" style="font-size:11px;padding:0" @click="dictDiagExpanded[d.name]=true" :aria-expanded="false">…共 {{ d.namespaces.length }} 组（展开）</button>
+                      <button v-else-if="dictDiagExpanded[d.name]" type="button" class="linklike" style="font-size:11px;padding:0" @click="dictDiagExpanded[d.name]=false" :aria-expanded="true">收起</button>
                     </template>
                     <span v-else>（取不到键名）</span>
                   </td>
@@ -1029,7 +1029,7 @@
                  <th scope="col" style="width:80px" class="sortable" tabindex="0" data-sort-col="category" :aria-sort="ariaSort(wafRulesTbl,'category')" @click="wafRulesTbl.sortBy('category')">分类 <span v-if="wafRulesTbl.state.sortKey==='category'" class="sort-ind">{{ wafRulesTbl.state.sortDir===1?'▲':'▼' }}</span></th>
                  <th scope="col" style="width:100px" class="sortable" tabindex="0" data-sort-col="severity" :aria-sort="ariaSort(wafRulesTbl,'severity')" @click="wafRulesTbl.sortBy('severity')">严重级别 <span v-if="wafRulesTbl.state.sortKey==='severity'" class="sort-ind">{{ wafRulesTbl.state.sortDir===1?'▲':'▼' }}</span></th>
                   <th scope="col" style="width:70px" class="sortable" tabindex="0" data-sort-col="hit_count" :aria-sort="ariaSort(wafRulesTbl,'hit_count')" @click="wafRulesTbl.sortBy('hit_count')" title="该规则累计命中的请求数（包括所有动作：阻止/质询/记录）">命中 <span v-if="wafRulesTbl.state.sortKey==='hit_count'" class="sort-ind">{{ wafRulesTbl.state.sortDir===1?'▲':'▼' }}</span></th>
-                 <th scope="col" style="width:130px">最后触发</th>
+                 <th scope="col" style="width:130px" title="该规则最近一次被命中/触发的时间">最后触发</th>
                  <th scope="col" style="width:140px">操作</th>
                </tr></thead>
  <tbody>
@@ -1058,7 +1058,7 @@
                    <td style="white-space:nowrap">{{ r.last_triggered ? fmtTime(r.last_triggered) : '-' }}</td>
                    <td>
                      <button class="outline small" @click="wafOpenEdit(r)">编辑</button>
-                     <button class="danger small" @click="wafDeleteRule(r)" :disabled="wafDeleteBusy">删除</button>
+                     <button class="danger small" @click="wafDeleteRule(r)" :disabled="wafDeleteBusy && wafDeletingId === r.id">删除</button>
                    </td>
                  </tr>
                </tbody>
@@ -1066,9 +1066,11 @@
           </div>
           <div v-if="wafPagination.total_pages > 1" class="flex flex-between mt-8">
              <span style="font-size:13px;color:var(--muted)">第 {{ wafPagination.page }} / {{ wafPagination.total_pages }} 页 (共 {{ wafPagination.total }} 条规则)</span>
-             <div class="flex gap-4">
+             <div class="flex gap-4" style="align-items:center">
                <button class="outline small" :disabled="wafPagination.page<=1" @click="wafPage(wafPagination.page-1)">上一页</button>
                <button class="outline small" :disabled="wafPagination.page>=wafPagination.total_pages" @click="wafPage(wafPagination.page+1)">下一页</button>
+               <span style="font-size:12px;color:var(--muted)">跳至</span>
+               <input type="number" min="1" :max="wafPagination.total_pages" @change="wafPage(Math.max(1, Math.min(wafPagination.total_pages, Number($event.target.value) || 1)))" :aria-label="跳转到指定页" style="width:56px;font-size:12px;padding:2px 4px">
              </div>
           </div>
         </div>
@@ -1149,11 +1151,16 @@
           <div class="card" style="padding:16px">
             <div v-if="wafTimelineLoading" style="text-align:center;padding:20px;color:var(--muted)">加载中...</div>
             <div v-else-if="wafTimeline.buckets && wafTimeline.buckets.length" style="display:flex;align-items:flex-end;gap:2px;height:160px;margin-bottom:8px">
-              <div v-for="(b, i) in wafTimeline.buckets" :key="i" style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%">
+              <div v-for="(b, i) in wafTimeline.buckets" :key="i" style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%"
+                   @click="wafTimelineSelBucket = i" @mouseenter="wafTimelineSelBucket = i">
                 <div v-for="(count, cat) in b.counts" :key="cat"
-                     :style="{height: timelineBarHeight(b.counts, cat), backgroundColor: categoryColor(cat)}"
+                     :style="{height: timelineBarHeight(b.counts, cat), backgroundColor: categoryColor(cat), opacity: wafTimelineSelBucket === i || wafTimelineSelBucket === null ? 1 : 0.45, cursor:'pointer'}"
                      :title="cat + ': ' + count"></div>
               </div>
+            </div>
+            <div v-if="wafTimelineSelBucket != null && wafTimeline.buckets && wafTimeline.buckets[wafTimelineSelBucket]" style="font-size:12px;color:var(--muted);margin-bottom:4px">
+              选中时间段：<span v-for="(count, cat) in wafTimeline.buckets[wafTimelineSelBucket].counts" :key="cat">{{ cat }}: {{ count }}<span v-if="count != Object.values(wafTimeline.buckets[wafTimelineSelBucket].counts)[Object.keys(wafTimeline.buckets[wafTimelineSelBucket].counts).length-1]">，</span></span>
+              <button type="button" class="linklike" style="font-size:11px;padding:0;margin-left:6px" @click="wafTimelineSelBucket=null">清除</button>
             </div>
             <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px">
               <span v-for="cat in wafTimeline.categories" :key="cat">
@@ -1194,12 +1201,14 @@
                   <td><code style="font-size:11px">{{ h.rule_id }}</code></td>
                   <td><span class="tag">{{ h.method }}</span></td>
                   <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" :title="h.uri">{{ h.uri }}</td>
-                  <td>
-                    <code style="font-size:11px">{{ h.ip }}</code>
-                    <!-- Row click opens the detail; .stop keeps the action
-                         buttons from also opening it. -->
-                    <button type="button" class="icon-btn" @click.stop="copyText(h.ip)" title="复制 IP" aria-label="复制 IP">复制</button>
-                    <button type="button" class="icon-btn" @click.stop="openIpReputation(h.ip)" title="查看该 IP 的声誉详情" aria-label="查看 IP 声誉">声誉</button>
+                  <td style="white-space:nowrap">
+                    <!-- IP 文本是行展开的唯一热区（cursor:pointer）；
+                         按钮组独立一行，@click.stop 阻止触发展开。 -->
+                    <code style="font-size:11px;cursor:pointer">{{ h.ip }}</code>
+                    <span style="display:inline-flex;gap:2px;margin-top:2px">
+                      <button type="button" class="icon-btn" @click.stop="copyText(h.ip)" title="复制 IP" aria-label="复制 IP">复制</button>
+                      <button type="button" class="icon-btn" @click.stop="openIpReputation(h.ip)" title="查看该 IP 的声誉详情" aria-label="查看 IP 声誉">声誉</button>
+                    </span>
                   </td>
                 </tr>
               </tbody>
@@ -1314,22 +1323,27 @@
                 <div class="field" style="margin:0"><label for="f-匹配字段">匹配字段</label>
                   <select id="f-匹配字段" v-model="wafTestRuleForm.field" style="width:100%">
                     <option v-for="f in ['URI','IP','UA','Host','Referer','Header','Cookie','Args','Method']" :key="f" :value="f">{{ f }}</option>
-                  </select></div>
+                  </select>
+                  <div style="font-size:11px;color:var(--muted);margin-top:2px">请求头/URI/IP/UA 等可匹配字段</div>
+                </div>
                 <div class="field" style="margin:0"><label for="f-操作符">操作符</label>
                   <select id="f-操作符" v-model="wafTestRuleForm.operator" style="width:100%">
                     <option value="≈">≈ 正则匹配</option>
                     <option value="=">= 精确等于</option>
                     <option value="!≈">!≈ 正则不匹配</option>
-                  </select></div>
+                  </select>
+                  <div style="font-size:11px;color:var(--muted);margin-top:2px">≈ 按正则匹配；= 完全相等；!≈ 正则不命中时匹配</div>
+                </div>
                 <div class="field" style="margin:0"><label for="f-匹配值">匹配值</label>
                   <input id="f-匹配值" v-model="wafTestRuleForm.value" type="text" placeholder='如 /api/* 或 \.\./'></div>
                 <div class="field" style="margin:0"><label for="f-动作">动作</label>
-                  <select id="f-动作" v-model="wafTestRuleForm.action" style="width:100%" title="block=直接返回 403 阻断；accept=放行；log=仅记录不拦截；challenge=要求浏览器执行 JS 验证（防 bot）">
+                  <select id="f-动作" v-model="wafTestRuleForm.action" style="width:100%">
                     <option value="block">阻止</option>
                     <option value="accept">放行</option>
                     <option value="log">记录</option>
                     <option value="challenge">质询</option>
-                  </select></div>
+                  </select>
+                  <div style="font-size:11px;color:var(--muted);margin-top:2px">阻止=403 拦截；放行=允许；记录=只记日志；质询=JS 验证（防 bot）</div></div>
               </div>
               <div class="field">
                 <span class="field-label">测试用例（每行一条请求，勾选 = 预期被匹配）</span>
@@ -1406,7 +1420,7 @@
                     <span :style="{color:h.failed===0?'var(--success-text)':'var(--warning)'}">{{ h.passed }}/{{ h.total }}</span>
                   </td>
                   <td>
-                    <button class="outline small" style="font-size:11px" @click="wafTestRuleJson = JSON.stringify(h.results[0] && h.results[0]._rule || {}, null, 2)">载入规则</button>
+                    <button class="outline small" style="font-size:11px" :disabled="!h.results || !h.results[0] || !h.results[0]._rule" @click="wafTestRuleJson = JSON.stringify(h.results[0]._rule, null, 2)" :title="(!h.results || !h.results[0] || !h.results[0]._rule) ? '该历史记录未保存规则 JSON' : '载入此规则的 JSON 到编辑器'">载入规则</button>
                   </td>
                 </tr>
               </tbody>
@@ -1623,7 +1637,7 @@
         </div>
         <!-- Stats -->
         <div v-if="repStats" class="grid grid-4 mb-16">
-          <div class="stat-card"><div class="stat-label">已标记 IP</div><div class="stat-value">{{ repStats.flagged }}</div></div>
+          <div class="stat-card"><div class="stat-label" title="仍在标记有效期内的 IP 总数（默认 600 秒），过期后自动移除">已标记 IP</div><div class="stat-value">{{ repStats.flagged }}</div></div>
           <div class="stat-card"><div class="stat-label">待处理</div><div class="stat-value">{{ repStats.pending }}</div></div>
           <div class="stat-card"><div class="stat-label" title="今日触发「被标记」的次数；同一 IP 多次被标记会累加，因此该数 ≥ 下方「今日被标记 IP」的条数">今日标记次数</div><div class="stat-value">{{ repStats.flagged_today }}</div></div>
           <div class="stat-card"><div class="stat-label">白名单</div><div class="stat-value">{{ repWhitelist.length }}</div></div>
@@ -1699,7 +1713,7 @@
         <!-- Flagged IPs -->
         <div class="card mb-16">
           <div class="flex flex-between mb-8">
-             <strong>已标记 IP</strong>
+             <strong>已标记 IP（生效中）</strong>
           </div>
           <div style="overflow-x:auto">
             <table>
@@ -1736,7 +1750,7 @@
         <div class="card mb-16" v-if="repStats && repStats.flagged_log && repStats.flagged_log.length">
           <div class="flex flex-between mb-8">
              <strong>今日被标记 IP（含已过期）</strong>
-             <span style="font-size:12px;color:var(--muted)">上方「已标记 IP」仅显示仍处于标记期内的条目；此列表为 48 小时持久记录（最多保留最新 100 条），含已过期的标记</span>
+             <span style="font-size:12px;color:var(--muted)" title="记录 48 小时内所有被标记事件（含已自动过期的），用于回答『今天哪些 IP 被标记过』">上方「已标记 IP」仅显示仍处于标记期内的条目；此列表为 48 小时持久记录（最多保留最新 100 条），含已过期的标记</span>
           </div>
           <div style="overflow-x:auto">
             <table>
@@ -1758,8 +1772,17 @@
           <div class="flex flex-between mb-8">
              <strong>白名单</strong>
              <div class="flex gap-8">
-               <input v-model="repNewWhitelist" placeholder="IP 或 CIDR" style="width:180px;font-size:13px" @keyup.enter="repAddWhitelist" title="输入单个 IP（如 1.2.3.4）或 CIDR 段（如 10.0.0.0/8），加入后该 IP 完全跳过声誉评分和封禁">
-               <button class="primary small" @click="repAddWhitelist" :disabled="!repNewWhitelist" title="将输入框中的 IP 或 CIDR 段加入白名单">添加</button>
+               <label for="rep-new-whitelist" style="font-size:12px;color:var(--muted)">白名单</label>
+               <div style="position:relative">
+                 <input id="rep-new-whitelist" v-model="repNewWhitelist" placeholder="IP 或 CIDR" style="width:180px;font-size:13px" @keyup.enter="repAddWhitelist" title="输入单个 IP（如 1.2.3.4）或 CIDR 段（如 10.0.0.0/8），加入后该 IP 完全跳过声誉评分和封禁"
+                   :style="{borderColor: repNewWhitelistErr ? 'var(--danger)' : ''}"
+                   :aria-invalid="!!repNewWhitelistErr"
+                   :aria-describedby="repNewWhitelistErr ? 'rep-new-whitelist-err' : null"
+                   @input="repNewWhitelistErr = ''"
+                   @blur="repNewWhitelistErr = repNewWhitelist.trim() && !isValidIpLiteral(repNewWhitelist.trim(), true) ? 'IP 或 CIDR 格式无效' : ''">
+                 <div v-if="repNewWhitelistErr" id="rep-new-whitelist-err" role="alert" style="font-size:11px;color:var(--danger);position:absolute;margin-top:2px;width:100%">{{ repNewWhitelistErr }}</div>
+               </div>
+               <button class="primary small" @click="repAddWhitelist" :disabled="!repNewWhitelist || repNewWhitelistErr" title="将输入框中的 IP 或 CIDR 段加入白名单">添加</button>
              </div>
           </div>
           <div style="overflow-x:auto">
@@ -1783,8 +1806,17 @@
           <div class="flex flex-between mb-8">
              <strong>分数查询</strong>
              <div class="flex gap-8">
-             <input v-model="repLookupIP" placeholder="IP 地址" style="width:180px;font-size:13px" @keyup.enter="repLookup" title="输入任意 IP 查看其当前声誉分数、是否被标记/封禁、是否在白名单中">
-                <button class="primary small" @click="repLookup" :disabled="!repLookupIP" title="查询该 IP 的声誉状态">查询</button>
+             <label for="rep-lookup-ip" style="font-size:12px;color:var(--muted)">IP 地址</label>
+             <div style="position:relative">
+               <input id="rep-lookup-ip" v-model="repLookupIP" placeholder="IP 地址" style="width:180px;font-size:13px" @keyup.enter="repLookup" title="输入任意 IP 查看其当前声誉分数、是否被标记/封禁、是否在白名单中"
+                 :style="{borderColor: repLookupIPErr ? 'var(--danger)' : ''}"
+                 :aria-invalid="!!repLookupIPErr"
+                 :aria-describedby="repLookupIPErr ? 'rep-lookup-ip-err' : null"
+                 @input="repLookupIPErr = ''"
+                 @blur="repLookupIPErr = repLookupIP.trim() && !isValidIpLiteral(repLookupIP.trim()) ? 'IP 格式无效' : ''">
+               <div v-if="repLookupIPErr" id="rep-lookup-ip-err" role="alert" style="font-size:11px;color:var(--danger);position:absolute;margin-top:2px;width:100%">{{ repLookupIPErr }}</div>
+             </div>
+                <button class="primary small" :disabled="!repLookupIP || repLookupIPErr || repLookupBusy" @click="repLookup" title="查询该 IP 的声誉状态"><span v-if="repLookupBusy" class="spinner"></span>查询</button>
              </div>
           </div>
           <div v-if="repLookupResult" style="font-size:13px">
@@ -1877,7 +1909,7 @@
                 <table>
                   <thead><tr><th scope="col">时间</th><th scope="col">规则</th><th scope="col">动作</th><th scope="col">方法</th><th scope="col">URI</th></tr></thead>
                   <tbody>
-                    <tr v-for="h in repDetailModal.hits" :key="h.ring_idx" @click="openHitDetail(h)" style="cursor:pointer" title="点击查看完整命中详情（UA / 请求头 / 指纹）">
+                    <tr v-for="(h, hi) in repDetailModal.hits" :key="(h.ring_idx || 0) + '|' + (h.timestamp || h.time || '') + '|' + (h.rule_id || '') + '|' + hi" @click="openHitDetail(h)" style="cursor:pointer" title="点击查看完整命中详情（UA / 请求头 / 指纹）">
                       <td style="white-space:nowrap">{{ fmtTime(h.timestamp) }}</td>
                       <td><code>{{ h.rule_name || h.rule_id }}</code></td>
                       <td><span class="tag">{{ h.action }}</span></td>
@@ -1939,9 +1971,17 @@
           <div style="display:flex;gap:8px;align-items:flex-end">
             <div>
               <label style="font-size:11px;color:var(--muted)" for="f-IP-地址">IP 地址</label>
-              <input id="f-IP-地址" v-model="geoipLookupIP" placeholder="8.8.8.8" style="width:150px" @keyup.enter="lookupGeoIP" title="输入 IP 地址查询其地理位置信息（国家/城市/ASN），用于验证 GeoIP 配置是否生效">
+              <div style="position:relative">
+                <input id="f-IP-地址" v-model="geoipLookupIP" placeholder="8.8.8.8" style="width:150px" @keyup.enter="lookupGeoIP" title="输入 IP 地址查询其地理位置信息（国家/城市/ASN），用于验证 GeoIP 配置是否生效"
+                  :style="{borderColor: geoipLookupIPErr ? 'var(--danger)' : ''}"
+                  :aria-invalid="!!geoipLookupIPErr"
+                  :aria-describedby="geoipLookupIPErr ? 'geoip-lookup-ip-err' : null"
+                  @input="geoipLookupIPErr = ''"
+                  @blur="geoipLookupIPErr = geoipLookupIP.trim() && !isValidIpLiteral(geoipLookupIP.trim()) ? 'IP 格式无效' : ''">
+                <div v-if="geoipLookupIPErr" id="geoip-lookup-ip-err" role="alert" style="font-size:11px;color:var(--danger);position:absolute;margin-top:2px;width:100%">{{ geoipLookupIPErr }}</div>
+              </div>
             </div>
-            <button class="primary" @click="lookupGeoIP">查询</button>
+            <button class="primary" :disabled="geoipLookupBusy || geoipLookupIPErr" @click="lookupGeoIP"><span v-if="geoipLookupBusy" class="spinner"></span>查询</button>
           </div>
           <div v-if="geoipLookupResult" style="margin-top:12px;font-size:13px">
             <div v-if="geoipLookupResult.data">
@@ -2013,12 +2053,15 @@
         </div>
         <!-- Config -->
         <div class="card" style="padding:16px;margin-bottom:16px">
-          <h3 style="font-size:14px;margin-bottom:8px">GeoIP 配置</h3>
+          <div class="flex flex-between" style="align-items:center">
+            <h3 style="font-size:14px;margin-bottom:0">GeoIP 配置</h3>
+            <span v-if="geoipSaving" style="font-size:12px;color:var(--muted)"><span class="spinner" style="display:inline-block;width:12px;height:12px;vertical-align:middle;margin-right:4px"></span>保存中…</span>
+          </div>
           <table>
             <tr><td>启用</td><td><input type="checkbox" v-model="geoipConfig.enable" @change="saveGeoIPConfig"></td></tr>
             <tr><td>数据库路径</td><td><input v-model="geoipConfig.geodb_path" placeholder="/opt/verynginx/geoip/GeoLite2-City.mmdb" style="width:350px" @change="saveGeoIPConfig"></td></tr>
-            <tr><td>白名单</td><td><input v-model="geoipConfig.whitelistStr" placeholder="US,GB,DE (逗号分隔)" style="width:350px" @change="saveGeoIPConfig" title="国家 ISO 代码白名单，列表内的国家不受 GeoIP 封禁影响，用于排除本地用户所在国家"></td></tr>
-            <tr><td>黑名单</td><td><input v-model="geoipConfig.blocklistStr" placeholder="CN,RU,KP (逗号分隔)" style="width:350px" @change="saveGeoIPConfig" title="国家 ISO 代码黑名单，来自此列表国家的请求将被拦截。需同时启用 GeoIP 功能"></td></tr>
+            <tr><td>白名单</td><td><input v-model="geoipConfig.whitelistStr" placeholder="US,GB,DE (逗号分隔)" style="width:350px" @change="saveGeoIPConfig" @input="checkGeoIPCodes(geoipConfig.whitelistStr)" title="国家 ISO 代码白名单，列表内的国家不受 GeoIP 封禁影响，用于排除本地用户所在国家"> <span v-if="geoipCountryCodesErr && geoipConfig.whitelistStr" style="font-size:11px;color:var(--danger);display:block;margin-top:2px">{{ geoipCountryCodesErr }}</span></td></tr>
+            <tr><td>黑名单</td><td><input v-model="geoipConfig.blocklistStr" placeholder="CN,RU,KP (逗号分隔)" style="width:350px" @change="saveGeoIPConfig" @input="checkGeoIPCodes(geoipConfig.blocklistStr)" title="国家 ISO 代码黑名单，来自此列表国家的请求将被拦截。需同时启用 GeoIP 功能"> <span v-if="geoipCountryCodesErr && geoipConfig.blocklistStr" style="font-size:11px;color:var(--danger);display:block;margin-top:2px">{{ geoipCountryCodesErr }}</span></td></tr>
             <tr><td>封禁大洲</td><td><input v-model="geoipConfig.blockContinentsStr" placeholder="EU,AS (逗号分隔, ISO 大洲代码)" style="width:350px" @change="saveGeoIPConfig" title="按大洲封禁，如填写 EU 则欧洲所有国家将被拦截。优先级高于白名单/黑名单"></td></tr>
             <tr><td>CDN 模式</td><td><input type="checkbox" v-model="geoipConfig.use_cdn" @change="saveGeoIPConfig" title="启用后从 X-Forwarded-For 等头部提取真实客户端 IP，而非 CDN 边缘节点 IP。经 Cloudflare/AWS CloudFront 等 CDN 加速时必须开启，否则 GeoIP 判定的是 CDN 节点位置"> <span style="font-size:12px;color:var(--muted)">客户端经 CDN 访问时按真实 IP 判定</span></td></tr>
           </table>
@@ -2176,9 +2219,11 @@
         </div>
         <div v-if="auditTotalPages > 1" class="flex flex-between mt-8">
           <span style="font-size:13px;color:var(--muted)">第 {{ auditPage }} / {{ auditTotalPages }} 页（每页 {{ AUDIT_PAGE_SIZE }} 条）</span>
-          <div class="flex gap-4">
+          <div class="flex gap-4" style="align-items:center">
             <button class="outline small" :disabled="auditPage<=1" @click="auditPage=auditPage-1">上一页</button>
             <button class="outline small" :disabled="auditPage>=auditTotalPages" @click="auditPage=auditPage+1">下一页</button>
+            <span style="font-size:12px;color:var(--muted)">跳至</span>
+            <input type="number" min="1" :max="auditTotalPages" v-model.number="auditPage" :aria-label="跳转到指定页" style="width:56px;font-size:12px;padding:2px 4px" @change="auditPage = Math.max(1, Math.min(auditTotalPages, auditPage || 1))">
           </div>
         </div>
       </div>
@@ -2490,8 +2535,9 @@
               <option value="degraded">已降级</option>
               <option value="observed">已观察</option>
             </select>
-           <input v-model="kbFilterIP" placeholder="筛选 IP 包含…" style="width:180px" @keyup.enter="kbReloadList">
+           <input v-model="kbFilterIP" placeholder="筛选 IP 包含…" style="width:180px" @keyup.enter="kbReloadList" title="服务端过滤：重新拉取数据（需点应用或按 Enter）">
            <button class="outline small" @click="kbReloadList">应用</button>
+           <span style="font-size:11px;color:var(--muted)">提示：上方策略/状态/IP 为服务端过滤（需点「应用」或按 Enter 重新拉取）；表格内的过滤框为客户端即时过滤当前页</span>
         </div>
 
         <!-- Entries -->
@@ -2530,10 +2576,9 @@
           </table>
           <div v-if="kbEntriesNext || kbEntriesPrev.length" class="flex flex-between mt-8">
             <button class="outline small" :disabled="!kbEntriesPrev.length" @click="kbEntriesPagePrev">上一页</button>
-            <span v-if="kbEntriesPrev.length" style="font-size:12px;color:var(--muted)">已翻 {{ kbEntriesPrev.length }} 次</span>
+            <span v-if="kbEntriesPrev.length" style="font-size:12px;color:var(--muted)" title="上一页保留最近 20 条，更早的需重新拉取">已翻 {{ kbEntriesPrev.length }} 次</span>
             <button class="outline small" v-if="kbEntriesNext" @click="kbEntriesPageNext">下一页</button>
-          </div>
-        </div>
+          </div>        </div>
 
         <!-- Candidates -->
         <div v-if="kbTab==='candidates'">
@@ -2566,7 +2611,7 @@
           </table>
           <div v-if="kbCandidatesNext || kbCandidatesPrev.length" class="flex flex-between mt-8">
             <button class="outline small" :disabled="!kbCandidatesPrev.length" @click="kbCandidatesPagePrev">上一页</button>
-            <span v-if="kbCandidatesPrev.length" style="font-size:12px;color:var(--muted)">已翻 {{ kbCandidatesPrev.length }} 次</span>
+            <span v-if="kbCandidatesPrev.length" style="font-size:12px;color:var(--muted)" title="上一页保留最近 20 条，更早的需重新拉取">已翻 {{ kbCandidatesPrev.length }} 次</span>
             <button class="outline small" v-if="kbCandidatesNext" @click="kbCandidatesPageNext">下一页</button>
           </div>
         </div>
@@ -2719,7 +2764,31 @@
         <div class="modal-overlay" v-if="kbDetail.show" @click.self="kbDetail.show=false">
           <div class="modal" role="dialog" aria-modal="true" style="max-width:640px">
              <h3>IP 详情: {{ kbDetail.entry && kbDetail.entry.ip }}</h3>
-            <pre style="max-height:50vh;white-space:pre-wrap">{{ kbDetailJson }}</pre>
+            <div v-if="kbDetail.entry" style="font-size:13px;line-height:1.8;margin-bottom:12px">
+               <div style="display:grid;grid-template-columns:140px 1fr;gap:4px 12px;margin-bottom:8px">
+                  <span style="color:var(--muted)">IP</span><code style="font-size:12px">{{ kbDetail.entry.ip }}</code>
+                  <span style="color:var(--muted)">策略</span><span>{{ kbDetail.entry.policy }}</span>
+                  <span style="color:var(--muted)">状态</span>
+                  <span>
+                    <span v-if="kbDetail.entry.state==='installed'" class="tag tag-ok">已安装</span>
+                    <span v-else-if="kbDetail.entry.state==='dispatch_pending'" class="tag tag-warn">下发中</span>
+                    <span v-else class="tag">{{ kbDetail.entry.state || '-' }}</span>
+                  </span>
+                  <span style="color:var(--muted)">来源</span><span>{{ kbDetail.entry.source || '-' }}</span>
+                  <span style="color:var(--muted)">TTL (秒)</span><code style="font-size:12px">{{ kbDetail.entry.ttl != null ? kbDetail.entry.ttl : '-' }}</code>
+                  <span style="color:var(--muted)">过期时间</span><span style="font-size:12px">{{ kbDetail.entry.expires_at ? fmtTime(kbDetail.entry.expires_at) : '-' }}</span>
+                  <span style="color:var(--muted)">内核中存在</span>
+                  <span>
+                    <span v-if="kbDetail.entry.in_kernel" class="tag tag-ok">是</span>
+                    <span v-else class="tag tag-err">否</span>
+                  </span>
+               </div>
+               <div v-if="kbDetail.entry.reason" style="font-size:12px;color:var(--muted);margin-bottom:4px">原因：{{ kbDetail.entry.reason }}</div>
+            </div>
+            <details style="margin-bottom:8px">
+              <summary style="font-size:12px;color:var(--muted);cursor:pointer">完整 JSON</summary>
+              <pre style="max-height:30vh;white-space:pre-wrap;margin:6px 0 0">{{ kbDetailJson }}</pre>
+            </details>
             <button class="outline small" @click="copyText(kbDetailJson)">复制 JSON</button>
             <div class="flex" style="gap:8px;justify-content:flex-end;margin-top:12px">
                <button class="outline small" @click="kbDetail.show=false">关闭</button>
@@ -2797,8 +2866,9 @@
         </div>
       </div>
       <div class="field">
-         <label for="f-匹配器-JSON-">匹配器 (JSON) * <button type="button" class="linklike" @click="mbOpen('waf')" title="用可视化条件构建器生成匹配器">可视化编辑</button></label>
-        <textarea id="f-匹配器-JSON-" v-model="wafEditModal.matcherJson" spellcheck="false" class="code-editor" style="min-height:90px" placeholder='{"URI":{"operator":"≈","value":"\\(\\.\\./\"}}' title='{"URI": {"operator":"≈","value":"/admin"}} 匹配 URI 字段；operator ≈ 正则匹配，= 精确匹配；支持 URI/IP/UA/Host/Referer/Header/Cookie/Args/Method 等字段'></textarea>
+         <label for="f-匹配器-JSON-">匹配器 (JSON) * <button type="button" class="linklike" @click="mbOpen('waf')" title="用可视化条件构建器生成匹配器（将替换当前 JSON）">可视化编辑</button><span style="font-size:11px;color:var(--muted);margin-left:4px">（将替换当前 JSON）</span></label>
+        <textarea id="f-匹配器-JSON-" v-model="wafEditModal.matcherJson" spellcheck="false" class="code-editor" style="min-height:90px" :style="{borderColor: wafMatcherJsonErr ? 'var(--danger)' : ''}" :aria-invalid="!!wafMatcherJsonErr" :aria-describedby="wafMatcherJsonErr ? 'waf-matcher-json-err' : null" placeholder='{"URI":{"operator":"≈","value":"\\(\\.\\./\"}}' title='{"URI": {"operator":"≈","value":"/admin"}} 匹配 URI 字段；operator ≈ 正则匹配，= 精确匹配；支持 URI/IP/UA/Host/Referer/Header/Cookie/Args/Method 等字段'></textarea>
+        <div v-if="wafMatcherJsonErr" id="waf-matcher-json-err" role="alert" style="font-size:11px;color:var(--danger);margin-top:2px">{{ wafMatcherJsonErr }}</div>
       </div>
       <div class="field">
          <label for="f-速率限制"><input id="f-速率限制" type="checkbox" v-model="wafEditModal.rateLimitEnabled"> 速率限制</label>
@@ -2819,7 +2889,7 @@
       </div>
        <div class="modal-actions">
          <button class="outline" @click="wafEditModal.show=false">取消</button>
-         <button class="primary" :disabled="wafSaving" @click="wafSaveRule">{{ wafSaving ? '保存中…' : '保存' }}</button>
+         <button class="primary" :disabled="wafSaving || !!wafMatcherJsonErr" @click="wafSaveRule">{{ wafSaving ? '保存中…' : '保存' }}</button>
        </div>
     </div>
   </div>
@@ -2847,6 +2917,7 @@
       <div class="field">
         <label for="f-指纹哈希-不带-ja4ja3-前缀的裸哈希">指纹哈希 *（不带 <code style="font-size:11px">ja4:/ja3:</code> 前缀的裸哈希）</label>
         <input id="f-指纹哈希-不带-ja4ja3-前缀的裸哈希" v-model="fpEditModal.hash" type="text" @input="inferFpKind" spellcheck="false" style="font-family:ui-monospace,monospace;font-size:12px" placeholder="JA4：t13d1516h2_8daaf6152771_e5627efa2ab1（36 字符）｜ JA4H：ge11nn030000_fe444ad14866_000000000000_000000000000（48 字符）｜ JA3：e7d705a3286e19ea42f587b344ee6865（32 位 MD5）">
+        <div v-if="fpHashUnknown" style="font-size:11px;color:var(--warn);margin-top:2px">该哈希无法识别为 JA3/JA4/JA4H，类型将按输入推断，请确认正确。</div>
         <div style="font-size:11px;color:var(--muted);margin-top:4px">三种形态任填其一，「类型」会按哈希形状自动推断，可手动覆盖。JA4/JA4H 选 family 时哈希至少 10 字符。</div>
       </div>
       <div class="grid-2 mb-8">

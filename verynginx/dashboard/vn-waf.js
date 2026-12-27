@@ -34,6 +34,7 @@
     const wafRolling = ref(false);
     const wafToggleBusy = ref(false);
     const wafDeleteBusy = ref(false);
+    const wafDeletingId = ref('');
     const wafEditModal = reactive({
       show: false, mode: 'create',
       id: '', name: '', description: '', category: '', severity: '',
@@ -148,6 +149,7 @@
     const wafPendingChanges = ref([]);
     const wafPendingError = ref('');
     const wafTimeline = ref({ buckets: [], categories: [], bucket_minutes: 5, hours: 1 });
+    const wafTimelineSelBucket = ref(null);
     const wafTimelineHours = ref(1);
     const wafTimelineBucket = ref(5);
     const wafTimelineLoading = ref(false);
@@ -428,6 +430,15 @@
     const VALID_SEVERITIES = ['critical', 'high', 'medium', 'low'];
     const VALID_ACTIONS = ['block', 'accept', 'log', 'challenge'];
 
+    // Inline matcher JSON validity: recomputed on every keystroke so the user
+    // sees a syntax error immediately instead of after the save round-trip.
+    const wafMatcherJsonErr = computed(() => {
+      const raw = wafEditModal.matcherJson || '';
+      if (!raw.trim()) return '匹配器 JSON 不能为空';
+      try { JSON.parse(raw); return ''; } catch (e) { return 'JSON 语法错误: ' + e.message; }
+    });
+    view('wafMatcherJsonErr', wafMatcherJsonErr);
+
 
     async function wafSaveRule() {
       wafEditError.value = '';
@@ -444,7 +455,7 @@
       try {
         matcherObj = JSON.parse(m.matcherJson);
       } catch (e) {
-        wafEditError.value = 'Invalid matcher JSON: ' + e.message;
+        wafEditError.value = '匹配器 JSON 无效: ' + e.message;
         return;
       }
 
@@ -1058,6 +1069,7 @@
         confirmLabel: '删除',
       })) return;
       wafDeleteBusy.value = true;
+      wafDeletingId.value = rule.id;
       try {
         const d = await api('DELETE', '/verynginx/waf/rules/' + rule.id);
         if (d.ret === 'success') {
@@ -1077,6 +1089,7 @@
         wafError.value = e.message;
       } finally {
         wafDeleteBusy.value = false;
+        wafDeletingId.value = '';
       }
     }
 
@@ -1242,6 +1255,7 @@
     view('wafRolling', wafRolling);
     ctx('wafToggleBusy', wafToggleBusy);
     view('wafDeleteBusy', wafDeleteBusy);
+    view('wafDeletingId', wafDeletingId);
     view('wafEditModal', wafEditModal);
     view('wafEditError', wafEditError);
     view('wafSaving', wafSaving);
@@ -1277,6 +1291,7 @@
     view('wafTimelineHours', wafTimelineHours);
     view('wafTimelineBucket', wafTimelineBucket);
     view('wafTimelineLoading', wafTimelineLoading);
+    view('wafTimelineSelBucket', wafTimelineSelBucket);
     view('wafTimelineError', wafTimelineError);
     view('wafTestHistory', wafTestHistory);
     view('wafTestHistoryError', wafTestHistoryError);

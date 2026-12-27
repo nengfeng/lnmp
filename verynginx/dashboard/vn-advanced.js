@@ -138,6 +138,16 @@
     // "family" = the first 10 chars of a JA4/JA4H hash. JA3 has no such
     // section and the server rejects the mode for it.
     function fpFamily(fp) { return (fp && fp.hash ? String(fp.hash).slice(0, 10) : '') || '-'; }
+    // 提示用户该哈希无法识别为 JA3/JA4/JA4H 时显示警告（输入长度/前缀均不匹配）。
+    const fpHashUnknown = computed(() => {
+      const h = (fpEditModal.hash || '').trim();
+      if (!h) return false;
+      if (h.startsWith('ja3:') || h.startsWith('ja4:')) return false;
+      // JA4 a 段以 t 开头 + 数字（如 t13d1516h2），JA4H 以 g 开头 + 数字，JA3 为 32 位 md5
+      if (/^t\d/.test(h) || /^g\d/.test(h) || /^[a-f0-9]{32}$/i.test(h)) return false;
+      return true;
+    });
+    view('fpHashUnknown', fpHashUnknown);
     function fpFamilyAllowed(kind) { return kind === 'ja4' || kind === 'ja4h'; }
 
     function fpKindTitle(kind) {

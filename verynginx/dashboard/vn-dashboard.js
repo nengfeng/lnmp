@@ -322,6 +322,8 @@
     // operator see when the two disagree instead of trusting either alone.
     const dictDiag = ref([]);
     const dictDiagBusy = ref(false);
+    // Per-dict expand/collapse state for the namespace list (>6 entries).
+    const dictDiagExpanded = reactive({});
 
     async function loadDictDiag(throwOnError) {
       if (dictDiagBusy.value) return;
@@ -822,6 +824,7 @@
     ctx('loadOverview', loadOverview);
     view('dictDiag', dictDiag);
     view('dictDiagBusy', dictDiagBusy);
+    view('dictDiagExpanded', dictDiagExpanded);
     view('loadDictDiag', loadDictDiag);
     view('live', live);
     view('liveLoaded', liveLoaded);
