@@ -4,26 +4,18 @@
 #
 # VeryNginx WAF integration for LNMP.
 #
-# VeryNginx is an external project. This file owns the LNMP-side lifecycle:
-# prerequisite checks, source lookup, admin password seeding, legacy
-# ngx_lua_waf cleanup, firewall-helper removal on uninstall and nginx.conf cleanup.
-# The actual file deployment and nginx.conf patching stay in upstream's
-# install-lnmp.sh so both projects share one implementation.
+# VeryNginx is maintained in-tree under VeryNginx/. This file owns the
+# LNMP-side lifecycle: prerequisite checks, source lookup, admin password
+# seeding, legacy ngx_lua_waf cleanup, firewall-helper removal on uninstall and
+# nginx.conf cleanup. The actual file deployment and nginx.conf patching stay
+# in VeryNginx/install-lnmp.sh so both entry points share one implementation.
 
 _verynginx_script_dir=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 verynginx_tool_py="${verynginx_tool_py:-${_verynginx_script_dir}/verynginx_tool.py}"
-verynginx_repo_url="${VERYNGINX_REPO_URL:-https://github.com/nengfeng/VeryNginx.git}"
+# Development override: when set, use that VeryNginx source directory instead
+# of the bundled VeryNginx/ tree. Only the required source files are validated;
+# it does not need to be a git checkout.
 verynginx_src_dir="${VERYNGINX_SRC_DIR:-}"
-# Source version selection:
-# - a non-empty verynginx_commit (options.conf or VERYNGINX_COMMIT) pins an
-#   exact full 40-hex commit for releases/rollbacks;
-# - leaving it empty follows verynginx_ref (default main) when cloning, or the
-#   current clean HEAD of an existing local checkout, so routine VeryNginx
-#   updates do not require editing options.conf.
-if [ -n "${VERYNGINX_COMMIT:-}" ]; then
-  verynginx_commit="${VERYNGINX_COMMIT}"
-fi
-verynginx_ref="${VERYNGINX_REF:-${verynginx_ref:-main}}"
 
 # VN_PREFIX is the upstream contract; options.conf provides the LNMP-side
 # default. An explicit --verynginx_prefix wins because addons.sh assigns it
@@ -271,135 +263,22 @@ _verynginx_validate_source() {
   return 0
 }
 
-_verynginx_pinned_commit() {
-  local pin="${verynginx_commit:-}"
-  if [[ ! "${pin}" =~ ^[0-9a-f]{40}$ ]]; then
-    echo "${CFAILURE}VeryNginx commit pin must be a full 40-character lowercase SHA: ${pin:-<empty>}${CEND}" >&2
-    return 1
-  fi
-  printf '%s\n' "${pin}"
-}
-
-_verynginx_validate_ref() {
-  local ref="${verynginx_ref:-main}"
-  if [[ ! "${ref}" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "${ref}" == -* ]]; then
-    echo "${CFAILURE}Invalid VeryNginx ref: ${ref}${CEND}" >&2
-    return 1
-  fi
-  printf '%s\n' "${ref}"
-}
-
-_verynginx_verify_source_pin() {
-  local src_dir=$1 pin="" actual dirty
-  if [ -n "${verynginx_commit:-}" ]; then
-    pin=$(_verynginx_pinned_commit) || return 1
-  fi
-  if [ ! -d "${src_dir}/.git" ]; then
-    if [ -n "${pin}" ]; then
-      echo "${CFAILURE}VeryNginx source is not a git checkout; cannot verify pinned commit ${pin}: ${src_dir}${CEND}" >&2
-    else
-      echo "${CFAILURE}VeryNginx source is not a git checkout: ${src_dir}${CEND}" >&2
-    fi
-    return 1
-  fi
-  actual=$(git -C "${src_dir}" rev-parse HEAD 2>/dev/null) || {
-    echo "${CFAILURE}Unable to read VeryNginx source HEAD in ${src_dir}.${CEND}" >&2
-    return 1
-  }
-  if [ -n "${pin}" ] && [ "${actual}" != "${pin}" ]; then
-    echo "${CFAILURE}VeryNginx source HEAD mismatch in ${src_dir}.${CEND}" >&2
-    echo "${CWARNING}Expected pinned commit ${pin}, found ${actual}.${CEND}" >&2
-    echo "${CWARNING}Remove/update the checkout or set VERYNGINX_COMMIT only after review.${CEND}" >&2
-    return 1
-  fi
-  dirty=$(git -C "${src_dir}" status --porcelain 2>/dev/null) || {
-    echo "${CFAILURE}Unable to inspect VeryNginx source worktree in ${src_dir}.${CEND}" >&2
-    return 1
-  }
-  # luajit2/ is a local, untracked copy of the LuaJIT build LNMP compiles nginx
-  # against. It is kept out of version control on purpose (used to verify Lua
-  # feature support), so it must not fail the dirty-worktree check. Other
-  # untracked or modified files are still rejected.
-  dirty=$(printf '%s\n' "${dirty}" | grep -vE '^\?\? luajit2(/|$)' || true)
-  if [ -n "${dirty}" ]; then
-    echo "${CFAILURE}VeryNginx source worktree is not clean: ${src_dir}${CEND}" >&2
-    printf '%s\n' "${dirty}" | head -n 5 >&2
-    return 1
-  fi
-  return 0
-}
-
 _verynginx_source_dir() {
-  local base candidate ref pin_mode=n
+  local base bundled
   base="${current_dir:-$(cd "${_verynginx_script_dir}/.." && pwd)}"
-
-  if [ -n "${verynginx_commit:-}" ]; then
-    _verynginx_pinned_commit >/dev/null || return 1
-    pin_mode=y
-  fi
 
   if [ -n "${verynginx_src_dir}" ]; then
     _verynginx_validate_source "${verynginx_src_dir}" || return 1
-    _verynginx_verify_source_pin "${verynginx_src_dir}" || return 1
     printf '%s\n' "${verynginx_src_dir}"
     return 0
   fi
 
-  for candidate in "${base}/VeryNginx" "/opt/VeryNginx" "/root/VeryNginx"; do
-    if [ -f "${candidate}/install-lnmp.sh" ]; then
-      _verynginx_validate_source "${candidate}" || return 1
-      _verynginx_verify_source_pin "${candidate}" || return 1
-      printf '%s\n' "${candidate}"
-      return 0
-    fi
-  done
-
-  if ! command -v git >/dev/null 2>&1; then
-    echo "${CFAILURE}VeryNginx source not found and git is not installed.${CEND}" >&2
-    echo "${CWARNING}Set VERYNGINX_SRC_DIR to a VeryNginx checkout, or install git.${CEND}" >&2
+  bundled="${base}/VeryNginx"
+  if ! _verynginx_validate_source "${bundled}"; then
+    echo "${CWARNING}VeryNginx is bundled with lnmp; restore ${bundled} or set VERYNGINX_SRC_DIR.${CEND}" >&2
     return 1
   fi
-
-  if [ -e "${base}/VeryNginx" ]; then
-    echo "${CFAILURE}${base}/VeryNginx exists but is not a VeryNginx checkout.${CEND}" >&2
-    echo "${CWARNING}Remove it or set VERYNGINX_SRC_DIR to a valid checkout.${CEND}" >&2
-    return 1
-  fi
-
-  if [ "${pin_mode}" = y ]; then
-    echo "${CMSG}Cloning VeryNginx from ${verynginx_repo_url} (commit ${verynginx_commit})...${CEND}" >&2
-    if ! git clone --depth 1 "${verynginx_repo_url}" "${base}/VeryNginx"; then
-      rm -rf "${base}/VeryNginx"
-      echo "${CFAILURE}Failed to clone VeryNginx.${CEND}" >&2
-      return 1
-    fi
-
-    if ! git -C "${base}/VeryNginx" fetch --depth 1 origin "${verynginx_commit}"; then
-      rm -rf "${base}/VeryNginx"
-      echo "${CFAILURE}Failed to fetch VeryNginx commit ${verynginx_commit}.${CEND}" >&2
-      return 1
-    fi
-    if ! git -C "${base}/VeryNginx" checkout --detach "${verynginx_commit}"; then
-      rm -rf "${base}/VeryNginx"
-      echo "${CFAILURE}Failed to checkout VeryNginx commit ${verynginx_commit}.${CEND}" >&2
-      return 1
-    fi
-  else
-    ref=$(_verynginx_validate_ref) || return 1
-    echo "${CMSG}Cloning VeryNginx from ${verynginx_repo_url} (ref ${ref})...${CEND}" >&2
-    if ! git clone --depth 1 --branch "${ref}" "${verynginx_repo_url}" "${base}/VeryNginx"; then
-      rm -rf "${base}/VeryNginx"
-      echo "${CFAILURE}Failed to clone VeryNginx ref ${ref}.${CEND}" >&2
-      return 1
-    fi
-  fi
-
-  if ! _verynginx_validate_source "${base}/VeryNginx" \
-    || ! _verynginx_verify_source_pin "${base}/VeryNginx"; then
-    rm -rf "${base}/VeryNginx"
-    return 1
-  fi
-  printf '%s\n' "${base}/VeryNginx"
+  printf '%s\n' "${bundled}"
 }
 
 _verynginx_random_password() {

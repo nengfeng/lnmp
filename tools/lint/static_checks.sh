@@ -858,10 +858,10 @@ grep -q 'nginx -t failed after VeryNginx install' include/verynginx.sh \
   echo "  install_verynginx does not roll back every post-mutation failure path"
   vn_ok=0
 }
-grep -q 'VERYNGINX_TEST_UPSTREAM' tools/test_verynginx.sh \
+grep -q '== bundled VeryNginx contract ==' tools/test_verynginx.sh \
   && grep -q 'addons.sh --verynginx -i' tools/container/smoke.sh \
-  && grep -q 'VeryNginx real upstream' tools/container/smoke.sh || {
-  echo "  tests do not cover the real pinned upstream contract/integration"
+  && grep -q 'using bundled VeryNginx source' tools/container/smoke.sh || {
+  echo "  tests do not cover the bundled VeryNginx contract/integration"
   vn_ok=0
 }
 grep -q 'verynginx_firewall_helper="${VERYNGINX_FIREWALL_HELPER:-${verynginx_firewall_helper:-y}}"' include/verynginx.sh \
@@ -896,24 +896,27 @@ grep -q 'VN_TEST_SKIP_HELPER' tools/test_verynginx.sh \
   echo "  tests do not cover the explicit Firewall Helper switch"
   vn_ok=0
 }
-_vn_pin=$(sed -n 's/^verynginx_commit=//p' options.conf | tail -1)
-_vn_ref=$(sed -n 's/^verynginx_ref=//p' options.conf | tail -1)
-if [ -n "${_vn_pin}" ]; then
-  if [[ ! "${_vn_pin}" =~ ^[0-9a-f]{40}$ ]]; then
-    echo "  options.conf verynginx_commit is neither empty nor a full 40-hex commit"
-    vn_ok=0
-  fi
-elif [ -z "${_vn_ref}" ]; then
-  echo "  options.conf needs verynginx_ref when verynginx_commit is empty"
+if grep -qE '^verynginx_(commit|ref)=' options.conf; then
+  echo "  options.conf still carries dual-repo VeryNginx commit/ref settings"
   vn_ok=0
 fi
-grep -q '_verynginx_verify_source_pin' include/verynginx.sh || {
-  echo "  include/verynginx.sh does not verify source HEAD against the pinned commit"
+[ -f VeryNginx/install-lnmp.sh ] \
+  && [ -f VeryNginx/verynginx/configs/config.default.json ] \
+  && [ -f VeryNginx/verynginx/on_access.lua ] || {
+  echo "  bundled VeryNginx source is incomplete"
   vn_ok=0
 }
-src_body=$(sed -n '/^_verynginx_source_dir()/,/^}/p' include/verynginx.sh)
-if ! printf '%s\n' "$src_body" | grep -q 'rm -rf "${base}/VeryNginx"'; then
-  echo "  _verynginx_source_dir does not remove failed clone/fetch checkouts"
+if grep -qE '_verynginx_(pinned_commit|validate_ref|verify_source_pin)|VERYNGINX_(REPO_URL|COMMIT|REF)|git clone' include/verynginx.sh; then
+  echo "  include/verynginx.sh still contains dual-repo clone/pin logic"
+  vn_ok=0
+fi
+if ! grep -q 'verynginx_src_dir="${VERYNGINX_SRC_DIR:-}"' include/verynginx.sh \
+  || ! grep -q '_verynginx_validate_source "${verynginx_src_dir}"' include/verynginx.sh; then
+  echo "  include/verynginx.sh does not retain the VERYNGINX_SRC_DIR override"
+  vn_ok=0
+fi
+if grep -q '^/VeryNginx$' .gitignore || ! grep -q '^/VeryNginx/luajit2/$' .gitignore; then
+  echo "  .gitignore must track VeryNginx while ignoring VeryNginx/luajit2/"
   vn_ok=0
 fi
 grep -q 'if verynginx_include=$(verynginx_vhost_hooks' vhost.sh \

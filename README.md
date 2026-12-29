@@ -458,7 +458,9 @@ systemctl {start|stop|restart} redis-server
 
 # 附加组件
 ./addons.sh                   # Composer / Fail2ban / WAF
+./VeryNginx/install-lnmp.sh   # 直接使用内置 VeryNginx 源码目录的安装脚本
 ./addons.sh --verynginx -i    # 安装 VeryNginx（需先装 Nginx + Lua；默认启用 Firewall Helper）
+# VeryNginx 源码随仓库内置在 VeryNginx/；开发时可用 VERYNGINX_SRC_DIR 指向自定义源码目录
 ./addons.sh --verynginx_firewall_helper off --verynginx -i   # 显式禁用内核 IP 封禁 Helper
 VERYNGINX_FIREWALL_HELPER=off ./addons.sh --verynginx -i     # 同上（环境变量）
 ./addons.sh --verynginx -u    # 卸载 VeryNginx（保留 WAF 规则备份）

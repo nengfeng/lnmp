@@ -524,22 +524,15 @@ echo "$fallback_hooks" | grep -q 'location @vn_proxy' \
   && ok "vhost hooks fallback includes proxy vars, @vn_proxy, @vn_proxy_ws and dashboard locations" \
   || ko "vhost hooks fallback is incomplete"
 
-echo "== real upstream contract =="
-_upstream=""
-for _cand in "${VERYNGINX_TEST_UPSTREAM:-}" /opt/p/VeryNginx /opt/VeryNginx /root/VeryNginx "$ROOT/VeryNginx"; do
-  [ -n "$_cand" ] || continue
-  if [ -f "$_cand/install-lnmp.sh" ] && [ -d "$_cand/.git" ]; then
-    _upstream="$_cand"
-    break
-  fi
-done
-if [ -z "$_upstream" ]; then
-  echo "  [SKIP] VeryNginx checkout not available (set VERYNGINX_TEST_UPSTREAM)"
+echo "== bundled VeryNginx contract =="
+_upstream="$ROOT/VeryNginx"
+if [ ! -f "$_upstream/install-lnmp.sh" ]; then
+  ko "bundled VeryNginx source is missing"
 else
   bash -n "$_upstream/install-lnmp.sh" \
     && ! _verynginx_upstream_prompts_changed "$_upstream/install-lnmp.sh" \
-    && ok "real pinned upstream installer parses and keeps the reviewed prompts" \
-    || ko "real pinned upstream installer prompt contract drifted"
+    && ok "bundled VeryNginx installer parses and keeps the reviewed prompts" \
+    || ko "bundled VeryNginx installer prompt contract drifted"
   _real_vn="$work/real-upstream-prefix"
   rm -rf "$_real_vn"
   mkdir -p "$_real_vn"
@@ -551,12 +544,12 @@ else
     && printf '%s\n' "$_real_hooks" | grep -qF 'location @vn_proxy' \
     && printf '%s\n' "$_real_hooks" | grep -qF 'location /verynginx/static/' \
     && ! printf '%s\n' "$_real_hooks" | grep -qF 'try_files $uri $uri/ /index.html;' \
-    && ok "vhost hooks render the real pinned in_server_block.conf without its location / fallback" \
-    || ko "vhost hooks rendering of the real upstream template is wrong"
+    && ok "vhost hooks render the bundled in_server_block.conf without its location / fallback" \
+    || ko "vhost hooks rendering of the bundled template is wrong"
   _real_tls=$(verynginx_tls_fingerprint_include "$_real_vn")
   [ "$_real_tls" = "include ${_real_vn}/nginx_conf/tls-fingerprint.conf;" ] \
-    && ok "real pinned upstream ships the TLS fingerprint snippet used by SSL vhosts" \
-    || ko "real pinned upstream TLS fingerprint helper output is [$real_tls]"
+    && ok "bundled VeryNginx ships the TLS fingerprint snippet used by SSL vhosts" \
+    || ko "bundled VeryNginx TLS fingerprint helper output is [$_real_tls]"
   cp "$_upstream/verynginx/configs/config.default.json" "$work/real-config.json"
   VN_ADMIN_PASSWORD='real-config-test' VN_CONFIG="$work/real-config.json" VN_USER='verynginx' \
     python3 "$verynginx_tool_py" seed-admin >/dev/null
@@ -574,179 +567,58 @@ assert admin['password_hash'].startswith('p1$600000$')
 assert len(config['security'].get('session_secret', '')) == 64
 PY
   then
-    ok "seed-admin upgrades the real pinned config.default.json with PBKDF2 and session secret"
+    ok "seed-admin upgrades the bundled config.default.json with PBKDF2 and session secret"
   else
-    ko "seed-admin did not preserve/upgrade the real upstream config template"
+    ko "seed-admin did not preserve/upgrade the bundled config template"
   fi
 fi
 
-echo "== upstream source resolution =="
-_vn_options_pin=$(sed -n 's/^verynginx_commit=//p' "$ROOT/options.conf" | tail -n 1)
-_vn_options_ref=$(sed -n 's/^verynginx_ref=//p' "$ROOT/options.conf" | tail -n 1)
-if [ -n "$_vn_options_pin" ]; then
-  [[ "$_vn_options_pin" =~ ^[0-9a-f]{40}$ ]] \
-    && ok "options.conf pins a full VeryNginx commit" \
-    || ko "options.conf has an invalid VeryNginx commit pin"
+echo "== bundled VeryNginx source resolution =="
+if grep -qE '^verynginx_(commit|ref)=' "$ROOT/options.conf"; then
+  ko "options.conf still carries dual-repo VeryNginx pin/ref settings"
 else
-  [ -n "$_vn_options_ref" ] \
-    && ok "options.conf follows VeryNginx ref ${_vn_options_ref} without editing a pin" \
-    || ko "options.conf neither pins a commit nor sets verynginx_ref"
+  ok "options.conf has no dual-repo pin/ref settings"
 fi
-_saved_commit="$verynginx_commit"
-_saved_ref="$verynginx_ref"
-verynginx_commit="not-a-full-sha"
-if _verynginx_pinned_commit >/dev/null 2>&1; then
-  ko "non-SHA VeryNginx pin was accepted"
-else
-  ok "invalid VeryNginx pin is rejected"
-fi
-verynginx_commit="$_saved_commit"
-
-make_vn_repo() {
-  local dir=$1
-  mkdir -p "$dir/verynginx/configs"
-  printf '#!/bin/bash\nexit 0\n' > "$dir/install-lnmp.sh"
-  printf '{"admin": [], "security": {}}\n' > "$dir/verynginx/configs/config.default.json"
-  : > "$dir/verynginx/on_access.lua"
-  git -C "$dir" init -q
-  git -C "$dir" config user.email test@example.invalid
-  git -C "$dir" config user.name test
-  git -C "$dir" add -A
-  git -C "$dir" commit -qm "fixture"
-  git -C "$dir" branch -M main
-  git -C "$dir" rev-parse HEAD
-}
-_repo_commit=$(make_vn_repo "$work/pin-src")
+[ -f "$ROOT/VeryNginx/install-lnmp.sh" ] \
+  && [ -f "$ROOT/VeryNginx/verynginx/configs/config.default.json" ] \
+  && [ -f "$ROOT/VeryNginx/verynginx/on_access.lua" ] \
+  && ok "VeryNginx is tracked in-tree under VeryNginx/" \
+  || ko "bundled VeryNginx source is incomplete"
 _saved_src="$verynginx_src_dir"
-_saved_repo_url="$verynginx_repo_url"
 _saved_current_dir="$current_dir"
-verynginx_src_dir="$work/pin-src"
-
-# Default mode: no pin; use the clean local checkout's current HEAD.
-verynginx_commit=""
-verynginx_ref="main"
-[ "$(_verynginx_source_dir)" = "$work/pin-src" ] \
-  && ok "explicit clean source is accepted without a commit pin" \
-  || ko "unpinned explicit source was rejected"
-printf '# dirty\n' >> "$work/pin-src/install-lnmp.sh"
-if _verynginx_source_dir >/dev/null 2>&1; then
-  ko "dirty VeryNginx source was accepted without a commit pin"
-else
-  ok "dirty VeryNginx source is rejected without a commit pin"
-fi
-git -C "$work/pin-src" reset --hard -q
-mkdir -p "$work/pin-src/luajit2/src"
-: > "$work/pin-src/luajit2/src/luajit.h"
-[ "$(_verynginx_source_dir 2>/dev/null)" = "$work/pin-src" ] \
-  && ok "untracked luajit2 reference dir does not fail the clean check" \
-  || ko "untracked luajit2 reference dir was rejected as dirty"
-rm -rf "$work/pin-src/luajit2"
-printf 'scratch\n' > "$work/pin-src/scratch.txt"
-if _verynginx_source_dir >/dev/null 2>&1; then
-  ko "unrelated untracked file in VeryNginx source was accepted"
-else
-  ok "unrelated untracked file in VeryNginx source is still rejected"
-fi
-rm -f "$work/pin-src/scratch.txt"
-
-# Optional strict pin mode.
-verynginx_commit="$_repo_commit"
-[ "$(_verynginx_source_dir)" = "$work/pin-src" ] \
-  && ok "explicit source at the pinned commit is accepted" \
-  || ko "pinned explicit source was rejected"
-verynginx_commit="0000000000000000000000000000000000000000"
-if _verynginx_source_dir >/dev/null 2>&1; then
-  ko "explicit source at a different commit was accepted"
-else
-  ok "explicit source at a different commit is rejected"
-fi
-verynginx_commit=""
 verynginx_src_dir=""
+current_dir="$ROOT"
+[ "$(_verynginx_source_dir)" = "$ROOT/VeryNginx" ] \
+  && ok "default source resolves to the bundled VeryNginx directory" \
+  || ko "default source did not resolve to bundled VeryNginx"
 
-verynginx_repo_url="file://$work/pin-src"
+mkdir -p "$work/custom-vn/verynginx/configs"
+printf '#!/bin/bash\nexit 0\n' > "$work/custom-vn/install-lnmp.sh"
+printf '{"admin": []}\n' > "$work/custom-vn/verynginx/configs/config.default.json"
+: > "$work/custom-vn/verynginx/on_access.lua"
+verynginx_src_dir="$work/custom-vn"
+[ "$(_verynginx_source_dir)" = "$work/custom-vn" ] \
+  && ok "VERYNGINX_SRC_DIR override selects a custom source directory" \
+  || ko "custom source override was not honored"
 
-# Default mode: clone follows verynginx_ref.
-verynginx_ref="main"
-current_dir="$work/clone-unpinned-base"
-mkdir -p "$current_dir"
-_cloned_dir=$(_verynginx_source_dir)
-[ "$_cloned_dir" = "$current_dir/VeryNginx" ] \
-  && [ "$(git -C "$_cloned_dir" rev-parse HEAD 2>/dev/null)" = "$_repo_commit" ] \
-  && ok "unpinned clone checks out the configured ref (main)" \
-  || ko "unpinned clone did not land on the configured ref"
-
-current_dir="$work/badref-base"
-mkdir -p "$current_dir"
-verynginx_ref="--upload-pack=evil"
+verynginx_src_dir="$work/custom-vn-broken"
+mkdir -p "$work/custom-vn-broken"
 if _verynginx_source_dir >/dev/null 2>&1; then
-  ko "unsafe VeryNginx ref was accepted"
+  ko "incomplete source override was accepted"
 else
-  ok "unsafe VeryNginx ref is rejected"
+  ok "incomplete source override is rejected"
 fi
-[ ! -e "$current_dir/VeryNginx" ] \
-  && ok "rejected ref does not leave a clone" \
-  || ko "rejected ref left a clone behind"
 
-verynginx_ref="no-such-branch"
-current_dir="$work/failclone-unpinned-base"
+verynginx_src_dir=""
+current_dir="$work/no-bundled-vn"
 mkdir -p "$current_dir"
 if _verynginx_source_dir >/dev/null 2>&1; then
-  ko "clone of a missing ref was reported as success"
+  ko "missing bundled VeryNginx directory was accepted"
 else
-  ok "clone of a missing ref fails"
+  ok "missing bundled VeryNginx directory is rejected"
 fi
-[ ! -e "$current_dir/VeryNginx" ] \
-  && ok "failed unpinned clone removes the partial clone" \
-  || ko "failed unpinned clone left a partial checkout"
-
-verynginx_ref="main"
-
-# Optional strict pin mode: clone checks out the pinned commit.
-verynginx_commit="$_repo_commit"
-current_dir="$work/clone-base"
-mkdir -p "$current_dir"
-_cloned_dir=$(_verynginx_source_dir)
-[ "$_cloned_dir" = "$work/clone-base/VeryNginx" ] \
-  && [ "$(git -C "$_cloned_dir" rev-parse HEAD 2>/dev/null)" = "$_repo_commit" ] \
-  && ok "clone checks out the pinned commit" \
-  || ko "clone did not land on the pinned commit"
-
-current_dir="$work/failclone-base"
-mkdir -p "$current_dir"
-verynginx_commit="1111111111111111111111111111111111111111"
-if _verynginx_source_dir >/dev/null 2>&1; then
-  ko "failed pinned fetch was reported as success"
-else
-  ok "failed pinned fetch fails"
-fi
-[ ! -e "$current_dir/VeryNginx" ] \
-  && ok "failed pinned fetch removes the partial clone" \
-  || ko "failed pinned fetch left a reusable unpinned checkout"
-
-current_dir="$work/existing-base"
-mkdir -p "$current_dir"
-git clone -q "file://$work/pin-src" "$current_dir/VeryNginx"
-verynginx_commit="2222222222222222222222222222222222222222"
-if _verynginx_source_dir >/dev/null 2>&1; then
-  ko "existing unpinned checkout bypassed the pin"
-else
-  ok "existing checkout at the wrong commit is rejected"
-fi
-[ "$(git -C "$current_dir/VeryNginx" rev-parse HEAD 2>/dev/null)" = "$_repo_commit" ] \
-  && ok "rejected existing checkout is left untouched for operator review" \
-  || ko "rejected existing checkout was modified unexpectedly"
-
-# Without a pin, the existing clean checkout is used as-is.
-verynginx_commit=""
-[ "$(_verynginx_source_dir 2>/dev/null)" = "$current_dir/VeryNginx" ] \
-  && ok "existing clean checkout is accepted when no commit is pinned" \
-  || ko "existing clean checkout was rejected without a pin"
-
 verynginx_src_dir="$_saved_src"
-verynginx_repo_url="$_saved_repo_url"
 current_dir="$_saved_current_dir"
-verynginx_commit="$_saved_commit"
-verynginx_ref="$_saved_ref"
 
 echo "== legacy ngx_lua_waf cleanup =="
 mkdir -p "${web_install_dir}/conf/waf"
@@ -947,12 +819,10 @@ git -C "$work/fake-src" add -A
 git -C "$work/fake-src" commit -qm "failing upstream fixture"
 _old_vn_dir="$verynginx_install_dir"
 _old_src_dir="$verynginx_src_dir"
-_old_vn_commit="$verynginx_commit"
 _old_getent="$verynginx_getent"
 _old_id="$verynginx_id"
 verynginx_install_dir="$work/vn-install-fail"
 verynginx_src_dir="$work/fake-src"
-verynginx_commit=$(git -C "$work/fake-src" rev-parse HEAD)
 verynginx_getent="$work/fake-bin/state-getent"
 verynginx_id="$work/fake-bin/state-id"
 : > "$FAKE_LOG"
@@ -986,7 +856,6 @@ grep -q '^gpasswd -d www verynginx$' "$FAKE_LOG" \
   || ko "install failure did not roll back created verynginx accounts/groups"
 verynginx_install_dir="$_old_vn_dir"
 verynginx_src_dir="$_old_src_dir"
-verynginx_commit="$_old_vn_commit"
 verynginx_getent="$_old_getent"
 verynginx_id="$_old_id"
 
@@ -1229,9 +1098,6 @@ fi
 exit 0
 EOF
 chmod +x "$work/fake-src/install-lnmp.sh"
-git -C "$work/fake-src" add -A
-git -C "$work/fake-src" commit -qm "successful upstream fixture"
-verynginx_commit=$(git -C "$work/fake-src" rev-parse HEAD)
 verynginx_lua_roots="$lua_root"
 : > "$RELOAD_LOG"
 if install_verynginx > "$work/install-ok.out" 2>&1; then
@@ -1433,7 +1299,6 @@ rm -f "$verynginx_systemd_dir/firewall-helper.service" \
 rm -rf "$verynginx_runtime_dir"
 verynginx_install_dir="$_old_vn_dir"
 verynginx_src_dir="$_old_src_dir"
-verynginx_commit="$_old_vn_commit"
 verynginx_lua_roots=""
 cp "$work/nginx.before" "${web_install_dir}/conf/nginx.conf"
 cp "$work/vhost.before" "${web_install_dir}/conf/vhost/example.com.conf"

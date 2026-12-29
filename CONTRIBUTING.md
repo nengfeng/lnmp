@@ -138,6 +138,8 @@ tools/test_download_core.sh              download-core helper unit tests
 tools/test_db_install.sh                 DB install callback unit tests
 tools/test_db_upgrade.sh                 DB upgrade apply unit tests
 tools/container/                         systemd image + smoke/upgrade harnesses
+VeryNginx/                               in-tree VeryNginx WAF source, tests and Firewall Helper
+.github/workflows/verynginx-ci.yml       VeryNginx Lua/Node/Python/Go/container CI
 versions.txt                             single source of truth for component versions
 ```
 

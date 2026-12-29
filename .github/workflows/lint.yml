@@ -52,7 +52,7 @@ jobs:
       - name: Bash syntax check
         run: |
           rc=0
-          for f in $(find . -name '*.sh' -not -path './src/*'); do
+          for f in $(find . -name '*.sh' -not -path './src/*' -not -path './VeryNginx/*'); do
             bash -n "$f" || { echo "syntax error: $f"; rc=1; }
           done
           exit $rc
@@ -75,14 +75,14 @@ jobs:
       #    noise payoff. Revisit if the warning gate has been clean for a
       #    release cycle.
       - name: Shellcheck
-        run: shellcheck -S warning $(find . -name '*.sh' -not -path './src/*')
+        run: shellcheck -S warning $(find . -name '*.sh' -not -path './src/*' -not -path './VeryNginx/*')
 
       # Advisory-only remainder: style-level findings that are reported but do
       # not gate. When this has been clean for a while, move -S info into the
       # gate above and delete this step.
       - name: Shellcheck (info severity, advisory)
         continue-on-error: true
-        run: shellcheck -S info $(find . -name '*.sh' -not -path './src/*') || true
+        run: shellcheck -S info $(find . -name '*.sh' -not -path './src/*' -not -path './VeryNginx/*') || true
 
       # 3. Anti-regression static checks (swallowed exits, unguarded extractions, CWD balance)
       - name: Static checks
