@@ -1,0 +1,339 @@
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#f5f6fa;--card:#fff;--border:#e0e3eb;--text:#1a1a2e;--muted:#6b7280;
+  --primary:#4361ee;--primary-hover:#3a56d4;--danger:#e63946;--success:#2ec4b6;--warning:#f4a261;
+  /* Text-on-card variants: the saturated accent colours above are for fills
+     (buttons/bars). Painting text with them failed WCAG AA on the dark card
+     (#b91c1c on #2d2d44 = 2.07:1), so text uses these theme-paired tokens. */
+  --danger-text:#b91c1c;--warning-text:#a16207;--success-text:#15803d;--info-text:#1e40af;
+  --danger-bg:#fee2e2;--warning-bg:#fef3c7;--success-bg:#d1fae5;--info-bg:#dbeafe;
+  --violet-bg:#ede9fe;--violet-text:#5b21b6;--muted-bg:#f3f4f6
+}
+[data-theme="dark"]{
+  --bg:#1a1a2e;--card:#2d2d44;--border:#3d3d5c;--text:#e0e0e0;--muted:#9ca3af;
+  --primary:#6366f1;--primary-hover:#4f46e5;--danger:#ef4444;--success:#10b981;--warning:#f59e0b;
+  --danger-text:#fca5a5;--warning-text:#fcd34d;--success-text:#86efac;--info-text:#93c5fd;
+  --danger-bg:rgba(239,68,68,.18);--warning-bg:rgba(245,158,11,.18);
+  --success-bg:rgba(16,185,129,.18);--info-bg:rgba(59,130,246,.18);
+  --violet-bg:rgba(139,92,246,.22);--violet-text:#c4b5fd;--muted-bg:rgba(255,255,255,.07)
+}
+body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);line-height:1.6;min-height:100vh}
+a{color:var(--primary);text-decoration:none}a:hover{text-decoration:underline}
+input,select,textarea,button{font:inherit}
+button{cursor:pointer;border:none;border-radius:6px;padding:8px 16px;font-size:14px;white-space:nowrap}
+button:disabled{opacity:.55;cursor:progress}
+/* One visible focus ring for every interactive element. The nav/tab "links"
+   are <button>s now (they changed state but were not reachable by Tab when
+   they were <a> without href), so the ring must also apply to a/button. */
+a:focus-visible,button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible,
+[tabindex]:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+/* Inline "link" rendered as a button: real link semantics (Enter/Space,
+   focus ring, screen-reader "button") without the <a href> navigation. */
+.linklike{background:none;border:none;padding:0;margin:0;color:var(--primary);font:inherit;text-decoration:underline;cursor:pointer;white-space:normal}
+.linklike:hover{color:var(--primary-hover)}
+/* Visual matcher builder rows */
+.mb-row{border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:10px;background:var(--card)}
+.mb-row-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:13px}
+.mb-row-head .linklike{font-size:12px}
+.mb-row-head .linklike:disabled{color:var(--muted);cursor:not-allowed;text-decoration:none}
+/* Compact square icon button (copy / jump) used inside table cells. */
+.icon-btn{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:4px;padding:1px 6px;font-size:11px;line-height:1.6;white-space:nowrap}
+.icon-btn:hover{color:var(--text);background:var(--bg)}
+/* Semantic value colours: wasted as fills in dark mode, so they are their own
+   theme-paired text tokens rather than the saturated --danger/--warning. */
+.val-danger{color:var(--danger-text)}.val-warn{color:var(--warning-text)}.val-ok{color:var(--success-text)}
+.val-muted{color:var(--muted)}
+/* Compact segmented control for the live-traffic window (5/10/30 min). */
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:6px;overflow:hidden}
+.seg button{background:transparent;color:var(--muted);border:none;border-radius:0;padding:2px 9px;font-size:11px}
+.seg button+button{border-left:1px solid var(--border)}
+.seg button.active{background:var(--primary);color:#fff}
+/* Generic active state for toggle-style filter buttons (e.g. "only disabled"). */
+.outline.active{background:var(--primary);color:#fff;border-color:var(--primary)}
+.spinner{display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:vnspin .7s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes vnspin{to{transform:rotate(360deg)}}
+button.primary{background:var(--primary);color:#fff}button.primary:hover{background:var(--primary-hover)}
+button.danger{background:var(--danger);color:#fff}
+button.small{padding:4px 10px;font-size:12px}
+button.outline{background:transparent;border:1px solid var(--border);color:var(--text)}
+button.outline:hover{background:var(--bg)}
+input,select,textarea{border:1px solid var(--border);border-radius:6px;padding:8px 12px;width:100%;background:var(--card)}
+/* Checkboxes/radios must not inherit the width:100% input rule — a full-width
+   checkbox renders as a wide box with the tick floating in the middle. */
+input[type="checkbox"],input[type="radio"]{width:auto;padding:0;margin:0;vertical-align:middle}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--primary);outline-offset:-1px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:8px 12px;text-align:left;border-bottom:1px solid var(--border)}
+th{font-weight:600;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.5px}
+th.sortable{cursor:pointer;user-select:none;white-space:nowrap}
+th.sortable:hover,th.sortable:focus-visible{color:var(--text);outline:2px solid var(--primary);outline-offset:-2px;border-radius:2px}
+.sort-ind{font-size:10px}
+.tbl-filter{max-width:240px;margin-bottom:8px}
+/* Freshness badge. States are explicit: ok (age of last SUCCESS), pending
+   (nothing loaded yet), err (last attempt failed — age refers to the last
+   success, which is the number that actually matters during an outage). */
+.refresh-badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:3px 8px;white-space:nowrap}
+.refresh-badge.err{color:var(--danger-text);border-color:var(--danger-text);background:var(--danger-bg)}
+.refresh-badge.err .linklike{color:var(--danger-text)}
+.refresh-badge.pending{color:var(--muted)}
+.refresh-badge .linklike{font-size:12px}
+.refresh-badge .dot{width:7px;height:7px}
+.pass-wrap{display:flex;gap:8px}
+.pass-wrap input{flex:1}
+.pass-toggle{flex-shrink:0}
+.caps-warn{font-size:12px;color:var(--warning);margin-top:4px}
+tr:hover{background:var(--bg)}
+pre{background:#1a1a2e;color:#e0e3eb;padding:16px;border-radius:8px;overflow:auto;font-size:13px;line-height:1.5;max-height:60vh}
+textarea.code-editor{background:#1a1a2e;color:#e0e3eb;padding:16px;border-radius:8px;border:none;width:100%;font:13px/1.5 monospace;resize:vertical;min-height:200px;box-sizing:border-box}
+textarea.code-editor:focus{outline:1px solid var(--primary)}
+.card{background:var(--card);border-radius:10px;padding:20px;border:1px solid var(--border);margin-bottom:16px}
+/* .grid-N must be self-sufficient: they used to only set grid-template-columns
+   and relied on a separate .grid for display:grid, so any `class="grid-2"`
+   without `grid` silently rendered as a single stacked column. */
+.grid{display:grid;gap:16px}.grid-2,.grid-3,.grid-4{display:grid;gap:16px}.grid-2{grid-template-columns:1fr 1fr}.grid-3{grid-template-columns:1fr 1fr 1fr}.grid-4{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
+.flex{display:flex;align-items:center}.flex-between{justify-content:space-between}.gap-8{gap:8px}.gap-16{gap:16px}
+.mb-8{margin-bottom:8px}.mb-16{margin-bottom:16px}.mt-16{margin-top:16px}
+.tag{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600}
+.tag-ok{background:var(--success-bg);color:var(--success-text)}
+/* Disabled WAF rule rows: muted so operators can spot inactive rules at a glance. */
+tr.row-disabled{opacity:.55}
+tr.row-disabled:hover{opacity:.85}
+.tag-err{background:var(--danger-bg);color:var(--danger-text)}
+.tag-warn{background:var(--warning-bg);color:var(--warning-text)}
+.tag-info{background:var(--info-bg);color:var(--info-text)}
+/* Health summary card: one-line verdict with a left accent bar */
+.health-summary{display:flex;align-items:center;gap:10px;padding:12px 16px;font-size:13px;border-left:4px solid var(--border)}
+.health-summary-ok{border-left-color:var(--success)}
+.health-summary-warn{border-left-color:var(--warning);background:rgba(244,162,97,.08)}
+.health-summary-err{border-left-color:var(--danger);background:rgba(230,57,70,.08)}
+.health-dot{width:9px;height:9px;border-radius:50%;background:var(--border);flex-shrink:0}
+.health-dot-ok{background:var(--success)}
+.health-dot-warn{background:var(--warning)}
+.health-dot-err{background:var(--danger)}
+/* Login */
+#login-page{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}
+.login-box{background:var(--card);border-radius:12px;padding:40px;width:100%;max-width:400px;border:1px solid var(--border);box-shadow:0 4px 24px rgba(0,0,0,.06)}
+.login-box h1{font-size:24px;margin-bottom:4px;text-align:center}
+.login-box .sub{color:var(--muted);font-size:14px;text-align:center;margin-bottom:24px}
+.login-box .field{margin-bottom:16px}
+.login-box .field label{display:block;font-size:13px;font-weight:600;margin-bottom:4px;color:var(--muted)}
+.error{background:var(--danger-bg);color:var(--danger-text);padding:8px 12px;border-radius:6px;font-size:13px;margin-bottom:16px}
+/* Advisory, not an error: states a configured-but-inert condition (a disabled
+   subsystem, an empty allow-list). Amber rather than red so it is not mistaken
+   for a failure, and carries the same padding/rhythm as .error. */
+.notice{background:var(--warning-bg);color:var(--warning-text);padding:8px 12px;border-radius:6px;font-size:13px;margin-bottom:16px}
+.login-box button.primary{width:100%;padding:12px;font-size:15px}
+/* Password row: input takes all remaining width; the visibility toggle stays
+   compact. (.login-box button width:100% used to leak onto .pass-toggle and
+   squeeze the input to a sliver.) */
+.login-box .pass-wrap{align-items:center}
+.login-box .pass-wrap input{flex:1;min-width:0;width:auto;height:42px;font-size:15px}
+.login-box .pass-toggle{width:auto;flex-shrink:0;padding:0 12px;height:42px;letter-spacing:.05em}
+.login-box .field > input[type="text"],.login-box .field > input[type="password"]{height:42px;font-size:15px;width:100%;box-sizing:border-box}
+/* Top nav */
+#topnav{background:var(--card);border-bottom:1px solid var(--border);padding:0 24px;display:flex;align-items:center;height:56px;position:sticky;top:0;z-index:100}
+/* Group sub-navigation bar */
+.group-subnav{display:flex;gap:4px;padding:0 24px;background:var(--card);border-bottom:1px solid var(--border);height:40px;align-items:center}
+/* Navigation and tab rows are <button>s now (Tab/Enter reachable). Buttons
+   must be reset to the old link look: no fill, inherited size, no min-height. */
+#topnav nav a,#topnav nav button,
+.group-subnav a,.group-subnav button,
+.config-tabs a,.config-tabs button,
+.tabs a,.tabs button{background:transparent;border:1px solid transparent;border-radius:6px;font-size:14px;font-weight:400;padding:8px 14px;color:var(--text);cursor:pointer;transition:background .15s,color .15s;white-space:nowrap}
+#topnav nav a:hover,#topnav nav button:hover,
+.group-subnav a:hover,.group-subnav button:hover,
+.config-tabs a:hover,.config-tabs button:hover,
+.tabs a:hover,.tabs button:hover{background:var(--bg);text-decoration:none}
+#topnav nav a.active,#topnav nav button.active,
+.group-subnav a.active,.group-subnav button.active,
+.config-tabs a.active,.config-tabs button.active,
+.tabs a.active,.tabs button.active{background:var(--primary);color:#fff;border-color:var(--primary)}
+.group-subnav a,.group-subnav button,
+.config-tabs a,.config-tabs button,
+.tabs a,.tabs button{font-size:13px;padding:6px 14px}
+.config-tabs .tab-sep{font-size:11px;color:var(--muted);margin:0 4px 0 10px;font-weight:600;letter-spacing:.5px;opacity:.7}
+/* Full-width top-nav entries on mobile. */
+@media(max-width:768px){
+  #topnav nav button{width:100%;text-align:left;padding:10px 14px;border-radius:6px}
+}
+/* Hamburger button (mobile) */
+.hamburger{display:none;flex-direction:column;gap:4px;background:none;border:none;cursor:pointer;padding:6px;margin-right:8px}
+.hamburger span{display:block;width:18px;height:2px;background:var(--text);border-radius:1px;transition:transform .2s}
+/* Command palette */
+.cmd-overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:8500;display:flex;align-items:flex-start;justify-content:center;padding-top:12vh}
+.cmd-palette{background:var(--card);border:1px solid var(--border);border-radius:12px;width:90%;max-width:520px;box-shadow:0 12px 40px rgba(0,0,0,.2);overflow:hidden;animation:cmdIn .15s ease}
+@keyframes cmdIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}
+.cmd-input-wrap{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border)}
+.cmd-icon{font-size:18px;color:var(--muted)}
+.cmd-input-wrap input{flex:1;background:none;border:none;font-size:15px;color:var(--text);outline:none}
+.cmd-esc{font-size:10px;color:var(--muted);background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer;font-family:inherit}
+.cmd-list{max-height:320px;overflow-y:auto}
+.cmd-item{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;cursor:pointer;font-size:14px;transition:background .1s}
+.cmd-item:hover,.cmd-item.active{background:var(--bg)}
+.cmd-label{color:var(--text)}
+.cmd-kbd{font-size:11px;color:var(--muted);font-family:monospace;background:var(--bg);border:1px solid var(--border);border-radius:3px;padding:1px 6px}
+.cmd-empty{padding:24px;text-align:center;color:var(--muted);font-size:14px}
+.cmd-hint{padding:8px 16px;font-size:11px;color:var(--muted);border-top:1px solid var(--border);background:var(--bg)}
+.cmd-keys{width:100%;font-size:13px}
+.cmd-keys kbd{background:var(--bg);border:1px solid var(--border);border-radius:3px;padding:2px 8px;font-family:monospace;font-size:12px;color:var(--text);margin-right:12px}
+.cmd-keys td{padding:8px 16px}
+.cmd-keys td:first-child{width:120px}
+#topnav .brand{font-weight:700;font-size:16px;margin-right:32px;color:var(--text)}
+#topnav .brand small{font-weight:400;color:var(--muted);font-size:12px}
+#topnav nav{display:flex;gap:4px;flex:1}
+#topnav .user-area{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--muted)}
+/* Main layout */
+#main{padding:24px;max-width:1200px;margin:0 auto}
+/* Wide tables scroll horizontally inside an inline overflow-x wrapper. Pin the
+   first column so the row identity (rule id, IP, host) stays visible while the
+   rest of the row scrolls. Scoped by attribute selector so no template change
+   is needed and only genuinely scrollable tables get it. */
+#main div[style*="overflow-x"]>table th:first-child,
+#main div[style*="overflow-x"]>table td:first-child{position:sticky;left:0;background:var(--card);z-index:1}
+#main div[style*="overflow-x"]>table th:first-child{z-index:2}
+#main div[style*="overflow-x"]>table tr:hover td:first-child{background:var(--bg)}
+.page-title{font-size:22px;font-weight:700;margin-bottom:4px}
+/* 页面/板块说明文案。默认折叠成一行「说明」，避免每个页面顶端都被一大段
+   文字占满；需要解释时再展开。summary 保持可点击、可键盘聚焦。 */
+.page-desc{font-size:13px;color:var(--muted);margin-bottom:16px;line-height:1.6}
+details.page-desc{margin-bottom:16px}
+details.page-desc>summary{cursor:pointer;color:var(--muted);font-size:12px;list-style:none;display:inline-flex;align-items:center;gap:4px;padding:2px 0;border-radius:4px}
+details.page-desc>summary::-webkit-details-marker{display:none}
+details.page-desc>summary::before{content:'ⓘ';font-size:13px;line-height:1}
+details.page-desc[open]>summary{color:var(--text);margin-bottom:6px}
+details.page-desc>div{color:var(--muted)}
+/* Status cards */
+.stat-card{background:var(--card);border-radius:10px;padding:20px;border:1px solid var(--border);text-align:center}
+.stat-card .stat-value{font-size:32px;font-weight:700;margin-top:4px}
+.stat-card .stat-label{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+/* Config tabs */
+.config-tabs{display:flex;gap:4px;margin-bottom:20px;flex-wrap:wrap;align-items:center}
+.config-section h3{font-size:16px;font-weight:600;margin-bottom:12px;display:flex;align-items:center;gap:8px}
+.config-section h3 small{font-weight:400;font-size:12px;color:var(--muted)}
+/* Actions */
+.actions{display:flex;gap:8px;justify-content:center}
+.actions button{padding:4px 8px;font-size:11px}
+/* Empty state */
+.empty{color:var(--muted);font-size:14px;padding:24px;text-align:center}
+/* Health dots */
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle}
+.dot.green{background:#22c55e}
+.dot.yellow{background:#eab308}
+.dot.orange{background:#f97316}
+.dot.red{background:#ef4444}
+.dot.gray{background:#9ca3af}
+/* Modal overlay */
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;z-index:200}
+.modal{background:var(--card);border-radius:12px;padding:24px;width:90%;max-width:500px;max-height:86vh;overflow-y:auto}
+.modal h3{font-size:16px;margin-bottom:16px}
+.modal .field{margin-bottom:12px}
+/* Inside a grid row the cell gap already provides vertical rhythm; the field's
+   own margin-bottom would double it (12px + 16px gap). */
+.modal .grid-2>.field,.modal .grid-3>.field,.modal .grid-4>.field{margin-bottom:0}
+.modal .field label,.modal .field .field-label{display:block;font-size:12px;font-weight:600;margin-bottom:3px;color:var(--muted)}
+.modal-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+/* Modals keep their multi-column rows below the generic 768px breakpoint —
+   otherwise a ~700px browser window stacks every field and the tall form
+   scrolls inside the modal. Only a genuine phone width (<560px) stacks. */
+@media(max-width:768px){
+  .modal .grid-2{grid-template-columns:1fr 1fr}
+  .modal .grid-3{grid-template-columns:1fr 1fr 1fr}
+}
+@media(max-width:560px){
+  .modal .grid-2,.modal .grid-3{grid-template-columns:1fr}
+}
+/* Inline JSON */
+.json-inline{font-family:ui-monospace,monospace;font-size:12px;color:var(--muted);max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:768px){
+  .hamburger{display:flex}
+  #topnav nav{
+    display:none;
+    flex-direction:column;
+    position:absolute;
+    top:56px;left:0;right:0;
+    background:var(--card);
+    border-bottom:1px solid var(--border);
+    padding:8px 12px;
+    gap:4px;
+    z-index:99;
+  }
+  #topnav nav.open{display:flex}
+  #topnav nav a,#topnav nav button{padding:10px 14px;font-size:14px;width:100%;text-align:left}
+  .group-subnav{flex-wrap:wrap;padding:8px 12px;height:auto}
+  .group-subnav a,.group-subnav button{padding:6px 12px;font-size:12px}
+  #main{padding:12px}
+  .grid-2,.grid-3{grid-template-columns:1fr}
+   #main table th,#main table td{white-space:nowrap}
+   #main table{display:block;overflow-x:auto}
+   /* A sticky cell inside a display:block table pins to the table box, not the
+      viewport, and overlays neighbours — turn it off on the mobile layout. */
+   #main div[style*="overflow-x"]>table th:first-child,
+   #main div[style*="overflow-x"]>table td:first-child{position:static}
+  .stat-card .stat-value{font-size:24px}
+  .cmd-palette{width:95%;max-width:none}
+}
+.toast-stack{position:fixed;top:20px;right:20px;z-index:9999;display:flex;flex-direction:column;gap:8px;max-width:360px}
+.toast{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:8px;color:#fff;font-size:14px;box-shadow:0 4px 16px rgba(0,0,0,.2);max-width:360px}
+.toast.success{background:var(--success)}.toast.error{background:var(--danger)}.toast.info{background:var(--primary)}.toast.warning{background:var(--warning)}
+.toast-msg{word-break:break-word}
+.toast-close{background:transparent;color:#fff;border:none;font-size:16px;line-height:1.2;padding:0 2px;cursor:pointer;opacity:.85;flex-shrink:0}
+.toast-close:hover{opacity:1}
+.toast-action{background:rgba(255,255,255,.18);border:none;color:#fff;border-radius:4px;padding:3px 10px;font-size:12px;cursor:pointer;margin-left:auto;flex-shrink:0}
+.toast-action:hover{background:rgba(255,255,255,.32)}
+.toastfx-enter-active,.toastfx-leave-active,.toastfx-move{transition:all .3s ease}
+.toastfx-enter-from{opacity:0;transform:translateY(-10px)}
+.toastfx-leave-to{opacity:0;transform:translateX(24px)}
+/* KB Dashboard: per-rule reachability rows (Design §12.2) */
+.kb-rule-row{border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:8px;position:relative}
+.kb-rule-head{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+.kb-rule-id{font-family:ui-monospace,monospace;font-size:12px;font-weight:600;flex:1}
+.kb-rule-bar-wrap{height:6px;background:var(--bg);border-radius:3px;overflow:hidden;margin-bottom:8px}
+.kb-rule-bar{height:100%;background:linear-gradient(90deg,#3b82f6,#10b981);border-radius:3px;transition:width .3s}
+.kb-rule-meta{display:flex;gap:12px;font-size:11px;color:var(--muted);flex-wrap:wrap}
+.kb-rule-reasons{color:var(--warning)}
+.kb-rule-detail{margin-top:8px;padding:8px;background:var(--bg);border-radius:6px}
+.kb-rule-toggle{position:absolute;top:12px;right:12px;background:none;border:none;color:var(--muted);cursor:pointer;font-size:12px;padding:2px 6px}
+/* Sub-tabs (KB page) */
+.tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--border)}
+.tabs a,.tabs button{border-radius:6px 6px 0 0;border-bottom:none;margin-bottom:-1px}
+/* KB controls: normalize mixed checkbox/select field rows */
+.kb-controls .field{display:flex;flex-direction:column;justify-content:flex-end}
+.kb-controls .field>label{font-size:12px;color:var(--muted)}
+.kb-controls .field select,.kb-controls .field input{margin-top:4px}
+.kb-controls .field>label.kb-check{display:flex;align-items:center;gap:6px;min-height:34px}
+.kb-controls .field>label.kb-check>input[type=checkbox]{width:auto;margin:0}
+/* KB controls: grouped, visible semantics — one group per logical area
+   (开关与模式 / CC 自动封禁 / 扫描器策略 / 保护范围). */
+.kb-group{border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:14px}
+.kb-group-title{font-size:12px;font-weight:600;color:var(--muted);margin-bottom:10px}
+.kb-controls .field-help{font-size:11px;color:var(--muted);line-height:1.4;margin-top:2px;white-space:normal}
+.kb-controls .field-row{display:flex;gap:6px;align-items:center;margin-top:4px}
+.kb-controls .field-row input{flex:1;min-width:0}
+
+/* Hide the raw {{ }} template bindings until Vue mounts */
+[v-cloak]{display:none !important;}
+/* Intro tour overlay */
+.intro-overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px}
+.intro-card{background:var(--card);border-radius:16px;padding:32px;width:100%;max-width:480px;position:relative;box-shadow:0 8px 40px rgba(0,0,0,.25);animation:introIn .25s ease}
+@keyframes introIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:translateY(0)}}
+.intro-close{position:absolute;top:16px;right:16px;background:none;border:none;font-size:20px;color:var(--muted);cursor:pointer;line-height:1;padding:4px 8px;border-radius:4px}
+.intro-close:hover{background:var(--bg);color:var(--text)}
+.intro-steps{display:flex;gap:8px;margin-bottom:20px;padding-right:40px}
+.intro-dot{width:8px;height:8px;border-radius:50%;background:var(--border);flex-shrink:0;transition:background .2s}
+.intro-dot.current{background:var(--primary);transform:scale(1.3)}
+.intro-dot.done{background:var(--success)}
+.intro-step-num{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+.intro-title{font-size:20px;font-weight:700;margin-bottom:8px;color:var(--text)}
+.intro-desc{font-size:14px;color:var(--muted);line-height:1.7;margin-bottom:24px}
+.intro-footer{display:flex;gap:8px;align-items:center}
+@media(max-width:520px){.intro-card{padding:20px}.intro-title{font-size:17px}}
+
+/* Respect user motion preferences; retain non-animated state feedback. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

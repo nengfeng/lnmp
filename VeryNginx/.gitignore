@@ -1,0 +1,31 @@
+*.swp
+*.swo
+*.swn
+*.swm
+__pycache__
+
+# Go helper build artifact
+helper/firewall-helper
+
+# Test artifacts
+*.sock
+
+# Runtime-generated configs (allow .default.json templates)
+verynginx/configs/backups/
+verynginx/configs/waf-rules.json
+verynginx/configs/waf-rules-history.json
+verynginx/configs/waf-rules-backup-*.json
+# runtime state written by the WAF / kernel / reputation subsystems
+verynginx/configs/waf-rule-stats.json
+verynginx/configs/waf-recent-hits.json
+verynginx/configs/kernel-blocking-state.json
+verynginx/configs/ip-reputation-flagged.json
+# waf-rule-manager write probe (may linger if a worker dies mid-probe)
+*.waf_write_test
+!verynginx/configs/waf-rules.default.json
+node_modules/
+verynginx/configs/backups/*.json
+
+# Local audit reports are working notes, never versioned
+AUDIT_REPORT.md
+audit-report*.md

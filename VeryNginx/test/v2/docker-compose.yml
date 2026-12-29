@@ -1,0 +1,52 @@
+services:
+  verynginx:
+    # Pinned to the OpenResty release that install.py ships (1.31.8.1).
+    # Do not float on :latest/:alpine-fat — an upstream image rebuild can
+    # change LuaJIT/OpenSSL behavior and silently break the HMAC / JA4
+    # golden gates. Bump deliberately alongside install.py.
+    image: openresty/openresty:1.31.8.1-alpine-fat
+    ports:
+      - "8080:80"
+    volumes:
+      - ../../verynginx:/opt/verynginx
+      - ./nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf
+      - kb-socket:/run/verynginx
+    extra_hosts:
+      # Lets the container reach services bound on the runner host
+      # (integration tests bind upstream backends on the runner).
+      - "host.docker.internal:host-gateway"
+    environment:
+      - TEST_MODE=1
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/verynginx/index.html"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      - firewall-helper
+
+  # Firewall Helper: privileged sidecar for kernel IP blocking.
+  # Runs with CAP_NET_ADMIN to manipulate nftables.
+  # Communicates with verynginx via Unix Domain Socket.
+  firewall-helper:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: verynginx-firewall-helper:latest
+    container_name: verynginx-firewall-helper
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - kb-socket:/run/verynginx
+    command: ["/usr/local/bin/firewall-helper"]
+    environment:
+      - VN_HELPER_SOCKET=/run/verynginx/firewall-helper.sock
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "test", "-S", "/run/verynginx/firewall-helper.sock"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  kb-socket:

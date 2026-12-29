@@ -1,0 +1,255 @@
+name: VeryNginx v2 CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install luacheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.3 liblua5.3-dev luarocks
+          luarocks --local install luacheck
+          echo "$HOME/.luarocks/bin" >> $GITHUB_PATH
+      - name: Lint v2 Lua files
+        # Scope is deliberate: project code only. verynginx/lua_script/ is
+        # vendored third-party and is NOT linted; do not "fix" it by
+        # extending the pattern.
+        run: |
+          luacheck verynginx/*.lua verynginx/core/ --no-color
+          luacheck verynginx/matcher/ --no-color
+          luacheck verynginx/action/ --no-color
+          luacheck verynginx/plugin/ --no-color
+          luacheck verynginx/api/ --no-color
+      - name: Check dashboard bindings (template vs export)
+        run: |
+          node test/v2/check_bindings.js
+      - name: Check dashboard runtime init (factories + setup bindings)
+        run: |
+          node test/v2/dashboard_init_check.js
+      - name: Check dashboard HCI regressions
+        run: |
+          node test/v2/dashboard_hci_batch1_test.js
+          node test/v2/dashboard_hci_batch2_test.js
+      - name: Check dashboard cache tags track VERSION
+        run: |
+          node test/v2/check_cache_tags.js
+      - name: Check runtime files are git-ignored
+        # Regression gate for .gitignore drift: every runtime-generated path
+        # must stay ignored. If any pattern is ever deleted from .gitignore
+        # (or verynginx/configs/.gitignore), this fails.
+        run: |
+          fail=0
+          for f in \
+            verynginx/configs/config.json \
+            verynginx/configs/statistics.json \
+            verynginx/configs/waf-rules.json \
+            verynginx/configs/waf-rules-history.json \
+            verynginx/configs/waf-rules-backup-x.json \
+            verynginx/configs/waf-rule-stats.json \
+            verynginx/configs/waf-recent-hits.json \
+            verynginx/configs/kernel-blocking-state.json \
+            verynginx/configs/ip-reputation-flagged.json \
+            verynginx/configs/.waf_write_test \
+            AUDIT_REPORT.md; do
+            if git check-ignore -q "$f"; then
+              echo "  ignored: $f"
+            else
+              echo "FAIL: not git-ignored: $f"
+              fail=1
+            fi
+          done
+          [ "$fail" -eq 0 ]
+
+  unit-tests:
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install busted
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.3 liblua5.3-dev luarocks
+          luarocks --local install busted
+          echo "$HOME/.luarocks/bin" >> $GITHUB_PATH
+      - name: Run unit tests
+        run: busted --helper=test/v2/spec/spec_helper.lua --lpath='./verynginx/?.lua;./verynginx/lua_script/?.lua;./verynginx/lua_script/module/?.lua' test/v2/spec
+      - name: Run phase0 integration specs
+        # MUST run WITHOUT spec_helper.lua: it preloads a fake core.config
+        # that would poison the self-contained phase0 specs (AGENTS.md §9.3).
+        run: busted --lpath='./verynginx/?.lua;./verynginx/lua_script/?.lua;./verynginx/lua_script/module/?.lua' test/v2/phase0
+      - name: Check install path generates a session secret
+        # The shipped config template carries no session_secret on purpose
+        # (it must be per-installation), so both install paths have to
+        # generate one — a panel without it cannot log in at all.
+        run: python3 test/v2/install_session_secret_test.py
+      - name: Check install helper contract
+        run: python3 test/v2/install_helper_contract_test.py
+      - name: Check install vhost patch
+        run: python3 test/v2/install_vhost_patch_test.py
+      - name: Check install PHP-FPM status wiring
+        # The panel's FPM 活跃/上限 card scrapes /php-fpm_status; installer
+        # must add the nginx forwarding when absent (loopback-only).
+        run: python3 test/v2/install_php_fpm_status_test.py
+      - name: Factory rules battery
+        # The WAF rule set is a security baseline; a regression in any rule's
+        # pattern, action, or priority must be caught before it ships.
+        run: python3 test/v2/factory_rules_battery.py
+      - name: Visual matcher builder tests
+        run: node test/v2/matcher_builder_test.js
+      - name: JA4/JA4H golden vectors (LuaJIT FFI)
+        # Pins the vendored lib/resty/ja4{,h}.lua output to FoxIO reference
+        # vectors. Runs under LuaJIT because the gate needs FFI; busted on
+        # system Lua 5.3 cannot.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq luajit
+          luajit test/v2/ja4_golden.lua
+
+  helper-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+      - name: Vet firewall helper
+        working-directory: helper
+        run: go vet ./...
+      - name: Run firewall helper tests
+        working-directory: helper
+        # E2E=1 is intentionally absent: those cases need nftables
+        # CAP_NET_ADMIN. The unit suites set VN_HELPER_SKIP_NFT=1 themselves
+        # and exercise the mock backend. See the helper-e2e job.
+        run: go test -count=1 -v ./...
+      - name: Check gofmt is clean
+        working-directory: helper
+        run: test -z "$(gofmt -l .)"
+      - name: Check go mod tidy is a no-op
+        # The module has no external dependencies, so go.mod must stay
+        # untouched by tidy; a stray require() is a supply-chain red flag.
+        working-directory: helper
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+      - name: Verify module checksums
+        working-directory: helper
+        run: go mod verify
+
+  helper-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run E2E against real nftables (privileged container)
+        # TestHelperE2E drives the actual /usr/sbin/nft backend through the
+        # socket protocol. Needs CAP_NET_ADMIN + nf_tables, so it runs in a
+        # privileged container (GitHub-hosted runners allow it). Kept in its
+        # own job: a broken kernel module must not block the unit suite.
+        run: |
+          docker run --rm --privileged \
+            -v "$PWD/helper:/helper" -w /helper \
+            -e E2E=1 -e VN_HELPER_SKIP_LOCAL_CHECK=1 \
+            golang:1.21 bash -c '
+              set -e
+              apt-get update -qq
+              apt-get install -y -qq nftables >/dev/null
+              command -v /usr/sbin/nft >/dev/null || ln -sf /usr/bin/nft /usr/sbin/nft
+              go test -count=1 -run TestHelperE2E -v .
+            '
+
+  integration-tests:
+    runs-on: ubuntu-latest
+    needs: [unit-tests, helper-tests]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate config.json with default credentials
+        run: |
+          python3 << 'PYEOF'
+          import json, base64
+          # Use openssl to compute PBKDF2 hash (matches OpenSSL used by nginx/OpenResty)
+          password = b'verynginx'
+          salt_hex = "000102030405060708090a0b0c0d0e0f"
+          from hashlib import pbkdf2_hmac
+          dk = pbkdf2_hmac('sha256', password, bytes.fromhex(salt_hex), 12000)
+          hash_b64 = base64.b64encode(dk).decode()
+          salt_b64 = base64.b64encode(bytes.fromhex(salt_hex)).decode()
+          hash_val = "p1$12000$" + salt_b64 + "$" + hash_b64
+          config = json.load(open('verynginx/configs/config.default.json'))
+          config['admin'][0]['password_hash'] = hash_val
+          config['security']['session_secret'] = 'test-ci-secret-0123456789abcdef'
+          json.dump(config, open('verynginx/configs/config.json', 'w'), indent=2)
+          PYEOF
+          # Make configs writable by container nginx worker (runs as nobody)
+          chmod -R 777 verynginx/configs
+      - name: Docker Compose up
+        run: |
+          cd test/v2
+          docker compose up -d --wait || (docker compose logs verynginx 2>&1 && exit 1)
+      - name: Capture container logs on failure
+        if: failure()
+        run: |
+          docker compose -f test/v2/docker-compose.yml logs verynginx 2>&1 || true
+      - name: Run integration tests
+        run: |
+          cd test/v2
+          pip install -r ../requirements.txt
+          python test_integration.py
+      - name: Capture container logs on test failure
+        if: failure()
+        run: |
+          cd test/v2
+          docker compose logs verynginx 2>&1 | grep -E "error|lua|500" | tail -60 || true
+      - name: Docker Compose down
+        if: always()
+        run: |
+          cd test/v2
+          docker compose down
+
+  performance-baseline:
+    runs-on: ubuntu-latest
+    needs: integration-tests
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate config.json with default credentials
+        run: |
+          python3 << 'PYEOF'
+          import json, base64
+          # Use openssl to compute PBKDF2 hash (matches OpenSSL used by nginx/OpenResty)
+          password = b'verynginx'
+          salt_hex = "000102030405060708090a0b0c0d0e0f"
+          from hashlib import pbkdf2_hmac
+          dk = pbkdf2_hmac('sha256', password, bytes.fromhex(salt_hex), 12000)
+          hash_b64 = base64.b64encode(dk).decode()
+          salt_b64 = base64.b64encode(bytes.fromhex(salt_hex)).decode()
+          hash_val = "p1$12000$" + salt_b64 + "$" + hash_b64
+          config = json.load(open('verynginx/configs/config.default.json'))
+          config['admin'][0]['password_hash'] = hash_val
+          config['security']['session_secret'] = 'test-ci-secret-0123456789abcdef'
+          json.dump(config, open('verynginx/configs/config.json', 'w'), indent=2)
+          PYEOF
+          # Make configs writable by container nginx worker (runs as nobody)
+          chmod -R 777 verynginx/configs
+      - name: Docker Compose up
+        run: |
+          cd test/v2
+          docker compose up -d --wait || (docker compose logs verynginx 2>&1 && exit 1)
+      - name: Install wrk
+        run: sudo apt-get install -y wrk
+      - name: Run performance baseline
+        run: |
+          echo "=== Performance Baseline ==="
+          wrk -t2 -c10 -d10s http://localhost:8080/verynginx/status
+          echo ""
+          echo "=== Concurrency Test ==="
+          wrk -t2 -c100 -d10s http://localhost:8080/ | head -20
+      - name: Docker Compose down
+        if: always()
+        run: |
+          cd test/v2
+          docker compose down
