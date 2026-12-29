@@ -289,7 +289,12 @@ _verynginx_random_password() {
   if [ -z "${password}" ]; then
     password=$(dd if=/dev/urandom bs=18 count=1 2>/dev/null | base64 | tr -dc 'A-Za-z0-9' | head -c 12)
   fi
-  [ -n "${password}" ] || password="vn$(date +%s)"
+  # Never fall back to a predictable value such as a timestamp: a weak admin
+  # password is worse than a failed install that the operator can retry with
+  # VN_ADMIN_PASSWORD set explicitly.
+  if [ "${#password}" -lt 12 ]; then
+    return 1
+  fi
   printf '%s\n' "${password}"
 }
 
@@ -342,7 +347,10 @@ _verynginx_prepare_admin() {
   fi
 
   if [ "${generated}" = y ] || [ -z "${password}" ]; then
-    password=$(_verynginx_random_password)
+    if ! password=$(_verynginx_random_password); then
+      echo "${CFAILURE}Failed to generate a random VeryNginx admin password; set VN_ADMIN_PASSWORD and retry.${CEND}"
+      return 1
+    fi
     generated=y
   fi
   if [ "${#password}" -lt 6 ]; then
@@ -715,10 +723,75 @@ template, vn_dir = sys.argv[1], sys.argv[2].rstrip('/')
 with open(template, encoding='utf-8') as handle:
     text = handle.read()
 text = text.replace('/opt/verynginx', vn_dir)
-# Drop the top-level location / fallback only; nested locations stay.
-text = re.sub(
-    r'(?ms)^location[ \t]+/[ \t]*\{[\s\S]*?^\}',
-    '', text)
+
+
+def drop_top_level_location_root(source):
+    lines = source.splitlines(keepends=True)
+    out = []
+    root_re = re.compile(r'^location[ \t]+/[ \t]*\{')
+    i = 0
+    while i < len(lines):
+        if not root_re.match(lines[i]):
+            out.append(lines[i])
+            i += 1
+            continue
+        depth = 0
+        started = False
+        quote = None
+        comment = False
+        j = i
+        closed = False
+        while j < len(lines):
+            line = lines[j]
+            k = 0
+            while k < len(line):
+                ch = line[k]
+                if comment:
+                    if ch == '\n':
+                        comment = False
+                    k += 1
+                    continue
+                if quote is not None:
+                    if ch == '\\':
+                        k += 2
+                        continue
+                    if ch == quote:
+                        quote = None
+                    k += 1
+                    continue
+                if ch == '#':
+                    comment = True
+                    k += 1
+                    continue
+                if ch in ('"', "'"):
+                    quote = ch
+                    k += 1
+                    continue
+                if ch == '{':
+                    depth += 1
+                    started = True
+                elif ch == '}':
+                    depth -= 1
+                    if started and depth == 0:
+                        closed = True
+                        break
+                k += 1
+            j += 1
+            if closed:
+                break
+        if not closed:
+            # Unbalanced input: keep it verbatim so the caller can fail
+            # validation instead of silently swallowing the rest of the file.
+            out.append(lines[i])
+            i += 1
+            continue
+        i = j
+    return ''.join(out)
+
+
+# Drop the top-level location / fallback (including any nested blocks) only;
+# the @vn_proxy / dashboard locations that follow stay.
+text = drop_top_level_location_root(text)
 lines = []
 for line in text.splitlines():
     stripped = line.strip()

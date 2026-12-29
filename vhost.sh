@@ -59,6 +59,7 @@ while [ $# -gt 0 ]; do
       list_flag=y; shift 1
       ;;
     --mphp_ver)
+      [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
       mphp_ver=$2; mphp_flag=y; shift 2
       [[ ! "${mphp_ver}" =~ ^8[${PHP_MINOR_MIN}-${PHP_MINOR_MAX}]$ ]] && { echo "${CWARNING}mphp_ver input error! Please only input number 8${PHP_MINOR_MIN}~${PHP_MINOR_MAX}${CEND}"; unset mphp_ver mphp_flag; }
       ;;

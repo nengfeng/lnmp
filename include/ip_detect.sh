@@ -89,8 +89,12 @@ conn_port() {
   # Parse arguments
   while [ $# -gt 0 ]; do
     case "$1" in
-      --host) host="$2"; shift 2 ;;
-      --port) port="$2"; shift 2 ;;
+      --host)
+        [ $# -ge 2 ] || { echo "false"; return 0; }
+        host="$2"; shift 2 ;;
+      --port)
+        [ $# -ge 2 ] || { echo "false"; return 0; }
+        port="$2"; shift 2 ;;
       *) shift ;;
     esac
   done

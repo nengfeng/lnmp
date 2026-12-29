@@ -69,12 +69,14 @@ check_services() {
       check_pass "Tengine: running"
     else
       check_fail "Tengine: not running"
+      [[ "${fix_mode}" == "--fix" ]] && { svc_start nginx; echo "    → attempted start"; }
     fi
   elif [ -e "${openresty_install_dir}/nginx/sbin/nginx" ]; then
     if svc_is_active nginx; then
       check_pass "OpenResty: running"
     else
       check_fail "OpenResty: not running"
+      [[ "${fix_mode}" == "--fix" ]] && { svc_start nginx; echo "    → attempted start"; }
     fi
   else
     check_warn "Web server: not installed"
@@ -124,6 +126,7 @@ check_services() {
       check_pass "PostgreSQL: running"
     else
       check_fail "PostgreSQL: not running"
+      [[ "${fix_mode}" == "--fix" ]] && { svc_start postgresql; echo "    → attempted start"; }
     fi
   else
     check_warn "PostgreSQL: not installed"
@@ -135,7 +138,7 @@ check_services() {
       check_pass "Redis: running"
     else
       check_fail "Redis: not running"
-      [[ "${fix_mode}" == "--fix" ]] && { svc_start redis; echo "    → attempted start"; }
+      [[ "${fix_mode}" == "--fix" ]] && { svc_start redis-server; echo "    → attempted start"; }
     fi
   else
     check_warn "Redis: not installed"
@@ -147,6 +150,7 @@ check_services() {
       check_pass "Memcached: running"
     else
       check_fail "Memcached: not running"
+      [[ "${fix_mode}" == "--fix" ]] && { svc_start memcached; echo "    → attempted start"; }
     fi
   else
     check_warn "Memcached: not installed"
@@ -207,7 +211,7 @@ check_functional() {
   if [ -e "${mysql_install_dir}/bin/mysql" ]; then
     if [ -z "${dbrootpwd}" ]; then
       check_warn "MySQL password unknown, skipped"
-    elif ${mysql_install_dir}/bin/mysql -uroot -p"${dbrootpwd}" -e "SELECT 1" > /dev/null 2>&1; then
+    elif MYSQL_PWD="${dbrootpwd}" ${mysql_install_dir}/bin/mysql -uroot -e "SELECT 1" > /dev/null 2>&1; then
       check_pass "MySQL connection: ok"
     else
       # A stale password (user changed it manually, e.g. mysqladmin / ALTER
@@ -218,7 +222,7 @@ check_functional() {
   elif [ -e "${mariadb_install_dir}/bin/mysql" ]; then
     if [ -z "${dbrootpwd}" ]; then
       check_warn "MariaDB password unknown, skipped"
-    elif ${mariadb_install_dir}/bin/mysql -uroot -p"${dbrootpwd}" -e "SELECT 1" > /dev/null 2>&1; then
+    elif MYSQL_PWD="${dbrootpwd}" ${mariadb_install_dir}/bin/mysql -uroot -e "SELECT 1" > /dev/null 2>&1; then
       check_pass "MariaDB connection: ok"
     else
       check_warn "MariaDB connection: failed (root password may be out of sync with options.conf)"

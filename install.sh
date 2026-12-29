@@ -107,6 +107,7 @@ parse_args() {
         version; exit 0
         ;;
       --nginx_option)
+        [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
         nginx_option=$2; shift 2
         [[ ! ${nginx_option} =~ ^[1-3]$ ]] && { echo "${CWARNING}nginx_option input error! Please only input number 1~3${CEND}"; exit 1; }
         [ -e "${nginx_install_dir}/sbin/nginx" ] && { echo "${CWARNING}Nginx already installed! ${CEND}"; unset nginx_option; }
@@ -114,11 +115,13 @@ parse_args() {
         [ -e "${openresty_install_dir}/nginx/sbin/nginx" ] && { echo "${CWARNING}OpenResty already installed! ${CEND}"; unset nginx_option; }
         ;;
       --php_option)
+        [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
         php_option=$2; shift 2
         [[ ! ${php_option} =~ ^[1-${PHP_OPTION_MAX}]$ ]] && { echo "${CWARNING}php_option input error! Please only input number 1~${PHP_OPTION_MAX}${CEND}"; exit 1; }
         [ -e "${php_install_dir}/bin/phpize" ] && { echo "${CWARNING}PHP already installed! ${CEND}"; unset php_option; }
         ;;
       --mphp_ver)
+        [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
         mphp_ver=$2; mphp_flag=y; shift 2
         [[ ! "${mphp_ver}" =~ ^8[${PHP_MINOR_MIN}-${PHP_MINOR_MAX}]$ ]] && { echo "${CWARNING}mphp_ver input error! Please only input number 8${PHP_MINOR_MIN}~8${PHP_MINOR_MAX}${CEND}"; exit 1; }
         ;;
@@ -126,9 +129,11 @@ parse_args() {
         mphp_addons_flag=y; shift 1
         ;;
       --phpcache_option)
+        [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
         phpcache_option=$2; shift 2
         ;;
       --php_extensions)
+        [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
         php_extensions=$2; shift 2
         parse_php_extensions "${php_extensions}"
         ;;
@@ -137,6 +142,7 @@ parse_args() {
         [ -e "${nodejs_install_dir}/bin/node" ] && { echo "${CWARNING}Nodejs already installed! ${CEND}"; unset nodejs_flag; }
         ;;
       --db_option)
+        [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
         db_option=$2; shift 2
         if [[ "${db_option}" =~ ^[1-9]$ ]]; then
           if [[ "${db_option}" == 8 ]]; then
@@ -151,6 +157,7 @@ parse_args() {
         [[ "${db_option}" == 9 ]] && echo "${CWARNING}MySQL 26.10 is an Innovation release for testing only; it is not an LTS branch and supports binary install only.${CEND}"
         ;;
       --dbrootpwd)
+        [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
         dbrootpwd=$2; dbpostgrespwd="${dbrootpwd}"; shift 2
         case "${dbrootpwd}" in
           *'+'*|*'|'*|*'&'*)
@@ -160,14 +167,17 @@ parse_args() {
         esac
         ;;
       --dbinstallmethod)
+        [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
         dbinstallmethod=$2; shift 2
         [[ ! ${dbinstallmethod} =~ ^[1-2]$ ]] && { echo "${CWARNING}dbinstallmethod input error! Please only input number 1~2${CEND}"; exit 1; }
         ;;
       --pgsqlinstallmethod)
+        [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
         pgsqlinstallmethod=$2; shift 2
         [[ ! ${pgsqlinstallmethod} =~ ^[1-2]$ ]] && { echo "${CWARNING}pgsqlinstallmethod input error! Please only input number 1~2${CEND}"; exit 1; }
         ;;
       --pgsql_ver)
+        [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
         pgsql_ver=$2; shift 2
         ;;
       --pureftpd)
@@ -187,6 +197,7 @@ parse_args() {
         [ -d "${wwwroot_dir}/default/phpMyAdmin" ] && { echo "${CWARNING}phpMyAdmin already installed! ${CEND}"; unset phpmyadmin_flag; }
         ;;
       --ssh_port)
+        [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
         ssh_port=$2; shift 2
         ;;
       --firewall)

@@ -82,6 +82,11 @@ stream {
         open(os.path.join(vhost_dir, "b.conf"), "w").write("""server {
     listen 443 ssl;
     server_name b.example.com;
+    location /verynginx/static/ {
+        alias /old/verynginx/dashboard/;
+        access_by_lua_block { }
+        log_by_lua_block { }
+    }
 }
 """)
 
@@ -111,6 +116,16 @@ stream {
                 ok("%s got handlers + both locations" % label)
             else:
                 ko("%s missing handlers/locations" % label)
+            if ("access_by_lua_block" not in txt and
+                    "log_by_lua_block" not in txt):
+                ok("%s location uses no per-location lua blocks" % label)
+            else:
+                ko("%s injects a location-level lua block that would shadow WAF hooks" % label)
+        if "old/verynginx/dashboard" not in b_txt \
+                and b_txt.count("location /verynginx/static/") == 1:
+            ok("stale pre-fix static location was replaced")
+        else:
+            ko("stale pre-fix static location was not cleaned up")
 
         # stream{} server must NOT be patched
         stream_part = main_txt.split("stream {", 1)[1]

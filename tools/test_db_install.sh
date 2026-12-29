@@ -80,6 +80,66 @@ rc=$?
   && ok "MariaDB root_setup_func receives root_cmd explicitly" \
   || ko "MariaDB root log=[$(cat "$ROOT_LOG")]"
 
+echo "== setup_*_root: DB passwords stay out of argv =="
+wait_for_db_ready(){ return 0; }
+
+FAKE_DB="$work/fake-db"
+mkdir -p "$FAKE_DB/bin"
+cat > "$FAKE_DB/bin/mysql" <<'EOF'
+#!/bin/bash
+printf 'argv:%s\n' "$*" >> "$DB_TEST_ARGV_LOG"
+if [ -n "${MYSQL_PWD+x}" ]; then
+  printf 'env:%s\n' "${MYSQL_PWD}" >> "$DB_TEST_ENV_LOG"
+else
+  printf 'env:\n' >> "$DB_TEST_ENV_LOG"
+fi
+cat >> "$DB_TEST_STDIN_LOG"
+printf '\n---\n' >> "$DB_TEST_STDIN_LOG"
+exit 0
+EOF
+chmod +x "$FAKE_DB/bin/mysql"
+cp "$FAKE_DB/bin/mysql" "$FAKE_DB/bin/mariadb"
+
+DB_TEST_ARGV_LOG="$work/db-argv.log"; export DB_TEST_ARGV_LOG
+DB_TEST_ENV_LOG="$work/db-env.log"; export DB_TEST_ENV_LOG
+DB_TEST_STDIN_LOG="$work/db-stdin.log"; export DB_TEST_STDIN_LOG
+: > "$DB_TEST_ARGV_LOG"; : > "$DB_TEST_ENV_LOG"; : > "$DB_TEST_STDIN_LOG"
+
+if setup_mysql_root "$FAKE_DB" "s3cretmysql" yes y >/dev/null 2>&1; then
+  ok "setup_mysql_root succeeds with a fake mysql client"
+else
+  ko "setup_mysql_root failed with a fake mysql client"
+fi
+if grep -q 's3cretmysql' "$DB_TEST_ARGV_LOG"; then
+  ko "setup_mysql_root leaked the password in mysql argv"
+else
+  ok "setup_mysql_root keeps the password out of mysql argv"
+fi
+grep -qx 'env:s3cretmysql' "$DB_TEST_ENV_LOG" \
+  && ok "setup_mysql_root passes the password via MYSQL_PWD" \
+  || ko "setup_mysql_root did not export MYSQL_PWD"
+grep -q 'IDENTIFIED BY "s3cretmysql"' "$DB_TEST_STDIN_LOG" \
+  && ok "setup_mysql_root sends password-bearing SQL over stdin" \
+  || ko "setup_mysql_root did not send password SQL over stdin"
+
+: > "$DB_TEST_ARGV_LOG"; : > "$DB_TEST_ENV_LOG"; : > "$DB_TEST_STDIN_LOG"
+if setup_mariadb_root "$FAKE_DB" "s3cretmaria" mysql "" >/dev/null 2>&1; then
+  ok "setup_mariadb_root succeeds with a fake mysql client"
+else
+  ko "setup_mariadb_root failed with a fake mysql client"
+fi
+if grep -q 's3cretmaria' "$DB_TEST_ARGV_LOG"; then
+  ko "setup_mariadb_root leaked the password in mysql argv"
+else
+  ok "setup_mariadb_root keeps the password out of mysql argv"
+fi
+grep -qx 'env:s3cretmaria' "$DB_TEST_ENV_LOG" \
+  && ok "setup_mariadb_root passes the password via MYSQL_PWD" \
+  || ko "setup_mariadb_root did not export MYSQL_PWD"
+grep -q 'IDENTIFIED BY "s3cretmaria"' "$DB_TEST_STDIN_LOG" \
+  && ok "setup_mariadb_root sends password-bearing SQL over stdin" \
+  || ko "setup_mariadb_root did not send password SQL over stdin"
+
 echo ""
 echo "DB install tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1

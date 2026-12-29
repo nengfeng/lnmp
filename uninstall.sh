@@ -96,6 +96,7 @@ while [ $# -gt 0 ]; do
       php_flag=y; shift 1
       ;;
     --mphp_ver)
+      [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
       mphp_ver=$2; mphp_flag=y; shift 2
       [[ ! "${mphp_ver}" =~ ^8[${PHP_MINOR_MIN}-${PHP_MINOR_MAX}]$ ]] && { echo "${CWARNING}mphp_ver input error! Please only input number 8${PHP_MINOR_MIN}~${PHP_MINOR_MAX}${CEND}"; exit 1; }
       ;;
@@ -106,6 +107,7 @@ while [ $# -gt 0 ]; do
       phpcache_flag=y; shift 1
       ;;
     --php_extensions)
+      [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
       php_extensions=$2; shift 2
       ext_set_from_names "${php_extensions}"
       ;;

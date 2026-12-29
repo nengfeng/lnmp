@@ -111,7 +111,7 @@ done
 sed -i "s@^expired_days=.*@expired_days=${expired_days}@" ./options.conf
 
 if [ "${content_bk}" != '2' ]; then
-  databases=$(${db_install_dir}/bin/mysql -uroot -p"${dbrootpwd}" -e "show databases\G" | grep Database | awk '{print $2}' | grep -Evw "(performance_schema|information_schema|mysql|sys)")
+  databases=$(MYSQL_PWD="${dbrootpwd}" ${db_install_dir}/bin/mysql -uroot -e "show databases\G" | grep Database | awk '{print $2}' | grep -Evw "(performance_schema|information_schema|mysql|sys)")
   while :; do echo
     echo "Please enter one or more name for database, separate multiple database names with commas: "
     read -e -p "(Default database: $(echo $databases | tr ' ' ',')) " db_name

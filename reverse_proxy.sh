@@ -95,6 +95,11 @@ fi
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    -d|--domain|-u|--upstream|--host-header|--custom-host|--cert|--email|--dns|--cert-file|--key-file|--verify-upstream|--connect-timeout|--read-timeout)
+      [ "$#" -ge 2 ] || { echo "Option $1 requires a value" >&2; exit 1; }
+      ;;
+  esac
+  case "$1" in
     -d|--domain) domain="${2:-}"; shift 2 ;;
     -u|--upstream) upstream="${2:-}"; shift 2 ;;
     --host-header)

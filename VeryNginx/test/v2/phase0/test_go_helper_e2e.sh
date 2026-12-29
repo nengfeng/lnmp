@@ -40,7 +40,7 @@ local function req(op, source, payload)
     local rid = 'req-' .. tostring(math.random(99999))
     -- Validate request_id against Go-side regex before sending:
     -- requestIDRe = ^[A-Za-z0-9._~-]+$ (validate.go:65), max 64 bytes.
-    -- The helper rejects invalid IDs with "invalid_request_id" before any
+    -- The helper rejects invalid IDs with 'invalid_request_id' before any
     -- operation runs; this pre-check makes failures deterministic.
     assert(rid:len() <= 64, 'request_id too long: ' .. rid)
     assert(rid:match('^[A-Za-z0-9._~-]+$') ~= nil,

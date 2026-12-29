@@ -9,7 +9,7 @@ ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 # Start the stub in background
 lua "$SCRIPT_DIR/helper_stub_server.lua" "$SOCK" &
 STUB_PID=$!
-trap "kill $STUB_PID 2>/dev/null || true" EXIT
+trap 'kill "$STUB_PID" 2>/dev/null || true' EXIT
 sleep 0.5  # wait for bind
 
 # Run the e2e test

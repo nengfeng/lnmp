@@ -72,7 +72,7 @@ get_cloud_commands() {
 cloud_delete_old() {
   local dest_type="$1"
   local bucket_name="$2"
-  local old_date
+  local old_date tmp_list
   old_date=$(date +%F --date="${expired_days} days ago")
   
   case "${dest_type}" in
@@ -86,9 +86,21 @@ cloud_delete_old() {
       upx rm -a "${old_date}" > /dev/null 2>&1
       ;;
     qiniu)
-      qshell listbucket "${bucket_name}" "/${old_date}" /tmp/qiniu.txt > /dev/null 2>&1
-      qshell batchdelete -force "${bucket_name}" /tmp/qiniu.txt > /dev/null 2>&1
-      rm -f /tmp/qiniu.txt
+      if ! tmp_list=$(mktemp /tmp/lnmp-qiniu.XXXXXX); then
+        echo "${CWARNING}Failed to create temporary file for Qiniu cleanup.${CEND}" >&2
+        return 1
+      fi
+      if ! qshell listbucket "${bucket_name}" "/${old_date}" "${tmp_list}" > /dev/null 2>&1; then
+        rm -f "${tmp_list}"
+        echo "${CWARNING}qshell listbucket failed during old-backup cleanup.${CEND}" >&2
+        return 1
+      fi
+      if ! qshell batchdelete -force "${bucket_name}" "${tmp_list}" > /dev/null 2>&1; then
+        rm -f "${tmp_list}"
+        echo "${CWARNING}qshell batchdelete failed during old-backup cleanup.${CEND}" >&2
+        return 1
+      fi
+      rm -f "${tmp_list}"
       ;;
     s3)
       aws s3 rm -r "s3://${bucket_name}/${old_date}" > /dev/null 2>&1
@@ -144,7 +156,7 @@ db_cloud_backup() {
       continue
     fi
     
-    local DB_GREP DB_FILE remote_path
+    local DB_GREP DB_FILE remote_path upload_rc=0
     DB_GREP="DB_${D}_$(date +%Y%m%d)"
     DB_FILE=$(command ls -t "${backup_dir}/${DB_GREP}"* 2>/dev/null | head -1 | xargs -r basename)
     [ -z "${DB_FILE}" ] && { echo "${CFAILURE}No backup file for ${D}, skipping upload${CEND}"; backup_failed=1; continue; }
@@ -172,8 +184,12 @@ db_cloud_backup() {
         ;;
     esac
     
-    if [ $? -eq 0 ]; then
-      cloud_delete_old "${dest_type}" "${bucket_name}"
+    upload_rc=$?
+    if [ ${upload_rc} -eq 0 ]; then
+      if ! cloud_delete_old "${dest_type}" "${bucket_name}"; then
+        echo "${CWARNING}${dest_type} old-backup cleanup failed.${CEND}" >&2
+        backup_failed=1
+      fi
       ! has_local_backup && rm -f "${backup_dir}/${DB_FILE}"
     else
       # A failed cloud push must not be reported as success: the whole point
@@ -234,8 +250,11 @@ web_remote_backup() {
 create_web_archive() {
   local W="$1"
   
-  [ ! -e "${wwwroot_dir}/${W}" ] && { echo "[${wwwroot_dir}/${W}] not exist"; return 1; }
-  [ ! -e "${backup_dir}" ] && mkdir -p "${backup_dir}"
+  [ ! -e "${wwwroot_dir}/${W}" ] && { echo "[${wwwroot_dir}/${W}] not exist" >&2; return 1; }
+  if [ ! -e "${backup_dir}" ] && ! mkdir -p "${backup_dir}"; then
+    echo "${CFAILURE}Failed to create backup directory ${backup_dir}${CEND}" >&2
+    return 1
+  fi
   
   local PUSH_FILE="${backup_dir}/Web_${W}_$(date +%Y%m%d_%H).tgz"
   
@@ -243,7 +262,7 @@ create_web_archive() {
     pushd "${wwwroot_dir}" > /dev/null
     if ! tar czf "${PUSH_FILE}" "./${W}"; then
       popd > /dev/null
-      echo "${CFAILURE}Failed to archive website ${W}${CEND}"
+      echo "${CFAILURE}Failed to archive website ${W}${CEND}" >&2
       return 1
     fi
     popd > /dev/null
@@ -261,11 +280,18 @@ web_cloud_backup() {
   
   for W in $(get_items "${website_name}"); do
     local PUSH_FILE
-    PUSH_FILE=$(create_web_archive "${W}")
+    if ! PUSH_FILE=$(create_web_archive "${W}"); then
+      backup_failed=1
+      continue
+    fi
     
-    [ -z "${PUSH_FILE}" ] && continue
+    if [ -z "${PUSH_FILE}" ]; then
+      echo "${CFAILURE}No archive path returned for website ${W}${CEND}" >&2
+      backup_failed=1
+      continue
+    fi
     
-    local remote_path
+    local remote_path upload_rc=0
     remote_path="/$(date +%F)/${PUSH_FILE##*/}"
     
     # Upload based on cloud type
@@ -290,8 +316,12 @@ web_cloud_backup() {
         ;;
     esac
     
-    if [ $? -eq 0 ]; then
-      cloud_delete_old "${dest_type}" "${bucket_name}"
+    upload_rc=$?
+    if [ ${upload_rc} -eq 0 ]; then
+      if ! cloud_delete_old "${dest_type}" "${bucket_name}"; then
+        echo "${CWARNING}${dest_type} old-backup cleanup failed.${CEND}" >&2
+        backup_failed=1
+      fi
       ! has_local_backup && rm -f "${PUSH_FILE}"
     else
       echo "${CFAILURE}${dest_type} upload failed for ${PUSH_FILE}${CEND}"

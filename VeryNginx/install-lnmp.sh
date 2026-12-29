@@ -939,8 +939,6 @@ def make_vn_new(indent):
         + indent + '# VeryNginx dashboard static files (bypass Lua for performance)\n'
         + indent + 'location /verynginx/static/ {\n'
         + indent + '    alias ' + vn_dir + '/dashboard/;\n'
-        + indent + '    access_by_lua_block { }\n'
-        + indent + '    log_by_lua_block { }\n'
         + indent + '    expires epoch;\n'
         + indent + '    add_header X-Content-Type-Options "nosniff" always;\n'
         + indent + '    add_header X-Frame-Options "SAMEORIGIN" always;\n'

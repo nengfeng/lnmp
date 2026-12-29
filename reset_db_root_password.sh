@@ -44,6 +44,7 @@ while [ $# -gt 0 ]; do
       force_flag=y; shift 1
       ;;
     -p|--password)
+      [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
       New_dbrootpwd=$2; shift 2
       if [[ "${New_dbrootpwd}" =~ [\'\\] ]]; then
         echo "${CFAILURE}Password cannot contain single quotes (') or backslashes (\\)${CEND}"
@@ -85,10 +86,14 @@ Input_dbrootpwd() {
 
 Reset_Interaction_dbrootpwd() {
   local pwd_escaped=$(escape_password "${New_dbrootpwd}")
-  ${db_install_dir}/bin/mysqladmin -uroot -p"${dbrootpwd}" password "${New_dbrootpwd}" -h localhost > /dev/null 2>&1
-  status_Localhost=$(echo $?)
-  ${db_install_dir}/bin/mysqladmin -uroot -p"${dbrootpwd}" password "${New_dbrootpwd}" -h 127.0.0.1 > /dev/null 2>&1
-  status_127=$(echo $?)
+  MYSQL_PWD="${dbrootpwd}" ${db_install_dir}/bin/mysql -uroot -hlocalhost <<EOF > /dev/null 2>&1
+ALTER USER 'root'@'localhost' IDENTIFIED BY '${pwd_escaped}';
+EOF
+  status_Localhost=$?
+  MYSQL_PWD="${dbrootpwd}" ${db_install_dir}/bin/mysql -uroot -h 127.0.0.1 <<EOF > /dev/null 2>&1
+ALTER USER 'root'@'127.0.0.1' IDENTIFIED BY '${pwd_escaped}';
+EOF
+  status_127=$?
   if [[ ${status_Localhost} == '0' && ${status_127} == '0' ]]; then
     sed -i "s+^dbrootpwd.*+dbrootpwd='${pwd_escaped}'+" ./options.conf
     chmod 600 ./options.conf
@@ -167,7 +172,7 @@ EOF
   fi
 
   # Verify the new credentials against the restarted, normally-authenticating server
-  if ! ${db_install_dir}/bin/mysql -uroot -p"${New_dbrootpwd}" -hlocalhost -e "SELECT 1;" > /dev/null 2>&1; then
+  if ! MYSQL_PWD="${New_dbrootpwd}" ${db_install_dir}/bin/mysql -uroot -hlocalhost -e "SELECT 1;" > /dev/null 2>&1; then
     echo "${CFAILURE}Verification failed with the new password, please inspect manually.${CEND}"
     popd; return 1
   fi

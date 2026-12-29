@@ -77,12 +77,15 @@ while [ $# -gt 0 ]; do
       showuser_flag=y; shift 1
       ;;
     -u|--username)
+      [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
       username_flag=y; User=$2; shift 2
       ;;
     -p|--password)
+      [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
       password_flag=y; Password=$2; shift 2
       ;;
     -d|-D|--directory)
+      [ $# -ge 2 ] || { echo "${CWARNING}ERROR: $1 requires a value${CEND}"; exit 1; }
       directory_flag=y; Directory=$2; shift 2
       ;;
     --)

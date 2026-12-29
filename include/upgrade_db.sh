@@ -150,8 +150,8 @@ _upgrade_db_apply() {
     return 1
   fi
   svc_restart mysqld
-  "${install_dir}/bin/mysql" -uroot -p"${dbrootpwd}" -e "drop database test;" >/dev/null 2>&1
-  "${install_dir}/bin/mysql" -uroot -p"${dbrootpwd}" -e "reset master;" >/dev/null 2>&1
+  MYSQL_PWD="${dbrootpwd}" "${install_dir}/bin/mysql" -uroot -e "drop database test;" >/dev/null 2>&1
+  MYSQL_PWD="${dbrootpwd}" "${install_dir}/bin/mysql" -uroot -e "reset master;" >/dev/null 2>&1
 
   if [ "${db_type}" = "mariadb" ]; then
     root_cmd="mysql"
@@ -187,16 +187,11 @@ Upgrade_DB() {
   { [ -z "${db_install_dir}" ] || [ ! -e "${db_install_dir}/bin/mysql" ]; } && echo "${CWARNING}MySQL/MariaDB is not installed on your system! ${CEND}" && exit 1
   [[ "${armplatform}" == y ]] && echo "${CWARNING}The arm architecture operating system does not support upgrading MySQL/MariaDB! ${CEND}" && exit 1
 
-  # check db passwd.  Do not pass -p when the stored password is empty:
-  # `mysql -uroot -p""` makes the client open its own interactive
-  # "Enter password:" prompt, which the script cannot capture, and then the
-  # password is not written back, so every later mysql/mysqldump call asks
-  # again.  Prompt explicitly instead and persist the verified value.
-  local db_pwd_args=()
+  # check db passwd. Pass the password via MYSQL_PWD, never on argv.
+  # When the stored password is empty, do not pass a fake prompt value:
+  # prompt explicitly and persist the verified value.
   while :; do
-    db_pwd_args=()
-    [ -n "${dbrootpwd}" ] && db_pwd_args=(-p"${dbrootpwd}")
-    if [ -n "${dbrootpwd}" ] && ${db_install_dir}/bin/mysql -uroot "${db_pwd_args[@]}" -e "quit" > /dev/null 2>&1; then
+    if [ -n "${dbrootpwd}" ] && MYSQL_PWD="${dbrootpwd}" ${db_install_dir}/bin/mysql -uroot -e "quit" > /dev/null 2>&1; then
       break
     fi
     echo
@@ -209,9 +204,7 @@ Upgrade_DB() {
         continue
         ;;
     esac
-    db_pwd_args=()
-    [ -n "${NEW_dbrootpwd}" ] && db_pwd_args=(-p"${NEW_dbrootpwd}")
-    if ${db_install_dir}/bin/mysql -uroot "${db_pwd_args[@]}" -e "quit" >/dev/null 2>&1; then
+    if MYSQL_PWD="${NEW_dbrootpwd}" ${db_install_dir}/bin/mysql -uroot -e "quit" >/dev/null 2>&1; then
       dbrootpwd=${NEW_dbrootpwd}
       local pwd_escaped=$(escape_password "${dbrootpwd}")
       sed -i "s+^dbrootpwd.*+dbrootpwd='${pwd_escaped}'+" ../options.conf
@@ -222,7 +215,7 @@ Upgrade_DB() {
     fi
   done
 
-  OLD_db_ver_tmp=$(${db_install_dir}/bin/mysql -uroot -p"${dbrootpwd}" -e 'select version()\G;' | grep version | awk '{print $2}')
+  OLD_db_ver_tmp=$(MYSQL_PWD="${dbrootpwd}" ${db_install_dir}/bin/mysql -uroot -e 'select version()\G;' | grep version | awk '{print $2}')
   if [[ -n "$(${db_install_dir}/bin/mysql -V | grep -i MariaDB)" ]]; then
     [[ "${OUTIP_STATE}"x == "CN"x ]] && DOWN_ADDR=https://mirrors.tuna.tsinghua.edu.cn/mariadb || DOWN_ADDR=https://archive.mariadb.org
     DB=MariaDB
@@ -237,7 +230,7 @@ Upgrade_DB() {
   echo
   echo "${CSUCCESS}Starting ${DB} backup${CEND}......"
   local DB_backup_file="DB_all_backup_$(date +"%Y%m%d").sql"
-  ${db_install_dir}/bin/mysqldump -uroot -p"${dbrootpwd}" --opt --all-databases --routines --events > "${DB_backup_file}"
+  MYSQL_PWD="${dbrootpwd}" ${db_install_dir}/bin/mysqldump -uroot --opt --all-databases --routines --events > "${DB_backup_file}"
   if [ $? -eq 0 ] && [ -s "${DB_backup_file}" ]; then
     # Contains every database in plain text - keep it private
     chmod 600 "${DB_backup_file}"

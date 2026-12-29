@@ -54,7 +54,11 @@ SCPTIMEOUT=2000
 BWLIMIT=1024000
 [ ! -e 'logs' ] && mkdir logs
 
-TEMP=$(getopt -o hvVl:c:t:T:L:n --long help,version,iplist:,config:,sshtimeout:,fttimeout:,bwlimit:,log:,ignore -- "$@" 2>/dev/null)
+if ! TEMP=$(getopt -o hvVl:c:t:T:L:n --long help,version,iplist:,config:,sshtimeout:,fttimeout:,bwlimit:,log:,ignore -- "$@" 2>/dev/null); then
+  printf "%b" "\033[31mERROR: invalid arguments! \033[0m\n\n" >&2
+  show_usage >&2
+  exit 1
+fi
 
 
 # getopt's own documented idiom, and the one place in this codebase where an

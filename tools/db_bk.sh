@@ -36,7 +36,7 @@ if [ "${DB_ENGINE}" == "pgsql" ]; then
   # quote from changing the query.
   DB_tmp=$(PGPASSWORD="${dbpostgrespwd}" "${pgsql_install_dir}/bin/psql" -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT datname FROM pg_database" 2>/dev/null | grep -Fxq "${DBname}" && echo OK)
 else
-  DB_tmp=$(${db_install_dir}/bin/mysql -uroot -p"${dbrootpwd}" -N -B -e "SHOW DATABASES" 2>/dev/null | grep -Fxq "${DBname}" && echo OK)
+  DB_tmp=$(MYSQL_PWD="${dbrootpwd}" ${db_install_dir}/bin/mysql -uroot -N -B -e "SHOW DATABASES" 2>/dev/null | grep -Fxq "${DBname}" && echo OK)
 fi
 [ -z "${DB_tmp}" ] && { echo "[${DBname}] not exist" >> "${LogFile}" ; exit 1 ; }
 
@@ -57,7 +57,7 @@ else
   if [ "${DB_ENGINE}" == "pgsql" ]; then
     PGPASSWORD="${dbpostgrespwd}" "${pgsql_install_dir}/bin/pg_dump" -h 127.0.0.1 -U postgres "${DBname}" > "${DumpFile}"
   else
-    ${db_install_dir}/bin/mysqldump -uroot -p"${dbrootpwd}" --routines --events "${DBname}" > "${DumpFile}"
+    MYSQL_PWD="${dbrootpwd}" ${db_install_dir}/bin/mysqldump -uroot --routines --events "${DBname}" > "${DumpFile}"
   fi
   if [ $? -ne 0 ] || [ ! -s "${DumpFile}" ]; then
     echo "[${DumpFile}] Backup FAILED (dump error or empty file)" >> "${LogFile}"

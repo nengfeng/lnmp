@@ -80,7 +80,7 @@ wait_for_db_ready() {
       
       # Reinstall or password already set: use password from config
       if [ -n "${dbrootpwd}" ]; then
-        if ${mysql_cmd} -uroot -p"${dbrootpwd}" -e "SELECT 1" >/dev/null 2>&1; then
+        if MYSQL_PWD="${dbrootpwd}" ${mysql_cmd} -uroot -e "SELECT 1" >/dev/null 2>&1; then
           echo "${CSUCCESS}Database is ready!${CEND}"
           return 0
         fi
@@ -281,38 +281,47 @@ setup_mysql_root() {
   wait_for_db_ready ${install_dir} || return 1
 
   # MySQL 8.0 uses --initialize-insecure which creates root@localhost with empty password
-  # When use_password=y (post-upgrade-restore), root already has a password set
-  # Use arrays to avoid quote-polution: unquoted ${auth_opts[@]} expands each element
-  # as a separate word, so -p"secret" doesn't pass literal quotes to mysql.
-  local auth_opts=(-uroot -hlocalhost)
-  [ "${use_password}" == "y" ] && auth_opts=(-uroot "-p${root_pwd}" -hlocalhost)
+  # When use_password=y (post-upgrade-restore), root already has a password set.
+  # Pass credentials through MYSQL_PWD so the password never appears in argv.
+  local -a mysql_auth
+  if [ "${use_password}" == "y" ]; then
+    mysql_auth=(env MYSQL_PWD="${root_pwd}" "${install_dir}/bin/mysql" -uroot -hlocalhost)
+  else
+    mysql_auth=("${install_dir}/bin/mysql" -uroot -hlocalhost)
+  fi
 
   # 1. Create root@'127.0.0.1'
-  ${install_dir}/bin/mysql "${auth_opts[@]}" -e "CREATE USER IF NOT EXISTS root@'127.0.0.1' IDENTIFIED BY \"${root_pwd}\";" || {
+  if ! "${mysql_auth[@]}" <<SQL
+CREATE USER IF NOT EXISTS root@'127.0.0.1' IDENTIFIED BY "${root_pwd}";
+SQL
+  then
     echo "${CFAILURE}Failed to create root@'127.0.0.1' user${CEND}"
     return 1
-  }
+  fi
 
   # 2. Grant privileges to root@'127.0.0.1'
-  ${install_dir}/bin/mysql "${auth_opts[@]}" -e "GRANT ALL PRIVILEGES ON *.* TO root@'127.0.0.1' WITH GRANT OPTION;" || {
+  "${mysql_auth[@]}" -e "GRANT ALL PRIVILEGES ON *.* TO root@'127.0.0.1' WITH GRANT OPTION;" || {
     echo "${CFAILURE}Failed to grant privileges to root@'127.0.0.1'${CEND}"
     return 1
   }
 
   # 3. Set password for root@'localhost'
-  ${install_dir}/bin/mysql "${auth_opts[@]}" -e "ALTER USER root@'localhost' IDENTIFIED BY \"${root_pwd}\";" || {
+  if ! "${mysql_auth[@]}" <<SQL
+ALTER USER root@'localhost' IDENTIFIED BY "${root_pwd}";
+SQL
+  then
     echo "${CFAILURE}Failed to set root@localhost password${CEND}"
     return 1
-  }
+  fi
 
   # 4. Grant privileges to root@'localhost'
-  ${install_dir}/bin/mysql -uroot -p"${root_pwd}" -e "GRANT ALL PRIVILEGES ON *.* TO root@'localhost' WITH GRANT OPTION;" || {
+  MYSQL_PWD="${root_pwd}" ${install_dir}/bin/mysql -uroot -e "GRANT ALL PRIVILEGES ON *.* TO root@'localhost' WITH GRANT OPTION;" || {
     echo "${CFAILURE}Failed to grant privileges to root@'localhost'${CEND}"
     return 1
   }
   
   if [[ "${reset_master}" == "yes" ]]; then
-    ${install_dir}/bin/mysql -uroot -p"${root_pwd}" -e "RESET MASTER;" || {
+    MYSQL_PWD="${root_pwd}" ${install_dir}/bin/mysql -uroot -e "RESET MASTER;" || {
       echo "${CFAILURE}Failed to reset master${CEND}"
       return 1
     }
@@ -465,20 +474,30 @@ setup_mariadb_root() {
   # Use ALTER USER syntax (compatible with MariaDB 10.11+ and 11.x)
   # Note: MariaDB 10.4+ uses unix_socket auth by default, so root can connect without password (fresh install)
   # During upgrade after data restore, root already has a password — must authenticate
-  # Use array to avoid quote-polution: -p"secret" as a string element keeps quotes out of the actual arg.
-  local pw_auth=()
-  [ "${use_password}" == "y" ] && pw_auth=("-p${root_pwd}")
+  # Pass credentials through MYSQL_PWD so the password never appears in argv.
+  local -a pw_auth
+  if [ "${use_password}" == "y" ]; then
+    pw_auth=(env MYSQL_PWD="${root_pwd}" "${install_dir}/bin/${cmd}" -uroot)
+  else
+    pw_auth=("${install_dir}/bin/${cmd}" -uroot)
+  fi
 
   # 1. Set password for root@'localhost' (this user already exists after mysql_install_db)
   local password_set=0
 
   # Try ALTER USER first
-  if ${install_dir}/bin/${cmd} -uroot "${pw_auth[@]}" -e "ALTER USER root@'localhost' IDENTIFIED BY \"${root_pwd}\";" 2>/dev/null; then
+  if "${pw_auth[@]}" <<SQL 2>/dev/null
+ALTER USER root@'localhost' IDENTIFIED BY "${root_pwd}";
+SQL
+  then
     password_set=1
     echo "${CMSG}root@localhost password set via ALTER USER${CEND}"
   else
     # Fallback to SET PASSWORD
-    if ${install_dir}/bin/${cmd} -uroot "${pw_auth[@]}" -e "SET PASSWORD FOR root@'localhost' = PASSWORD(\"${root_pwd}\");" 2>/dev/null; then
+    if "${pw_auth[@]}" <<SQL 2>/dev/null
+SET PASSWORD FOR root@'localhost' = PASSWORD("${root_pwd}");
+SQL
+    then
       password_set=1
       echo "${CMSG}root@localhost password set via SET PASSWORD${CEND}"
     fi
@@ -491,11 +510,14 @@ setup_mariadb_root() {
   fi
   
   # 2. Create root@'127.0.0.1' with same password (using password now)
-  ${install_dir}/bin/${cmd} -uroot -p"${root_pwd}" -e "CREATE USER IF NOT EXISTS root@'127.0.0.1' IDENTIFIED BY \"${root_pwd}\";" || {
+  if ! MYSQL_PWD="${root_pwd}" ${install_dir}/bin/${cmd} -uroot <<SQL
+CREATE USER IF NOT EXISTS root@'127.0.0.1' IDENTIFIED BY "${root_pwd}";
+SQL
+  then
     echo "${CFAILURE}Failed to create root@'127.0.0.1' user${CEND}"
     return 1
-  }
-  ${install_dir}/bin/${cmd} -uroot -p"${root_pwd}" -e "GRANT ALL PRIVILEGES ON *.* TO root@'127.0.0.1' WITH GRANT OPTION;" || {
+  fi
+  MYSQL_PWD="${root_pwd}" ${install_dir}/bin/${cmd} -uroot -e "GRANT ALL PRIVILEGES ON *.* TO root@'127.0.0.1' WITH GRANT OPTION;" || {
     echo "${CFAILURE}Failed to grant privileges to root@'127.0.0.1'${CEND}"
     return 1
   }
@@ -511,27 +533,27 @@ setup_mariadb_root() {
   # Select Host only - each output line is then just the host, avoiding
   # IFS parsing of a possibly-empty first field (mysql -B uses tabs, and a
   # leading tab is stripped as IFS whitespace, which breaks field reads)
-  anon_hosts=$(${install_dir}/bin/${cmd} -uroot -p"${root_pwd}" -N -B -e "SELECT Host FROM mysql.user WHERE User='';" 2>/dev/null)
+  anon_hosts=$(MYSQL_PWD="${root_pwd}" ${install_dir}/bin/${cmd} -uroot -N -B -e "SELECT Host FROM mysql.user WHERE User='';" 2>/dev/null)
   if [ -n "${anon_hosts}" ]; then
     local au_host
     while read -r au_host; do
       [ -z "${au_host}" ] && continue
-      ${install_dir}/bin/${cmd} -uroot -p"${root_pwd}" -e "DROP USER ''@'${au_host}';" 2>/dev/null || \
+      MYSQL_PWD="${root_pwd}" ${install_dir}/bin/${cmd} -uroot -e "DROP USER ''@'${au_host}';" 2>/dev/null || \
         echo "${CWARNING}Failed to drop anonymous user @${au_host}${CEND}"
     done <<< "${anon_hosts}"
   fi
   # mysql.db is a real table on all supported versions; anonymous grants
   # would linger there
-  ${install_dir}/bin/${cmd} -uroot -p"${root_pwd}" -e "DELETE FROM mysql.db WHERE User='';" || {
+  MYSQL_PWD="${root_pwd}" ${install_dir}/bin/${cmd} -uroot -e "DELETE FROM mysql.db WHERE User='';" || {
     echo "${CFAILURE}Failed to clean mysql.db${CEND}"
     return 1
   }
-  ${install_dir}/bin/${cmd} -uroot -p"${root_pwd}" -e "DELETE FROM mysql.proxies_priv WHERE Host!='localhost';" || {
+  MYSQL_PWD="${root_pwd}" ${install_dir}/bin/${cmd} -uroot -e "DELETE FROM mysql.proxies_priv WHERE Host!='localhost';" || {
     echo "${CFAILURE}Failed to clean mysql.proxies_priv${CEND}"
     return 1
   }
-  ${install_dir}/bin/${cmd} -uroot -p"${root_pwd}" -e "DROP DATABASE IF EXISTS test;"
-  ${install_dir}/bin/${cmd} -uroot -p"${root_pwd}" -e "RESET MASTER;"
+  MYSQL_PWD="${root_pwd}" ${install_dir}/bin/${cmd} -uroot -e "DROP DATABASE IF EXISTS test;"
+  MYSQL_PWD="${root_pwd}" ${install_dir}/bin/${cmd} -uroot -e "RESET MASTER;"
   
   echo "${CSUCCESS}MariaDB root user setup completed${CEND}"
   return 0

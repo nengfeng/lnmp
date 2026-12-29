@@ -1671,6 +1671,13 @@ else
   ko "db-upgrade helper tests failed"
 fi
 
+echo "== CLI guards, secret handling, health_check --fix and backup failures =="
+if bash "$ROOT/tools/test_hardening.sh"; then
+  ok "hardening regression tests passed"
+else
+  ko "hardening regression tests failed"
+fi
+
 echo ""
 echo "Offline tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && { echo "ALL PASS"; exit 0; } || { echo "FAILURES"; exit 1; }

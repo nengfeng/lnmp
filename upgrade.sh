@@ -242,7 +242,7 @@ while [ $# -gt 0 ]; do
       ;;
     --nginx)
       nginx_flag=y
-      if [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] && ! [[ "$2" =~ ^-- ]]; then
+      if [[ $# -ge 2 ]] && [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
         NEW_nginx_ver=$2; shift 2
       else
         shift 1
@@ -250,7 +250,7 @@ while [ $# -gt 0 ]; do
       ;;
     --tengine)
       tengine_flag=y
-      if [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] && ! [[ "$2" =~ ^-- ]]; then
+      if [[ $# -ge 2 ]] && [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
         NEW_tengine_ver=$2; shift 2
       else
         shift 1
@@ -258,7 +258,7 @@ while [ $# -gt 0 ]; do
       ;;
     --openresty)
       openresty_flag=y
-      if [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] && ! [[ "$2" =~ ^-- ]]; then
+      if [[ $# -ge 2 ]] && [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
         NEW_openresty_ver=$2; shift 2
       else
         shift 1
@@ -266,7 +266,7 @@ while [ $# -gt 0 ]; do
       ;;
     --db)
       db_flag=y
-      if [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+      if [[ $# -ge 2 ]] && [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
         NEW_db_ver=$2; shift 2
       else
         shift 1
@@ -274,7 +274,7 @@ while [ $# -gt 0 ]; do
       ;;
     --php)
       php_flag=y
-      if [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+      if [[ $# -ge 2 ]] && [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
         NEW_php_ver=$2; shift 2
       else
         shift 1
@@ -282,7 +282,7 @@ while [ $# -gt 0 ]; do
       ;;
     --redis)
       redis_flag=y
-      if [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+      if [[ $# -ge 2 ]] && [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
         NEW_redis_ver=$2; shift 2
       else
         shift 1
@@ -290,14 +290,14 @@ while [ $# -gt 0 ]; do
       ;;
     --memcached)
       memcached_flag=y
-      if [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+      if [[ $# -ge 2 ]] && [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
         NEW_memcached_ver=$2; shift 2
       else
         shift 1
       fi
       ;;
     --allocator)
-      if [[ "$2" =~ ^[123]$ ]]; then
+      if [[ $# -ge 2 ]] && [[ "$2" =~ ^[123]$ ]]; then
         allocator_option=$2; init_allocator; shift 2
       else
         shift 1
@@ -305,7 +305,7 @@ while [ $# -gt 0 ]; do
       ;;
     --phpmyadmin)
       phpmyadmin_flag=y
-      if [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+      if [[ $# -ge 2 ]] && [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
         NEW_phpmyadmin_ver=$2; shift 2
       else
         shift 1

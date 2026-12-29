@@ -234,6 +234,51 @@ grep -q '"session_secret": "[0-9a-f]\{64\}"' "$work/config.json" \
   && ok "seed-admin generated a session secret" \
   || ko "seed-admin did not generate a session secret"
 
+echo "== VeryNginx admin password seeding =="
+_rand_pw=$(_verynginx_random_password)
+[ "${#_rand_pw}" -ge 12 ] \
+  && ok "random admin password generator returns a 12+ character secret" \
+  || ko "random admin password generator returned [${_rand_pw}]"
+mkdir -p "$work/pw-src/verynginx/configs" "$work/no-rng"
+printf '{"admin": [], "security": {}}\n' > "$work/pw-src/verynginx/configs/config.default.json"
+cat > "$work/no-rng/openssl" <<'EOF'
+#!/bin/bash
+exit 1
+EOF
+cat > "$work/no-rng/dd" <<'EOF'
+#!/bin/bash
+exit 1
+EOF
+chmod +x "$work/no-rng/openssl" "$work/no-rng/dd"
+_saved_vn_install_dir="$verynginx_install_dir"
+verynginx_install_dir="$work/pw-fail-prefix"
+rm -rf "$verynginx_install_dir"
+if PATH="$work/no-rng:$PATH" _verynginx_prepare_admin "$work/pw-src" >"$work/pw-fail.out" 2>&1; then
+  ko "prepare_admin succeeded when both RNG paths failed"
+else
+  ok "prepare_admin fails closed when random password generation fails"
+fi
+grep -q 'Failed to generate a random VeryNginx admin password' "$work/pw-fail.out" \
+  && ok "prepare_admin reports random password generation failure" \
+  || ko "prepare_admin did not report the RNG failure"
+if grep -q 'password_hash' "$verynginx_install_dir/configs/config.json" 2>/dev/null; then
+  ko "prepare_admin wrote a password hash after RNG failure"
+else
+  ok "prepare_admin left no seeded admin hash after RNG failure"
+fi
+verynginx_install_dir="$work/pw-ok-prefix"
+rm -rf "$verynginx_install_dir"
+if _verynginx_prepare_admin "$work/pw-src" >"$work/pw-ok.out" 2>&1; then
+  grep -q 'password_hash' "$verynginx_install_dir/configs/config.json" \
+    && ok "prepare_admin seeds a hashed password with the generated secret" \
+    || ko "prepare_admin returned success without writing a password hash"
+else
+  ko "prepare_admin failed with a working RNG"
+fi
+rm -rf "$verynginx_install_dir"
+verynginx_install_dir="$_saved_vn_install_dir"
+unset _rand_pw _saved_vn_install_dir
+
 echo "== package/resolver/comment cleanup safety =="
 cat > "$work/safety.conf" <<'EOF'
 http {
@@ -468,6 +513,10 @@ set $vn_proxy_node '';
 rewrite_by_lua_file /opt/verynginx/on_rewrite.lua;
 location / {
     try_files $uri $uri/ /index.html;
+    add_header X-Brace "{";
+    location /nested {
+        return 200;
+    }
 }
 location @vn_proxy {
     proxy_pass $vn_proxy_scheme://vn_dynamic_upstream;
@@ -491,8 +540,10 @@ echo "$hooks" | grep -q 'location @vn_proxy' && echo "$hooks" | grep -q 'locatio
   && ok "vhost hooks include @vn_proxy, @vn_proxy_ws, M10 vars and dashboard static" \
   || ko "vhost hooks are missing upstream blocks"
 ! echo "$hooks" | grep -q 'try_files \$uri \$uri/ /index.html' \
-  && ok "vhost hooks drop the upstream location / fallback" \
-  || ko "vhost hooks kept the upstream location / fallback"
+  && ! echo "$hooks" | grep -q 'X-Brace' \
+  && ! echo "$hooks" | grep -q 'location /nested' \
+  && ok "vhost hooks drop the upstream location / fallback including nested content" \
+  || ko "vhost hooks kept the upstream location / fallback or leaked nested content"
 
 mkdir -p "$work/emptybin" "$work/failpy"
 cat > "$work/failpy/python3" <<'EOF'
