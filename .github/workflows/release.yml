@@ -76,19 +76,27 @@ jobs:
             fi
           fi
 
-      - name: Bump version() in install.sh
+      # Promote CHANGELOG's [Unreleased] heading into the dated release section
+      # and keep install.sh version()/updated date and compare links in lockstep.
+      - name: Prepare release metadata (CHANGELOG + install.sh)
         if: ${{ inputs.rebuild != true }}
         env:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          sed -i "s@^  echo \"version: .*\"@  echo \"version: ${VERSION}\"@" install.sh
-          sed -i "s@^  echo \"updated date: .*\"@  echo \"updated date: $(date +%Y-%m-%d)\"@" install.sh
-          if git diff --quiet -- install.sh; then
-            echo "::error::version() not found in install.sh - the sed matched nothing"
+          bash tools/prepare_release.sh "${VERSION}"
+          if git diff --quiet -- install.sh CHANGELOG.md; then
+            echo "::error::prepare_release.sh changed nothing - check version()/CHANGELOG format"
             exit 1
           fi
-          git diff -- install.sh
+          git diff --stat -- install.sh CHANGELOG.md
+          git diff -- install.sh CHANGELOG.md
+
+      # Rebuild mode republishes an existing tag, so install.sh and CHANGELOG
+      # must already agree on the version before the tag moves.
+      - name: Verify release metadata (rebuild)
+        if: ${{ inputs.rebuild == true }}
+        run: bash tools/prepare_release.sh --check
 
       - name: Commit, tag, package, record checksums
         env:
@@ -109,7 +117,7 @@ jobs:
             # `git tag -a` below fails with "tag already exists".
             git tag -d "v${VERSION}" 2>/dev/null || true
           else
-            git add install.sh
+            git add install.sh CHANGELOG.md
             git commit -m "chore(release): version ${VERSION}"
           fi
 

@@ -12,6 +12,10 @@ fixes, they are grouped by area rather than listed one by one.
 
 ## [Unreleased]
 
+### 修复
+
+- **发布一致性闭环**：`release.yml` 发版时改为调用新增的 `tools/prepare_release.sh`，自动把 `CHANGELOG.md` 的 `[Unreleased]` 提升为 `## [版本] - 日期` 并更新 `[Unreleased]`/`[版本]` compare 链接，同时同步 `install.sh` 的 `version()` 与 `updated date`，两者在同一 release commit 中提交；`rebuild` 模式先执行 `--check` 校验。新增静态护栏第 28 项（[HARD]）与 `tools/test_prepare_release.sh` 8 项离线用例，阻止版本、日期、CHANGELOG 版本节与链接漂移；同步修正 README/CONTRIBUTING 中的静态护栏计数（29 项）、CI 层级表述、命令行 shellcheck 排除 `./VeryNginx/*` 的范围，并移除 README/迁移方案中易失准的离线用例硬编码计数。
+
 ## [1.8.0] - 2026-12-29
 
 本版汇总 v1.7.12 之后的改动，核心变化是以 VeryNginx 替换 `ngx_lua_waf`、将 VeryNginx 并入单仓内置源码，并包含组件版本更新与安装/卸载逻辑精简。

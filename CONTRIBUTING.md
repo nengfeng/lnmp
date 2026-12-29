@@ -35,7 +35,7 @@ container by CI; a local machine is where you run the fast checks below.
 These four commands are the merge gate. All must be clean.
 
 ```bash
-# 1. syntax + project-specific anti-regression rules (27 checks)
+# 1. syntax + project-specific anti-regression rules (29 checks)
 bash tools/lint/static_checks.sh
 
 # 2. offline logic tests (no network, no root needed)
@@ -45,7 +45,7 @@ bash tools/test_offline.sh
 bash tools/lint/os_gate_checks.sh
 
 # 4. shellcheck, warning level and above
-shellcheck -S warning $(find . -name '*.sh' -not -path './src/*')
+shellcheck -S warning $(find . -name '*.sh' -not -path './src/*' -not -path './VeryNginx/*')
 ```
 
 The container workflows (`container-smoke`, `container-upgrade`, `lint`) run

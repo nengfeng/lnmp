@@ -974,5 +974,28 @@ grep -q 'post-upgrade check fails when an enforce config has no Firewall Helper'
   }
 [ "$vn_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
+echo "== 28. release metadata stays consistent across install.sh/CHANGELOG [HARD] =="
+# v1.8.0 shipped with install.sh and CHANGELOG promoted by separate commits, and
+# earlier releases left CHANGELOG on [Unreleased] while install.sh carried the
+# new version. A release has to keep version(), updated date, the top CHANGELOG
+# heading and its compare links in lockstep; tools/prepare_release.sh owns both
+# the promotion and this check, so the workflow and lint gate share one rule.
+rel_ok=1
+if [ ! -f tools/prepare_release.sh ]; then
+  echo "  tools/prepare_release.sh is missing"
+  rel_ok=0
+elif ! bash tools/prepare_release.sh --check; then
+  echo "  install.sh / CHANGELOG release metadata is inconsistent"
+  rel_ok=0
+fi
+grep -q 'prepare_release.sh" --check' tools/test_prepare_release.sh \
+  && grep -q 'tools/test_prepare_release.sh' tools/test_offline.sh \
+  && grep -q 'tools/prepare_release.sh "${VERSION}"' .github/workflows/release.yml \
+  && grep -q 'git add install.sh CHANGELOG.md' .github/workflows/release.yml || {
+  echo "  tests or release workflow no longer exercise the release metadata helper"
+  rel_ok=0
+}
+[ "$rel_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
 echo ""
 [ "$FAIL" -eq 0 ] && { echo "STATIC CHECKS: PASS"; exit 0; } || { echo "STATIC CHECKS: FAIL"; exit 1; }

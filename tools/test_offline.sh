@@ -1678,6 +1678,13 @@ else
   ko "hardening regression tests failed"
 fi
 
+echo "== release metadata preparation (tools/prepare_release.sh) =="
+if bash "$ROOT/tools/test_prepare_release.sh"; then
+  ok "release metadata tests passed"
+else
+  ko "release metadata tests failed"
+fi
+
 echo ""
 echo "Offline tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && { echo "ALL PASS"; exit 0; } || { echo "FAILURES"; exit 1; }
