@@ -997,5 +997,45 @@ grep -q 'prepare_release.sh" --check' tools/test_prepare_release.sh \
 }
 [ "$rel_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
+echo "== 29. self-upgrade verifies the published release artifact before applying [HARD] =="
+# Upgrade_Script used to download archive/main.tar.gz - whose bytes can never
+# match the release manifests - and overlay it without verifying any checksum.
+# Pin the release-asset URL, both manifest lookups, rejection before extraction
+# and the offline integrity test suite.
+su_ok=1
+[ -f include/upgrade_script.sh ] || {
+  echo "  include/upgrade_script.sh is missing"
+  su_ok=0
+}
+grep -q 'releases/latest/download/lnmp.tar.gz' include/upgrade_script.sh || {
+  echo "  Upgrade_Script no longer downloads the published release asset"
+  su_ok=0
+}
+if grep -q 'archive/main.tar.gz' include/upgrade_script.sh; then
+  echo "  Upgrade_Script still downloads the unverifiable main branch archive"
+  su_ok=0
+fi
+for token in 'sha256sum.txt' 'md5sum.txt' 'package SHA256 mismatch' 'package MD5 mismatch' 'script_sha256'; do
+  grep -q "${token}" include/upgrade_script.sh || {
+    echo "  include/upgrade_script.sh is missing self-upgrade integrity token: ${token}"
+    su_ok=0
+  }
+done
+verify_ln=$(grep -n 'package SHA256 mismatch' include/upgrade_script.sh | head -n 1 | cut -d: -f1)
+extract_ln=$(grep -n 'tar xzf' include/upgrade_script.sh | head -n 1 | cut -d: -f1)
+if [ -z "${verify_ln}" ] || [ -z "${extract_ln}" ] || [ "${verify_ln}" -ge "${extract_ln}" ]; then
+  echo "  checksum verification must run before tar extraction"
+  su_ok=0
+fi
+grep -q '^script_sha256=' options.conf || {
+  echo "  options.conf is missing script_sha256"
+  su_ok=0
+}
+[ -f tools/test_upgrade_script.sh ] && grep -q 'tools/test_upgrade_script.sh' tools/test_offline.sh || {
+  echo "  tests do not cover self-upgrade integrity"
+  su_ok=0
+}
+[ "$su_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
 echo ""
 [ "$FAIL" -eq 0 ] && { echo "STATIC CHECKS: PASS"; exit 0; } || { echo "STATIC CHECKS: FAIL"; exit 1; }

@@ -237,6 +237,10 @@ MIRROR_MODE=official ./install.sh   # 强制官方源
 VERIFY_CHECKSUM=no ./download_sources.sh nginx
 ```
 
+### 脚本自升级校验
+
+`./upgrade.sh --script` 只下载 GitHub Release 资产 `lnmp.tar.gz`（不下载 `main` 分支归档），覆盖文件前先用仓库发布的 `sha256sum.txt`（缺失时回退 `md5sum.txt`）校验下载包；清单不可用、校验失败或归档不完整时直接中止且不改动现有文件，成功后把 `script_sha256`/`script_md5` 写回 `options.conf`。
+
 ## HTTPS 支持
 
 创建虚拟主机时 (`./vhost.sh`)，支持三种模式：
@@ -271,6 +275,7 @@ VERIFY_CHECKSUM=no ./download_sources.sh nginx
 ### 下载安全
 - 所有下载源使用 HTTPS 加密传输
 - 支持 SHA256/PGP/MD5 校验码验证
+- 脚本自升级只接受与发布清单匹配的 Release 资产，拒绝未校验包
 - IP 自动检测选择最优镜像源
 
 ### 数据库安全
@@ -482,20 +487,15 @@ VERYNGINX_FIREWALL_HELPER=off ./addons.sh --verynginx -i     # 同上（环境�
 
 ## 项目状态
 
-经过全面安全审计和代码风格重构（2026年3月），本项目已从"能用但坑多"的脚本集，转变为一个高质量的运维工具。安全漏洞、代码 bug 和风格问题已全面修复。
+项目在 2026 年完成安全审计、多轮功能重构，并由分层 CI 持续验证（见下「CI 测试」）。当前状态以可核查事实描述：
 
-**当前质量评分：A-**
+- **支持范围**：Debian 12/13、Ubuntu 24.04/26.04 精确白名单（见「支持策略」），列表之外的版本会直接拒绝
+- **L0 静态/离线**：29 项自定义静态护栏、离线逻辑测试、21 用例发行版门禁决策表
+- **L1–L3 容器真装**：四发行版依赖预检 + systemd 容器安装/幂等/卸载冒烟 + 升级链
+- **发布一致性**：`release.yml` 与 `tools/prepare_release.sh` 保证 `install.sh` 版本/日期与 CHANGELOG 版本节、compare 链接一致
+- **自升级完整性**：只下载并校验 GitHub Release 的 `lnmp.tar.gz`（SHA256 优先、MD5 回退）后才覆盖现有文件
 
-| 维度 | 评级 | 说明 |
-|------|------|------|
-| 架构设计 | A- | 模块化清晰，统一抽象层，`svc_*` 服务管理 |
-| 安全性 | A- | 已修复 eval 注入、curl\|bash、投毒域名等漏洞 |
-| 代码风格 | A | 9 类风格问题全部清零（见下表） |
-| POSIX 兼容 | A | 所有脚本使用 `#!/bin/bash`，bash 特性正确使用 |
-| 测试覆盖 | B+ | 三层 CI（lint / 发行版矩阵 preflight / systemd 容器冒烟），见下「CI 测试」 |
-| 文档 | B+ | README/下载源/健康检查均有文档 |
-
-**代码风格修复统计（72 次提交）：**
+**历史代码风格重构统计（2026年3月，72 次提交）：**
 
 | 类别 | 修复前 | 修复后 | 说明 |
 |------|--------|--------|------|
@@ -535,7 +535,7 @@ VERYNGINX_FIREWALL_HELPER=off ./addons.sh --verynginx -i     # 同上（环境�
 
 | 层级 | 工作流 | 内容 |
 |------|--------|------|
-| L0 静态/离线 | `lint.yml` | `bash -n` 全量语法检查、ShellCheck 静态分析（warning 级为门禁；info 级实测 304 处，经逐条核实后全部确认为本项目有意写法，清单见 `.shellcheckrc`）、29 项自定义静态护栏（`tools/lint/static_checks.sh`，含 README 与 `install.sh` 数据库菜单一致性检查、发布版本/日期/CHANGELOG 一致性检查）、离线逻辑测试（`tools/test_offline.sh`）与发行版门禁决策表 21 用例（`tools/lint/os_gate_checks.sh`） |
+| L0 静态/离线 | `lint.yml` | `bash -n` 全量语法检查、ShellCheck 静态分析（warning 级为门禁；info 级实测 304 处，经逐条核实后全部确认为本项目有意写法，清单见 `.shellcheckrc`）、30 项自定义静态护栏（`tools/lint/static_checks.sh`，含 README 与 `install.sh` 数据库菜单一致性检查、发布版本/日期/CHANGELOG 一致性检查、自升级 Release 资产校验检查）、离线逻辑测试（`tools/test_offline.sh`）与发行版门禁决策表 21 用例（`tools/lint/os_gate_checks.sh`） |
 | L1 发行版矩阵 | `container.yml` | 在 Debian 12/13、Ubuntu 24.04/26.04 四个容器内跑 `install.sh --preflight`，真装依赖、验证包名是否漂移 |
 | L2 全量冒烟 | `container.yml` | systemd 容器内跑 `tools/container/smoke.sh`：完整安装 → 幂等复跑 → `uninstall` 卸载，33 条断言闭环 |
 | L3 升级链 | `container-upgrade.yml` | systemd 容器内跑 `tools/container/upgrade_smoke.sh`：安装 Nginx/MariaDB/PHP/Redis → `upgrade.sh --db/--nginx/--php/--redis` → 幂等复跑 → 卸载。PHP 升级必然完整重编译，故超时放宽至 240 分钟，且可用 `UPGRADE_SMOKE_PHP=0` / `UPGRADE_SMOKE_REDIS=0` 关闭对应链路 |
@@ -548,11 +548,11 @@ VERYNGINX_FIREWALL_HELPER=off ./addons.sh --verynginx -i     # 同上（环境�
 
 ## 参与贡献与安全
 
-- **[CHANGELOG.md](CHANGELOG.md)** — 版本变更记录，按 `Fixed` / `Changed` / `Added` 分组，覆盖 v1.6.5 至今
+- **[CHANGELOG.md](CHANGELOG.md)** — 版本变更记录，按 `新增` / `修复` / `重构` 等分组，覆盖 v1.6.5 至今（发版由 `tools/prepare_release.sh` 自动把 `[Unreleased]` 提升为带日期的版本节）
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — 提交规范（Conventional Commits），以及推送前必须全绿的四项检查：
 
   ```bash
-  bash tools/lint/static_checks.sh      # 29 项静态护栏
+  bash tools/lint/static_checks.sh      # 30 项静态护栏
   bash tools/test_offline.sh            # 离线逻辑测试
   bash tools/lint/os_gate_checks.sh     # 21 用例发行版门禁
   shellcheck -S warning $(find . -name '*.sh' -not -path './src/*' -not -path './VeryNginx/*')

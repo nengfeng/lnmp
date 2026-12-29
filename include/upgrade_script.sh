@@ -1,79 +1,191 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 # BLOG:  https://github.com/nengfeng/lnmp
+#
+# Self-upgrade of the LNMP scripts.
+#
+# The package applied here must be the published release artifact
+# (releases/latest/download/lnmp.tar.gz), not a rolling `main` branch archive:
+# md5sum.txt / sha256sum.txt pin the bytes released by release.yml, so only the
+# release asset can actually be verified against them. The checksum is checked
+# before extraction or any user file is touched; a mismatch, missing manifest
+# or an unavailable download leaves the installed tree untouched.
+
+_upgrade_manifest_value() {
+  local manifest=$1 name=$2
+  awk -v f="${name}" '$1 !~ /^#/ && $2 == f { print $1; exit }' "${manifest}"
+}
+
+# Fetch a small text manifest from GitHub, with accelerator fallback.
+_upgrade_fetch_text() {
+  local url=$1 out=$2
+  curl --connect-timeout 3 -m 10 -fsS "${url}" -o "${out}" 2>/dev/null \
+    && [ -s "${out}" ] && return 0
+  rm -f "${out}"
+  if [ -n "${GITHUB_ACCELERATOR_URL:-}" ]; then
+    local accel="${GITHUB_ACCELERATOR_URL%/}/${url}"
+    curl --connect-timeout 5 -m 20 -fsS "${accel}" -o "${out}" 2>/dev/null \
+      && [ -s "${out}" ] && return 0
+  fi
+  rm -f "${out}"
+  return 1
+}
+
+# Download the release archive, with accelerator fallback.
+_upgrade_download_asset() {
+  local url=$1 out=$2
+  command -v wget >/dev/null 2>&1 || return 1
+  wget -qc "${url}" -O "${out}" 2>/dev/null && [ -s "${out}" ] && return 0
+  rm -f "${out}"
+  if [ -n "${GITHUB_ACCELERATOR_URL:-}" ]; then
+    local accel="${GITHUB_ACCELERATOR_URL%/}/${url}"
+    wget -qc "${accel}" -O "${out}" 2>/dev/null && [ -s "${out}" ] && return 0
+  fi
+  rm -f "${out}"
+  return 1
+}
+
+_upgrade_set_conf_value() {
+  local key=$1 value=$2
+  [ -n "${value}" ] || return 0
+  if grep -q "^${key}=" ./options.conf; then
+    sed -i "s@^${key}=.*@${key}=${value}@" ./options.conf
+  else
+    printf '%s=%s\n' "${key}" "${value}" >> ./options.conf
+  fi
+}
 
 Upgrade_Script() {
-  pushd ${current_dir} > /dev/null
-  local md5_primary="https://raw.githubusercontent.com/nengfeng/lnmp/main/md5sum.txt"
-  local md5_fallback=""
-  local md5_tmp
-  md5_tmp=$(curl --connect-timeout 3 -m 5 -fsS "${md5_primary}" 2>/dev/null)
-  if [ -z "${md5_tmp}" ] && [ -n "${GITHUB_ACCELERATOR_URL:-}" ]; then
-    md5_fallback="${GITHUB_ACCELERATOR_URL%/}/${md5_primary}"
-    md5_tmp=$(curl --connect-timeout 3 -m 5 -fsS "${md5_fallback}" 2>/dev/null || true)
+  pushd "${current_dir}" > /dev/null || return 1
+  local release_url="https://github.com/nengfeng/lnmp/releases/latest/download/lnmp.tar.gz"
+  local manifest_base="https://raw.githubusercontent.com/nengfeng/lnmp/main"
+  local latest_md5="" latest_sha=""
+  local sha_file md5_file actual_sha="" actual_md5="" new_root
+
+  UPGRADE_TMP_DIR=$(mktemp -d /tmp/lnmp_upgrade.XXXXXX) || {
+    echo "${CFAILURE}LNMP upgrade failed: could not create a temporary directory. Your files were not modified.${CEND}"
+    popd > /dev/null
+    return 1
+  }
+  trap 'rm -rf "${UPGRADE_TMP_DIR}"' EXIT
+
+  sha_file="${UPGRADE_TMP_DIR}/sha256sum.txt"
+  md5_file="${UPGRADE_TMP_DIR}/md5sum.txt"
+  if _upgrade_fetch_text "${manifest_base}/sha256sum.txt" "${sha_file}"; then
+    latest_sha=$(_upgrade_manifest_value "${sha_file}" "lnmp.tar.gz")
   fi
-  latest_md5=$(printf '%s\n' "${md5_tmp}" | awk -v f="lnmp.tar.gz" '$2==f {print $1}')
-  [ ! -e README.md ] && ois_flag=n
-  if [ -z "${latest_md5}" ] || [ "${script_md5}" != "${latest_md5}" ]; then
-    UPGRADE_TMP_DIR=$(mktemp -d /tmp/lnmp_upgrade.XXXXXX)
-    trap 'rm -rf "${UPGRADE_TMP_DIR}"' EXIT
+  if _upgrade_fetch_text "${manifest_base}/md5sum.txt" "${md5_file}"; then
+    latest_md5=$(_upgrade_manifest_value "${md5_file}" "lnmp.tar.gz")
+  fi
 
-    # Download and extract FIRST; user files are only touched after the
-    # new tree is verified good (a failed download previously deleted
-    # options.conf via the EXIT trap and still reported success)
-    wget -qc "https://github.com/nengfeng/lnmp/archive/main.tar.gz" -O "${UPGRADE_TMP_DIR}/lnmp.tar.gz"
-    if [ ! -s "${UPGRADE_TMP_DIR}/lnmp.tar.gz" ] && [ -n "${GITHUB_ACCELERATOR_URL:-}" ]; then
-      wget -qc "${GITHUB_ACCELERATOR_URL%/}/https://github.com/nengfeng/lnmp/archive/main.tar.gz" -O "${UPGRADE_TMP_DIR}/lnmp.tar.gz"
-    fi
-    if [ ! -s "${UPGRADE_TMP_DIR}/lnmp.tar.gz" ] || ! tar xzf "${UPGRADE_TMP_DIR}/lnmp.tar.gz" -C "${UPGRADE_TMP_DIR}/"; then
-      echo "${CFAILURE}LNMP upgrade failed: could not download or extract the package. Your files were not modified.${CEND}"
-      popd > /dev/null
-      return 1
-    fi
-
-    # GitHub branch archives extract to a single top-level dir named <repo>-<ref>
-    # (here 'lnmp-main'), NOT 'lnmp'. Detect it rather than hardcoding, so a
-    # future repo/ref rename can't break the overlay; verify it looks like a
-    # real tree before touching any user files.
-    new_root=$(find "${UPGRADE_TMP_DIR}" -mindepth 1 -maxdepth 1 -type d -print -quit)
-    if [ -z "${new_root}" ] || [ ! -f "${new_root}/install.sh" ] || [ ! -f "${new_root}/options.conf" ]; then
-      echo "${CFAILURE}LNMP upgrade failed: could not locate the extracted tree. Your files were not modified.${CEND}"
-      popd > /dev/null
-      return 1
-    fi
-
-    # Merge user settings into the NEW options.conf, then overlay the tree.
-    # Use delete-and-append, NOT `sed s|||`: the sed replacement field expands
-    # '&' to the whole match and '|' terminates the substitution — quoted
-    # passwords like dbrootpwd='p&ss|word' (written by install.sh) get
-    # corrupted. Keys absent from the new template (user-custom) are
-    # preserved via the same append path. printf, not echo: echo eats
-    # backslashes in values.
-    /bin/cp -a ./options.conf "./options.conf.bak.$(date +%Y%m%d%H%M%S)" 2>/dev/null || true
-    grep -vE '^#|^$' ./options.conf | while IFS='=' read -r Key Value; do
-      [[ "${Key}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
-      [ -z "${Key}" ] && continue
-      grep -v "^${Key}=" "${new_root}/options.conf" > "${new_root}/options.conf.new" 2>/dev/null \
-        && mv "${new_root}/options.conf.new" "${new_root}/options.conf"
-      printf '%s\n' "${Key}=${Value}" >> "${new_root}/options.conf"
-    done
-    /bin/cp -R "${new_root}/"* "${current_dir}/"
+  # Reject malformed values before they are used in comparisons or options.conf.
+  if [ -n "${latest_sha}" ] && [[ ! "${latest_sha}" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    latest_sha=""
+  fi
+  if [ -n "${latest_md5}" ] && [[ ! "${latest_md5}" =~ ^[0-9a-fA-F]{32}$ ]]; then
+    latest_md5=""
+  fi
+  if [ -z "${latest_sha}" ] && [ -z "${latest_md5}" ]; then
+    echo "${CFAILURE}LNMP upgrade failed: could not fetch md5sum.txt/sha256sum.txt, refusing an unverified upgrade. Your files were not modified.${CEND}"
     rm -rf "${UPGRADE_TMP_DIR}"
     trap - EXIT
-    [[ "${ois_flag}" == "n" ]] && rm -f ss.sh LICENSE README.md
-    [ -n "${latest_md5}" ] && sed -i "s@^script_md5=.*@script_md5=${latest_md5}@" ./options.conf
-    if [ -e "${php_install_dir}/sbin/php-fpm" ]; then
-      [ -n "$(grep ^cgi.fix_pathinfo=0 ${php_install_dir}/etc/php.ini)" ] && sed -i 's@^cgi.fix_pathinfo.*@;&@' ${php_install_dir}/etc/php.ini
-      for php_ver in $(php_supported_tags); do
-        [ -e "/usr/local/php${php_ver}/etc/php.ini" ] && sed -i 's@^cgi.fix_pathinfo=0@;&@' /usr/local/php${php_ver}/etc/php.ini 2>/dev/null
-      done
-    fi
-    [ -e "/lib/systemd/system/php-fpm.service" ] && { sed -i 's@^PrivateTmp.*@#&@g' /lib/systemd/system/php-fpm.service; svc_daemon_reload; }
-    echo
-    echo "${CSUCCESS}Congratulations! LNMP upgrade successful! ${CEND}"
-    echo
-  else
-    echo "${CWARNING}Your LNMP already has the latest version or does not need to be upgraded! ${CEND}"
+    popd > /dev/null
+    return 1
   fi
+
+  if { [ -n "${latest_sha}" ] && [ "${script_sha256:-}" = "${latest_sha}" ]; } \
+     || { [ -z "${latest_sha}" ] && [ -n "${latest_md5}" ] && [ "${script_md5:-}" = "${latest_md5}" ]; }; then
+    echo "${CWARNING}Your LNMP already has the latest version or does not need to be upgraded! ${CEND}"
+    rm -rf "${UPGRADE_TMP_DIR}"
+    trap - EXIT
+    popd > /dev/null
+    return 0
+  fi
+
+  [ ! -e README.md ] && ois_flag=n
+
+  # Download and verify BEFORE extracting; user files are only touched after
+  # the archive matches the published checksum.
+  if ! _upgrade_download_asset "${release_url}" "${UPGRADE_TMP_DIR}/lnmp.tar.gz"; then
+    echo "${CFAILURE}LNMP upgrade failed: could not download the release package (${release_url}). Your files were not modified.${CEND}"
+    rm -rf "${UPGRADE_TMP_DIR}"
+    trap - EXIT
+    popd > /dev/null
+    return 1
+  fi
+
+  if [ -n "${latest_sha}" ]; then
+    actual_sha=$(sha256sum "${UPGRADE_TMP_DIR}/lnmp.tar.gz" | awk '{print $1}')
+    if [ "${actual_sha}" != "${latest_sha}" ]; then
+      echo "${CFAILURE}LNMP upgrade failed: package SHA256 mismatch (expected ${latest_sha}, got ${actual_sha:-<none>}). Your files were not modified.${CEND}"
+      rm -rf "${UPGRADE_TMP_DIR}"
+      trap - EXIT
+      popd > /dev/null
+      return 1
+    fi
+  else
+    actual_md5=$(md5sum "${UPGRADE_TMP_DIR}/lnmp.tar.gz" | awk '{print $1}')
+    if [ "${actual_md5}" != "${latest_md5}" ]; then
+      echo "${CFAILURE}LNMP upgrade failed: package MD5 mismatch (expected ${latest_md5}, got ${actual_md5:-<none>}). Your files were not modified.${CEND}"
+      rm -rf "${UPGRADE_TMP_DIR}"
+      trap - EXIT
+      popd > /dev/null
+      return 1
+    fi
+  fi
+
+  if ! tar xzf "${UPGRADE_TMP_DIR}/lnmp.tar.gz" -C "${UPGRADE_TMP_DIR}/"; then
+    echo "${CFAILURE}LNMP upgrade failed: could not extract the package. Your files were not modified.${CEND}"
+    rm -rf "${UPGRADE_TMP_DIR}"
+    trap - EXIT
+    popd > /dev/null
+    return 1
+  fi
+
+  # GitHub branch archives extract to a single top-level dir named <repo>-<ref>;
+  # release archives use the git-archive prefix 'lnmp'. Detect whichever is
+  # present rather than hardcoding, and verify it looks like a real tree before
+  # touching any user files.
+  new_root=$(find "${UPGRADE_TMP_DIR}" -mindepth 1 -maxdepth 1 -type d -print -quit)
+  if [ -z "${new_root}" ] || [ ! -f "${new_root}/install.sh" ] || [ ! -f "${new_root}/options.conf" ]; then
+    echo "${CFAILURE}LNMP upgrade failed: could not locate the extracted tree. Your files were not modified.${CEND}"
+    rm -rf "${UPGRADE_TMP_DIR}"
+    trap - EXIT
+    popd > /dev/null
+    return 1
+  fi
+
+  # Merge user settings into the NEW options.conf, then overlay the tree.
+  # Use delete-and-append, NOT `sed s|||`: the sed replacement field expands
+  # '&' to the whole match and '|' terminates the substitution - quoted
+  # passwords like dbrootpwd='p&ss|word' (written by install.sh) get
+  # corrupted. Keys absent from the new template (user-custom) are
+  # preserved via the same append path. printf, not echo: echo eats
+  # backslashes in values.
+  /bin/cp -a ./options.conf "./options.conf.bak.$(date +%Y%m%d%H%M%S)" 2>/dev/null || true
+  grep -vE '^#|^$' ./options.conf | while IFS='=' read -r Key Value; do
+    [[ "${Key}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    [ -z "${Key}" ] && continue
+    grep -v "^${Key}=" "${new_root}/options.conf" > "${new_root}/options.conf.new" 2>/dev/null \
+      && mv "${new_root}/options.conf.new" "${new_root}/options.conf"
+    printf '%s\n' "${Key}=${Value}" >> "${new_root}/options.conf"
+  done
+  /bin/cp -R "${new_root}/"* "${current_dir}/"
+  rm -rf "${UPGRADE_TMP_DIR}"
+  trap - EXIT
+  [[ "${ois_flag}" == "n" ]] && rm -f ss.sh LICENSE README.md
+  _upgrade_set_conf_value script_md5 "${latest_md5}"
+  _upgrade_set_conf_value script_sha256 "${latest_sha}"
+  if [ -e "${php_install_dir}/sbin/php-fpm" ]; then
+    [ -n "$(grep ^cgi.fix_pathinfo=0 "${php_install_dir}/etc/php.ini")" ] && sed -i 's@^cgi.fix_pathinfo.*@;&@' "${php_install_dir}/etc/php.ini"
+    for php_ver in $(php_supported_tags); do
+      [ -e "/usr/local/php${php_ver}/etc/php.ini" ] && sed -i 's@^cgi.fix_pathinfo=0@;&@' "/usr/local/php${php_ver}/etc/php.ini" 2>/dev/null
+    done
+  fi
+  [ -e "/lib/systemd/system/php-fpm.service" ] && { sed -i 's@^PrivateTmp.*@#&@g' /lib/systemd/system/php-fpm.service; svc_daemon_reload; }
+  echo
+  echo "${CSUCCESS}Congratulations! LNMP upgrade successful! ${CEND}"
+  echo
   popd > /dev/null
+  return 0
 }

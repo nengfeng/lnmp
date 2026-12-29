@@ -35,7 +35,7 @@ container by CI; a local machine is where you run the fast checks below.
 These four commands are the merge gate. All must be clean.
 
 ```bash
-# 1. syntax + project-specific anti-regression rules (29 checks)
+# 1. syntax + project-specific anti-regression rules (30 checks)
 bash tools/lint/static_checks.sh
 
 # 2. offline logic tests (no network, no root needed)
@@ -48,11 +48,13 @@ bash tools/lint/os_gate_checks.sh
 shellcheck -S warning $(find . -name '*.sh' -not -path './src/*' -not -path './VeryNginx/*')
 ```
 
-The container workflows (`container-smoke`, `container-upgrade`, `lint`) run
-automatically on your pull request; they build a systemd image and run a real
-install, an idempotent re-run and an uninstall. They are slow (40-90 min for
-smoke, up to ~140 min for upgrade) and rotate weekly across Debian 12/13 and
-Ubuntu 24.04/26.04.
+`lint` and the `container.yml` dependency preflight run automatically on pull
+requests. The deep systemd container workflows (`container-smoke.yml`,
+`container-upgrade.yml`) do **not** run on PR/push: they are scheduled weekly
+and can be dispatched manually with `workflow_dispatch`; each run builds a
+systemd image, performs a real install, an idempotent re-run and an uninstall
+(or the upgrade chain). They are slow (40-90 min for smoke, up to ~140 min for
+upgrade) and rotate weekly across Debian 12/13 and Ubuntu 24.04/26.04.
 
 ## Writing shell that passes
 
@@ -137,6 +139,10 @@ tools/test_vhost.sh                      vhost template/cert helper unit tests
 tools/test_download_core.sh              download-core helper unit tests
 tools/test_db_install.sh                 DB install callback unit tests
 tools/test_db_upgrade.sh                 DB upgrade apply unit tests
+tools/test_hardening.sh                  CLI guard/secret/health/backup regression tests
+tools/prepare_release.sh                 release metadata promotion/verification helper
+tools/test_prepare_release.sh            release metadata helper unit tests
+tools/test_upgrade_script.sh             self-upgrade integrity unit tests
 tools/container/                         systemd image + smoke/upgrade harnesses
 VeryNginx/                               in-tree VeryNginx WAF source, tests and Firewall Helper
 .github/workflows/verynginx-ci.yml       VeryNginx Lua/Node/Python/Go/container CI

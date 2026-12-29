@@ -1685,6 +1685,13 @@ else
   ko "release metadata tests failed"
 fi
 
+echo "== self-upgrade integrity (include/upgrade_script.sh) =="
+if bash "$ROOT/tools/test_upgrade_script.sh"; then
+  ok "self-upgrade integrity tests passed"
+else
+  ko "self-upgrade integrity tests failed"
+fi
+
 echo ""
 echo "Offline tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && { echo "ALL PASS"; exit 0; } || { echo "FAILURES"; exit 1; }
