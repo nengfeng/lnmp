@@ -6,7 +6,7 @@ openresty_ver=1.31.9.1
 openssl_ver=3.5.10
 
 pcre_ver=10.50
-nghttp2_ver=1.71.0
+nghttp2_ver=1.72.0
 
 # DB
 mysql97_ver=9.7.4.1
@@ -46,25 +46,25 @@ freetype_ver=2.15.0
 # build freetype 2.14+ from a plain source tarball; re-derive when freetype_ver
 # bumps: github.com/freetype/freetype/contents/subprojects/dlg?ref=<tag>
 freetype_dlg_sha=395ccad2c1e0daae535c4d20bb0a3f2424648e17
-libsodium_ver=1.0.22
+libsodium_ver=1.0.23
 libzip_ver=1.12.1
 argon2_ver=20190702
-imagemagick_ver=7.1.2-38
+imagemagick_ver=7.1.2-39
 imagick_ver=3.8.1
 zendopcache_ver=7.0.5
-apcu_ver=5.1.28
-phalcon_ver=5.24.2
+apcu_ver=5.2.0
+phalcon_ver=5.25.0
 yaf_ver=3.3.6
 yar_ver=2.3.4
-swoole_ver=6.3.2
+swoole_ver=6.3.3
 xdebug_ver=3.5.3
 
 # Ftp
-pureftpd_ver=1.0.54
+pureftpd_ver=1.0.55
 
 # Redis
 redis_ver=8.12.2
-pecl_redis_ver=6.3.0
+pecl_redis_ver=6.4.0
 # PHP 8.6 removed XtOffsetOf/zval_dtor/php_hash_bin2hex; 6.4.0RC3 has the
 # upstream compatibility fixes. Stable 6.3.0 remains for PHP < 8.6.
 pecl_redis_php86_ver=6.4.0RC3
