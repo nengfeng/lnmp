@@ -12,9 +12,15 @@ fixes, they are grouped by area rather than listed one by one.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-29
+
+本版汇总 v1.7.12 之后的改动，核心变化是以 VeryNginx 替换 `ngx_lua_waf`、将 VeryNginx 并入单仓内置源码，并包含组件版本更新与安装/卸载逻辑精简。
+
 ### 新增
 
-- **VeryNginx WAF 替换 ngx_lua_waf**：`addons.sh` 菜单 3 改为安装/卸载 VeryNginx（`--verynginx` / `--verynginx_prefix`）；新增 `include/verynginx.sh` 负责前置检查、内置源码查找（支持 `VERYNGINX_SRC_DIR` 覆盖）、admin 密码预置、旧 WAF 清理、与上游一致的 Firewall Helper 安装/卸载清理，新增 `include/verynginx_tool.py` 负责 nginx.conf/vhost 注入清理与 PBKDF2 密码写入；`vhost.sh` 改为按实际安装前缀自动注入 WAF 钩子，`uninstall.sh --web` 会先移除 VeryNginx。卸载清理仅移除 VeryNginx 标记归属的配置，保留用户自己的 init/map/lua_ssl/env/lua_code_cache 等通用指令，并支持引号 include 与上游 `# vn2-managed` 行尾标记；安装前缀统一规范化/校验，配置备份始终落在前缀之外；安装前对 `nginx.conf`、一级 include/vhost、`/php-fpm_status` 与 TLS 指纹注入目标及 Firewall Helper 的 unit/软链/二进制/runtime/账户与组状态做事务快照，失败时全部恢复并执行 `nginx -t` 校验，保留旧 WAF 与配置备份；VeryNginx 源码随单仓内置在 `VeryNginx/`，默认直接使用内置目录，保留 `VERYNGINX_SRC_DIR` 作为开发源码覆盖（仅校验必需源文件，无需 Git 检出）；Firewall Helper 卸载先禁用 service/socket 再清理启用软链及 `verynginx` 账户/组成员；vhost 钩子生成失败会明确告警。卸载清理仅删除规范化 VeryNginx 前缀精确范围内的 `on_*.lua`、`in_*.conf`、`tls-fingerprint.conf`、Lua 包路径与 include，保留用户在其他目录下的同名配置，拒绝相对或含 `..` 的前缀；`reverse_proxy.sh` 生成的 HTTP/HTTPS vhost 自动注入 VeryNginx 钩子与 TLS 指纹 include，缺失片段时拒绝渲染，`vhost.sh` 新建 SSL vhost（含 Magento 模板）同样注入 TLS 指纹 include；安装后校验 vhost 钩子、`lua-resty-core`/`lua-resty-lrucache` 可见性、Firewall Helper 二进制/unit/启用软链/Unix socket，并重载 nginx，失败自动回滚事务快照；`backup.sh` 将 `configs/{config,waf-rules}.json`、`VERSION`、`COMMIT` 快照到 `${backup_dir}/verynginx/`（700/600 权限，失败计入退出码），`health_check.sh` 检查 VeryNginx 注入/运行时 Lua/钩子/Lua 依赖/Firewall Helper，`upgrade.sh` 在 Nginx/Tengine/OpenResty 升级后执行 VeryNginx 校验并纳入失败状态；Firewall Helper 保持默认启用，并新增 `--verynginx_firewall_helper <on|off>` / `VERYNGINX_FIREWALL_HELPER` 显式开关，关闭时向 `install-lnmp.sh` 传入 `n` 并校验安装后无 helper 二进制/unit/软链/runtime（意外残留触发回滚）；更新已有 vhost 的提示文案；新增 `tools/test_verynginx.sh` 122 项离线断言（主套件计 1 例，含固定上游真实模板/提示契约校验、`nginx -t` 失败回滚、快照复制失败注入、Firewall Helper 开关/策略断言，以及升级后校验/健康检查在 enforce 配置缺少 Firewall Helper 时失败的路径断言）、容器冒烟新增真实固定上游安装/校验/备份/vhost 继承/卸载阶段（含禁用 Firewall Helper 重装），以及静态护栏第 27 项。
+- **组件版本更新**：nghttp2 1.72.0、libsodium 1.0.23、ImageMagick 7.1.2-39、APCu 5.2.0、Phalcon 5.25.0、Swoole 6.3.3、Pure-FTPd 1.0.55、pecl_redis 6.4.0（PHP 8.6 仍为 6.4.0RC3），并同步 `component_checksums.txt`。
+
+- **VeryNginx WAF 替换 ngx_lua_waf**：`addons.sh` 菜单 3 改为安装/卸载 VeryNginx（`--verynginx` / `--verynginx_prefix`）；新增 `include/verynginx.sh` 负责前置检查、内置源码查找（支持 `VERYNGINX_SRC_DIR` 覆盖）、admin 密码预置、旧 WAF 清理、与上游一致的 Firewall Helper 安装/卸载清理，新增 `include/verynginx_tool.py` 负责 nginx.conf/vhost 注入清理与 PBKDF2 密码写入；`vhost.sh` 改为按实际安装前缀自动注入 WAF 钩子，`uninstall.sh --web` 会先移除 VeryNginx。卸载清理仅移除 VeryNginx 标记归属的配置，保留用户自己的 init/map/lua_ssl/env/lua_code_cache 等通用指令，并支持引号 include 与上游 `# vn2-managed` 行尾标记；安装前缀统一规范化/校验，配置备份始终落在前缀之外；安装前对 `nginx.conf`、一级 include/vhost、`/php-fpm_status` 与 TLS 指纹注入目标及 Firewall Helper 的 unit/软链/二进制/runtime/账户与组状态做事务快照，失败时全部恢复并执行 `nginx -t` 校验，保留旧 WAF 与配置备份；VeryNginx 源码随单仓内置在 `VeryNginx/`，默认直接使用内置目录，保留 `VERYNGINX_SRC_DIR` 作为开发源码覆盖（仅校验必需源文件，无需 Git 检出）；Firewall Helper 卸载先禁用 service/socket 再清理启用软链及 `verynginx` 账户/组成员；vhost 钩子生成失败会明确告警。卸载清理仅删除规范化 VeryNginx 前缀精确范围内的 `on_*.lua`、`in_*.conf`、`tls-fingerprint.conf`、Lua 包路径与 include，保留用户在其他目录下的同名配置，拒绝相对或含 `..` 的前缀；`reverse_proxy.sh` 生成的 HTTP/HTTPS vhost 自动注入 VeryNginx 钩子与 TLS 指纹 include，缺失片段时拒绝渲染，`vhost.sh` 新建 SSL vhost（含 Magento 模板）同样注入 TLS 指纹 include；安装后校验 vhost 钩子、`lua-resty-core`/`lua-resty-lrucache` 可见性、Firewall Helper 二进制/unit/启用软链/Unix socket，并重载 nginx，失败自动回滚事务快照；`backup.sh` 将 `configs/{config,waf-rules}.json`、`VERSION`、`COMMIT` 快照到 `${backup_dir}/verynginx/`（700/600 权限，失败计入退出码），`health_check.sh` 检查 VeryNginx 注入/运行时 Lua/钩子/Lua 依赖/Firewall Helper，`upgrade.sh` 在 Nginx/Tengine/OpenResty 升级后执行 VeryNginx 校验并纳入失败状态；Firewall Helper 保持默认启用，并新增 `--verynginx_firewall_helper <on|off>` / `VERYNGINX_FIREWALL_HELPER` 显式开关，关闭时向 `install-lnmp.sh` 传入 `n` 并校验安装后无 helper 二进制/unit/软链/runtime（意外残留触发回滚）；更新已有 vhost 的提示文案；新增 `tools/test_verynginx.sh` 118 项离线断言（主套件计 1 例，含内置源码真实模板/提示契约校验、`nginx -t` 失败回滚、快照复制失败注入、Firewall Helper 开关/策略断言，以及升级后校验/健康检查在 enforce 配置缺少 Firewall Helper 时失败的路径断言）、容器冒烟新增真实内置源码安装/校验/备份/vhost 继承/卸载阶段（含禁用 Firewall Helper 重装），以及静态护栏第 27 项。
 
 ### 移除
 
@@ -677,7 +683,8 @@ board, and several paths reported success regardless of outcome.
 
 - Default memory allocator switched from tcmalloc to jemalloc.
 
-[Unreleased]: https://github.com/nengfeng/lnmp/compare/v1.7.12...HEAD
+[Unreleased]: https://github.com/nengfeng/lnmp/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/nengfeng/lnmp/compare/v1.7.12...v1.8.0
 [1.7.12]: https://github.com/nengfeng/lnmp/compare/v1.7.11...v1.7.12
 [1.7.8]: https://github.com/nengfeng/lnmp/compare/v1.7.7...v1.7.8
 [1.7.7]: https://github.com/nengfeng/lnmp/compare/v1.7.6...v1.7.7
