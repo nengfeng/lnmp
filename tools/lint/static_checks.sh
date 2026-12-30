@@ -150,7 +150,8 @@ echo "== 8. --reloadcmd values must be self-contained commands [HARD] =="
 # error was silenced by '> /dev/null', and this script's own
 # 'nginx -t && nginx -s reload' picked the cert up a moment later. That was
 # vhost.sh:248 for its whole life: 30 days of daily reload failures, then
-# the served certificate expired.
+# the served certificate expired. Shared helpers now live in
+# include/vhost-common.sh (sourced by vhost.sh).
 # The historical spelling hid the function two hops deep
 #     Nginx_cmd="svc_restart nginx"; Command="${Nginx_cmd}";
 #     --reloadcmd "${Command}"
@@ -585,9 +586,13 @@ echo "== 24. vhost template/reload/cert helpers stay shared [HARD] =="
 # must route through the helpers in vhost.sh, and the certificate install
 # handler must stay shared between the RSA and ECC branches.
 vhost_ok=1
+[ -f include/vhost-common.sh ] && grep -q 'include/vhost-common.sh' vhost.sh || {
+  echo "  include/vhost-common.sh is missing or not sourced by vhost.sh"
+  vhost_ok=0
+}
 for fn in _vhost_common_locations _vhost_apply_https_redirect _vhost_test_and_reload _vhost_print_summary _ssl_install_cert; do
-  grep -q "^${fn}()" vhost.sh || {
-    echo "  vhost.sh has no ${fn} helper"
+  grep -q "^${fn}()" include/vhost-common.sh || {
+    echo "  include/vhost-common.sh has no ${fn} helper"
     vhost_ok=0
   }
 done
@@ -600,19 +605,20 @@ for fn in Create_nginx_phpfpm_conf Create_nginx_proxy_conf; do
     esac
   done
 done
-if [ "$(grep -cF 'location ~ .*\.(gif|jpg|jpeg|png|bmp|swf|flv|mp4|ico)$ {' vhost.sh)" -ne 1 ]; then
+vhost_all=$(cat vhost.sh include/vhost-common.sh)
+if [ "$(printf '%s\n' "$vhost_all" | grep -cF 'location ~ .*\.(gif|jpg|jpeg|png|bmp|swf|flv|mp4|ico)$ {')" -ne 1 ]; then
   echo "  duplicated vhost location block is back in vhost.sh"
   vhost_ok=0
 fi
-if [ "$(grep -cF 'if (\$redirect_to_https = 1) { return 301 https://\$host\$request_uri; }' vhost.sh)" -ne 1 ]; then
+if [ "$(printf '%s\n' "$vhost_all" | grep -cF 'if (\$redirect_to_https = 1) { return 301 https://\$host\$request_uri; }')" -ne 1 ]; then
   echo "  duplicated HTTPS redirect insertion is back in vhost.sh"
   vhost_ok=0
 fi
-if [ "$(grep -cF 'Create virtualhost ... [' vhost.sh)" -ne 1 ]; then
+if [ "$(printf '%s\n' "$vhost_all" | grep -cF 'Create virtualhost ... [')" -ne 1 ]; then
   echo "  duplicated nginx reload failure handling is back in vhost.sh"
   vhost_ok=0
 fi
-if [ "$(grep -cF 'The temporary HTTP vhost was removed' vhost.sh)" -ne 1 ]; then
+if [ "$(printf '%s\n' "$vhost_all" | grep -cF 'The temporary HTTP vhost was removed')" -ne 1 ]; then
   echo "  duplicated install-cert failure cleanup is back in vhost.sh"
   vhost_ok=0
 fi

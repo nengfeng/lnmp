@@ -15,8 +15,11 @@ ko(){ echo "  [FAIL] $1"; FAIL=$((FAIL+1)); }
 
 mphp_ver=$(sed -n 's/^php85_ver=8\.\([0-9]*\).*/8\1/p' "$ROOT/versions.txt")
 
-# Helpers live inside vhost.sh, which runs its main flow at the bottom when
-# executed. Extract only the function definitions needed here.
+# Shared helpers live in include/vhost-common.sh (sourced by vhost.sh); the
+# template writers still live inside vhost.sh, which runs its main flow at the
+# bottom when executed, so extract only those two function definitions.
+# shellcheck source=/dev/null
+. "$ROOT/include/vhost-common.sh"
 extract_fn() {
   awk -v fn="$1" '
     index($0, fn "() {") == 1 { p = 1; print; next }
@@ -24,9 +27,7 @@ extract_fn() {
     p { print }
   ' "$ROOT/vhost.sh"
 }
-for fn in _ssl_install_cert _vhost_common_locations _vhost_replace_marker_block \
-          _vhost_apply_https_redirect _vhost_test_and_reload _vhost_print_summary \
-          Create_nginx_phpfpm_conf Create_nginx_proxy_conf; do
+for fn in Create_nginx_phpfpm_conf Create_nginx_proxy_conf; do
   def=$(extract_fn "$fn")
   [ -n "$def" ] || { echo "missing function $fn in vhost.sh" >&2; exit 1; }
   eval "$def"

@@ -14,6 +14,8 @@ fixes, they are grouped by area rather than listed one by one.
 
 ### 修复
 
+- **拆分 vhost 共享 helper 模块**：将 `vhost.sh` 中的 `web_engine_supports_ssl_conf_command`、`nginx_supports_http2_on`、`cleanup_vhost_artifacts`、`_ssl_install_cert`、`_vhost_common_locations`、`_vhost_replace_marker_block`、`_vhost_apply_https_redirect`、`_vhost_test_and_reload`、`_vhost_print_summary` 抽到 `include/vhost-common.sh` 并由 `vhost.sh` source（主文件约 1170 行降至约 1000 行）；`tools/test_vhost.sh` 改为直接 source 新模块，静态护栏第 24 项同步更新。
+
 - **拆分反向代理渲染模块**：将 `include/reverse_proxy.sh` 的配置渲染 helper（`rp_proxy_set_lines`/`rp_ca_bundle_path`/`rp_render_proxy_location`/`rp_render_server80`/`rp_render_rewrite_sets`/`rp_render_server443`/`rp_render_conf`）拆分到 `include/reverse_proxy-render.sh` 并由前者 source，主文件由 1600+ 行降至约 1230 行；静态护栏第 26 项补充渲染模块接线与函数检查。
 
 - **组件目录扩展版本探测并接入 `upgrade.sh`/`health_check.sh`**：`include/components.sh` 新增 `component_version`（统一 nginx/tengine/openresty、PHP、MySQL/MariaDB、PostgreSQL、Redis、Memcached 的版本命令解析）；`upgrade.sh` 的 `show_versions` 与 `health_check.sh` 的版本检查改为通过组件目录获取，不再各自硬编码命令；`tools/test_options.sh` 新增版本解析断言并更新静态护栏第 31 项接线检查。
