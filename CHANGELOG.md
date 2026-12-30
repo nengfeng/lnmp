@@ -14,6 +14,8 @@ fixes, they are grouped by area rather than listed one by one.
 
 ### 修复
 
+- **拆分反向代理渲染模块**：将 `include/reverse_proxy.sh` 的配置渲染 helper（`rp_proxy_set_lines`/`rp_ca_bundle_path`/`rp_render_proxy_location`/`rp_render_server80`/`rp_render_rewrite_sets`/`rp_render_server443`/`rp_render_conf`）拆分到 `include/reverse_proxy-render.sh` 并由前者 source，主文件由 1600+ 行降至约 1230 行；静态护栏第 26 项补充渲染模块接线与函数检查。
+
 - **组件目录扩展版本探测并接入 `upgrade.sh`/`health_check.sh`**：`include/components.sh` 新增 `component_version`（统一 nginx/tengine/openresty、PHP、MySQL/MariaDB、PostgreSQL、Redis、Memcached 的版本命令解析）；`upgrade.sh` 的 `show_versions` 与 `health_check.sh` 的版本检查改为通过组件目录获取，不再各自硬编码命令；`tools/test_options.sh` 新增版本解析断言并更新静态护栏第 31 项接线检查。
 
 - **测试脚手架抽公共库**：新增 `tools/test_lib.sh` 统一 `ok`/`ko`/`test_summary` 断言与汇总输出，新增的离线测试套件（`test_prepare_release.sh`、`test_update_checksums.sh`、`test_options.sh`、`test_upgrade_script.sh`、`test_cacert_update.sh`、`test_version_utils.sh`）改为引用公共库，后续新增套件无需复制断言样板。

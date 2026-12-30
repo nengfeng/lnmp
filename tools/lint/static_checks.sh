@@ -649,6 +649,16 @@ echo "== 26. reverse proxy runtime validation stays shared [HARD] =="
 # add and update used to repeat cert-mode/rewrite/timeout/CA validation, the
 # SSRF/probe block and the Lua module setup.
 rp_ok=1
+[ -f include/reverse_proxy-render.sh ] && grep -q 'include/reverse_proxy-render.sh' include/reverse_proxy.sh || {
+  echo "  reverse proxy rendering module is missing or not sourced"
+  rp_ok=0
+}
+for fn in rp_proxy_set_lines rp_render_proxy_location rp_render_server80 rp_render_server443 rp_render_conf; do
+  grep -q "^${fn}()" include/reverse_proxy-render.sh || {
+    echo "  include/reverse_proxy-render.sh has no ${fn} helper"
+    rp_ok=0
+  }
+done
 for fn in rp_validate_runtime_options rp_check_upstream_target rp_prepare_lua_runtime; do
   grep -q "^${fn}()" include/reverse_proxy.sh || {
     echo "  include/reverse_proxy.sh has no ${fn} helper"
