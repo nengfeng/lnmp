@@ -12,10 +12,6 @@ fixes, they are grouped by area rather than listed one by one.
 
 ## [Unreleased]
 
-### 修复
-
-- **PHP `openssl.capath` 指向证书目录而非文件**：`generate_php_ini` 原先将 `curl.cainfo`、`openssl.cafile`、`openssl.capath` 全部设为 `${openssl_install_dir}/cert.pem`，其中 `openssl.capath` 按 OpenSSL 语义必须指向目录（certs 目录）。现改为指向 `${openssl_install_dir}/certs`，并在 `Install_openSSL` 中确保该目录存在；新增离线断言锁定三个 CA INI 配置项的类型与路径。
-
 ## [1.8.1] - 2026-12-30
 
 ### 修复
@@ -25,6 +21,8 @@ fixes, they are grouped by area rather than listed one by one.
 - **自升级完整性**：`include/upgrade_script.sh` 不再下载无法与发布清单对应的 `archive/main.tar.gz`，改为下载 GitHub Release 资产 `releases/latest/download/lnmp.tar.gz`，并在解压/覆盖任何用户文件之前用仓库发布的 `sha256sum.txt`（缺失时回退 `md5sum.txt`）校验下载包；清单不可用、校验值格式异常、SHA256/MD5 不匹配或下载失败时直接返回失败并保持现有文件不变。`options.conf` 新增 `script_sha256`，升级成功写回 `script_sha256`/`script_md5`；新增 `tools/test_upgrade_script.sh` 5 项离线断言（正常校验应用、篡改拒绝、已最新跳过下载、清单缺失拒绝、旧版仅 MD5 回退）及静态护栏第 29 项（[HARD]）。
 
 - **发布一致性闭环**：`release.yml` 发版时改为调用新增的 `tools/prepare_release.sh`，自动把 `CHANGELOG.md` 的 `[Unreleased]` 提升为 `## [版本] - 日期` 并更新 `[Unreleased]`/`[版本]` compare 链接，同时同步 `install.sh` 的 `version()` 与 `updated date`，两者在同一 release commit 中提交；`rebuild` 模式先执行 `--check` 校验。新增静态护栏第 28 项（[HARD]）与 `tools/test_prepare_release.sh` 8 项离线用例，阻止版本、日期、CHANGELOG 版本节与链接漂移；同步修正 README/CONTRIBUTING 中的静态护栏计数（29 项）、CI 层级表述、命令行 shellcheck 排除 `./VeryNginx/*` 的范围，并移除 README/迁移方案中易失准的离线用例硬编码计数。
+
+- **PHP `openssl.capath` 指向证书目录而非文件**：`generate_php_ini` 原先将 `curl.cainfo`、`openssl.cafile`、`openssl.capath` 全部设为 `${openssl_install_dir}/cert.pem`，其中 `openssl.capath` 按 OpenSSL 语义必须指向目录（certs 目录）。现改为指向 `${openssl_install_dir}/certs`，并在 `Install_openSSL` 中确保该目录存在；新增离线断言锁定三个 CA INI 配置项的类型与路径。
 
 ## [1.8.0] - 2026-12-29
 
