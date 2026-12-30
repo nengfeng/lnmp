@@ -649,7 +649,7 @@ echo "== 26. reverse proxy runtime validation stays shared [HARD] =="
 # add and update used to repeat cert-mode/rewrite/timeout/CA validation, the
 # SSRF/probe block and the Lua module setup.
 rp_ok=1
-[ -f include/reverse_proxy-render.sh ] && grep -q 'include/reverse_proxy-render.sh' include/reverse_proxy.sh || {
+[ -f include/reverse_proxy-render.sh ] && grep -q 'reverse_proxy-render.sh' include/reverse_proxy.sh || {
   echo "  reverse proxy rendering module is missing or not sourced"
   rp_ok=0
 }
@@ -799,7 +799,7 @@ grep -q 'include/verynginx.sh' include/reverse_proxy.sh || {
   echo "  include/reverse_proxy.sh does not source the shared VeryNginx helper"
   vn_ok=0
 }
-rp_body=$(cat include/reverse_proxy.sh)
+rp_body=$(cat include/reverse_proxy.sh include/reverse_proxy-render.sh)
 printf '%s\n' "$rp_body" | grep -q 'verynginx_is_installed' \
   && printf '%s\n' "$rp_body" | grep -q 'verynginx_vhost_hooks' \
   && printf '%s\n' "$rp_body" | grep -q 'tls-fingerprint.conf' || {
