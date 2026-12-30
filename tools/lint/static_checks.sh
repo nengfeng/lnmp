@@ -1055,6 +1055,12 @@ grep -q '^script_sha256=' options.conf || {
   echo "  tests do not cover self-upgrade integrity"
   su_ok=0
 }
+grep -q 'copy_failed=1' include/upgrade_script.sh \
+  && grep -q 'rolled back' include/upgrade_script.sh \
+  && grep -q 'overlay copy failure' tools/test_upgrade_script.sh || {
+  echo "  self-upgrade overlay copy failure no longer checked/rolled back/tested"
+  su_ok=0
+}
 [ "$su_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
 echo "== 30. bundled CA bundle has a verified tracked update path [HARD] =="

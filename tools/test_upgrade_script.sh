@@ -57,7 +57,15 @@ case "$url" in
   *) exit 1 ;;
 esac
 EOF
-chmod +x "$FAKE_BIN/curl" "$FAKE_BIN/wget"
+cat > "$FAKE_BIN/cp" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "${FAKE_CP_LOG:-/dev/null}"
+if [ -n "${FAKE_CP_FAIL_MATCH:-}" ] && [[ "$*" == *"${FAKE_CP_FAIL_MATCH}"* ]]; then
+  exit 1
+fi
+exec /bin/cp "$@"
+EOF
+chmod +x "$FAKE_BIN/curl" "$FAKE_BIN/wget" "$FAKE_BIN/cp"
 
 # Build a release-shaped archive (top-level 'lnmp/', like git archive --prefix).
 make_release() {
@@ -94,6 +102,8 @@ run_upgrade() {
     cd "$site" || exit 99
     export PATH="$FAKE_BIN:$PATH"
     export FAKE_CALL_LOG="$log"
+    export FAKE_CP_LOG="$work/cp.log"
+    : >> "$FAKE_CP_LOG"
     current_dir="$site"
     # upgrade.sh sources options.conf before calling Upgrade_Script
     # shellcheck disable=SC1091
@@ -208,6 +218,30 @@ if (
   fi
 else
   ko "md5-only upgrade failed: $(tail -5 "$work/last.out" | tr '\n' ' ')"
+fi
+
+# 6. Copy failure during overlay rolls back newly copied files and keeps old pin.
+site="$work/site-cpfail"; make_site "$site" "original"
+printf 'old options\n' > "$site/old-only.txt"
+log="$work/cpfail.log"; : > "$log"
+if (
+  export FAKE_CALL_LOG="$log" FAKE_SHA_FILE="$sha_manifest" FAKE_MD5_FILE="$md5_manifest" \
+    FAKE_TARBALL_FILE="$release_tgz" FAKE_CP_FAIL_MATCH="$site/released.txt"
+  run_upgrade "$site" "$log"
+); then
+  ko "upgrade returned success when overlaying a release file failed"
+else
+  if grep -qx 'original' "$site/marker.txt" \
+     && [ ! -e "$site/released.txt" ] \
+     && [ ! -e "$site/install.sh" ] \
+     && grep -qx "script_md5=oldmd5" "$site/options.conf" \
+     && grep -qx "script_sha256=oldsha" "$site/options.conf" \
+     && [ -f "$site/old-only.txt" ] \
+     && grep -q 'rolled back' "$work/last.out"; then
+    ok "overlay copy failure rolls back new files and keeps the old pin"
+  else
+    ko "overlay copy failure left mixed files or updated the pin: $(tail -4 "$work/last.out" | tr '\n' ' ')"
+  fi
 fi
 
 test_summary "Self-upgrade tests" || exit 1

@@ -14,6 +14,8 @@ fixes, they are grouped by area rather than listed one by one.
 
 ### 修复
 
+- **自升级覆盖阶段检查复制结果并支持回滚**：`include/upgrade_script.sh` 不再忽略 `cp -R` 返回码；覆盖前按发布文件清单为现有文件建立回滚备份（不复制 `src/` 下载缓存等用户大文件），校验值写入暂存的 `options.conf` 后再逐文件覆盖并检查每一步；任一 `cp`/`mkdir` 失败立即停止，删除本次新增文件并从备份恢复所有被覆盖文件，保持旧树与旧校验 pin 一致（失败时不会误判“已是最新”）。新增离线断言模拟覆盖复制失败并验证回滚与旧 pin 保留，静态护栏第 29 项补充覆盖失败检查。
+
 - **修复旧密码字符导致 `upgrade.sh` 启动即退出**：`validate_options` 不再拒绝 `options.conf` 中已有的 `dbrootpwd`/`dbpostgrespwd` 含 `+`、`|`、`&` 的配置（该限制仅适用于安装/改密时输入的新密码），避免历史/手工配置在进入升级菜单或执行 `--script` 自升级前被拦截，也与 `upgrade_script.sh` 保留此类值的合并逻辑一致。新增回归断言与静态护栏第 31 项检查。
 
 - **拆分 MySQL/MariaDB 配置模板模块**：将 `include/db-common.sh` 的 my.cnf 配置/调优模板函数（`config_my_cnf_scenario`、`config_my_cnf_memory`、`generate_my_cnf` 及别名）拆到 `include/mysql-config.sh` 并由 `include/db-common.sh` source（主文件约 1184 → 727 行）；静态护栏第 16 项补充模块接线检查。

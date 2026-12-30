@@ -46,13 +46,15 @@ _upgrade_download_asset() {
 }
 
 _upgrade_set_conf_value() {
-  local key=$1 value=$2
+  local key=$1 value=$2 file=${3:-./options.conf}
   [ -n "${value}" ] || return 0
-  if grep -q "^${key}=" ./options.conf; then
-    sed -i "s@^${key}=.*@${key}=${value}@" ./options.conf
+  if grep -q "^${key}=" "${file}"; then
+    sed -i "s@^${key}=.*@${key}=${value}@" "${file}" || return 1
   else
-    printf '%s=%s\n' "${key}" "${value}" >> ./options.conf
+    printf '%s=%s\n' "${key}" "${value}" >> "${file}" || return 1
   fi
+  grep -q "^${key}=${value}$" "${file}" || return 1
+  return 0
 }
 
 Upgrade_Script() {
@@ -170,12 +172,100 @@ Upgrade_Script() {
       && mv "${new_root}/options.conf.new" "${new_root}/options.conf"
     printf '%s\n' "${Key}=${Value}" >> "${new_root}/options.conf"
   done
-  /bin/cp -R "${new_root}/"* "${current_dir}/"
+  # Record the pin in the staged options.conf BEFORE overlaying: if the copy
+  # step fails, rollback restores the old tree and old pin together (writing
+  # the pin after overlay could falsely mark a partially copied tree current).
+  if ! _upgrade_set_conf_value script_md5 "${latest_md5}" "${new_root}/options.conf" \
+     || ! _upgrade_set_conf_value script_sha256 "${latest_sha}" "${new_root}/options.conf"; then
+    echo "${CFAILURE}LNMP upgrade failed: could not stage checksum values in options.conf. Your files were not modified.${CEND}"
+    rm -rf "${UPGRADE_TMP_DIR}"
+    trap - EXIT
+    popd > /dev/null
+    return 1
+  fi
+
+  # Preflight: back up every existing target file the release will replace.
+  # Only files present in the release are backed up (existing src/ downloads
+  # and other user files are never copied), so a full or broken target tree
+  # can be restored if any later copy fails.
+  local backup_dir="${UPGRADE_TMP_DIR}/backup"
+  local rel_list="${UPGRADE_TMP_DIR}/release-files.list"
+  local existed_list="${UPGRADE_TMP_DIR}/existed.list"
+  local new_list="${UPGRADE_TMP_DIR}/new.list"
+  local rel src_file dst_file backup_file copy_failed=0 rollback_failed=0
+  mkdir -p "${backup_dir}" && : > "${existed_list}" && : > "${new_list}" || {
+    echo "${CFAILURE}LNMP upgrade failed: could not create the rollback backup directory. Your files were not modified.${CEND}"
+    rm -rf "${UPGRADE_TMP_DIR}"
+    trap - EXIT
+    popd > /dev/null
+    return 1
+  }
+  if ! (cd "${new_root}" && find . -mindepth 1 -not -path './.*' \( -type f -o -type l \) -print \
+        | sed 's@^\./@@' | sort) > "${rel_list}"; then
+    echo "${CFAILURE}LNMP upgrade failed: could not enumerate release files. Your files were not modified.${CEND}"
+    rm -rf "${UPGRADE_TMP_DIR}"
+    trap - EXIT
+    popd > /dev/null
+    return 1
+  fi
+  while IFS= read -r rel; do
+    [ -n "${rel}" ] || continue
+    dst_file="${current_dir}/${rel}"
+    if [ -e "${dst_file}" ] || [ -L "${dst_file}" ]; then
+      backup_file="${backup_dir}/${rel}"
+      if ! mkdir -p "$(dirname "${backup_file}")" \
+         || ! cp -a "${dst_file}" "${backup_file}"; then
+        echo "${CFAILURE}LNMP upgrade failed: could not back up ${rel}. Your files were not modified.${CEND}"
+        rm -rf "${UPGRADE_TMP_DIR}"
+        trap - EXIT
+        popd > /dev/null
+        return 1
+      fi
+      printf '%s\n' "${rel}" >> "${existed_list}"
+    else
+      printf '%s\n' "${rel}" >> "${new_list}"
+    fi
+  done < "${rel_list}"
+
+  # Overlay file-by-file with checks; on any failure remove new files and
+  # restore every backed-up file, keeping the old tree and old pin intact.
+  while IFS= read -r rel; do
+    [ -n "${rel}" ] || continue
+    dst_file="${current_dir}/${rel}"
+    if ! mkdir -p "$(dirname "${dst_file}")" \
+       || ! cp -a "${new_root}/${rel}" "${dst_file}"; then
+      copy_failed=1
+      break
+    fi
+  done < "${rel_list}"
+
+  if [ "${copy_failed}" -ne 0 ]; then
+    while IFS= read -r rel; do
+      [ -n "${rel}" ] || continue
+      rm -f "${current_dir}/${rel}" 2>/dev/null || true
+    done < "${new_list}"
+    while IFS= read -r rel; do
+      [ -n "${rel}" ] || continue
+      dst_file="${current_dir}/${rel}"
+      backup_file="${backup_dir}/${rel}"
+      if ! mkdir -p "$(dirname "${dst_file}")" 2>/dev/null \
+         || ! cp -a "${backup_file}" "${dst_file}"; then
+        rollback_failed=1
+      fi
+    done < "${existed_list}"
+    echo "${CFAILURE}LNMP upgrade failed while copying files; changes were rolled back. Your existing tree was kept.${CEND}"
+    if [ "${rollback_failed}" -ne 0 ]; then
+      echo "${CFAILURE}WARNING: rollback could not restore every backed-up file; review ${current_dir} or reinstall.${CEND}" >&2
+    fi
+    rm -rf "${UPGRADE_TMP_DIR}"
+    trap - EXIT
+    popd > /dev/null
+    return 1
+  fi
+
   rm -rf "${UPGRADE_TMP_DIR}"
   trap - EXIT
   [[ "${ois_flag}" == "n" ]] && rm -f ss.sh LICENSE README.md
-  _upgrade_set_conf_value script_md5 "${latest_md5}"
-  _upgrade_set_conf_value script_sha256 "${latest_sha}"
   if [ -e "${php_install_dir}/sbin/php-fpm" ]; then
     [ -n "$(grep ^cgi.fix_pathinfo=0 "${php_install_dir}/etc/php.ini")" ] && sed -i 's@^cgi.fix_pathinfo.*@;&@' "${php_install_dir}/etc/php.ini"
     for php_ver in $(php_supported_tags); do
