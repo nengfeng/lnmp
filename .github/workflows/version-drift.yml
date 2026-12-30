@@ -39,6 +39,12 @@ jobs:
       - name: Apply available version bumps
         run: bash update_versions.sh --apply
 
+      - name: Refresh CA bundle from curl.se
+        # curl.se publishes cacert.pem.sha256 next to cacert.pem; the script
+        # verifies the download against it before replacing src/cacert.pem.
+        # Fatal on failure - a stale or unverified bundle must not reach the PR.
+        run: bash update_cacert.sh --apply
+
       - name: Refresh pinned component checksums
         # A bump of a GitHub-hosted component (openssl / luajit2 /
         # lua-nginx-module / nginx) moves the tarball that
@@ -51,12 +57,12 @@ jobs:
       - name: Detect changes to versions.txt
         id: diff
         run: |
-          if git diff --quiet -- versions.txt component_checksums.txt; then
+          if git diff --quiet -- versions.txt component_checksums.txt src/cacert.pem; then
             echo "changed=no" >> "$GITHUB_OUTPUT"
-            echo "No upstream version updates to apply."
+            echo "No upstream version or CA bundle updates to apply."
           else
             echo "changed=yes" >> "$GITHUB_OUTPUT"
-            git diff --stat -- versions.txt
+            git diff --stat -- versions.txt src/cacert.pem
           fi
 
       - name: Open a bump PR
@@ -76,14 +82,14 @@ jobs:
             echo "Refreshed pins and upstream version bumps produced these changes:"
             echo
             echo '```'
-            git diff --stat "main...HEAD" -- versions.txt
+            git diff --stat "main...HEAD" -- versions.txt src/cacert.pem
             git diff "main...HEAD" -- versions.txt | grep -E '^[+-][a-zA-Z]' || true
             echo '```'
             echo
-            echo "Minor/patch bumps only -- the script never auto-applies major"
-            echo "or LTS jumps (those are listed in the job log above). Merging"
-            echo "this PR puts the new versions under Sunday's container smoke"
-            echo "run before they reach a release."
+            echo "Minor/patch bumps and verified CA bundle updates only -- the"
+            echo "scripts never auto-apply major or LTS jumps (those are listed in"
+            echo "the job log above). Merging this PR puts the new versions under"
+            echo "Sunday's container smoke run before they reach a release."
           } > body.md
           gh pr create \
             --base main --head "$branch" \

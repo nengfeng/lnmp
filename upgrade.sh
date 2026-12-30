@@ -100,40 +100,77 @@ show_versions() {
 # ============================================
 
 # Update CA root certificates
+# Verifies the downloaded bundle against curl.se's published
+# cacert.pem.sha256 before replacing src/cacert.pem or the installed copies.
 Upgrade_Cacert() {
+  local work expected_sha actual_sha cert_count
   echo "${CMSG}Updating CA root certificates...${CEND}"
-  
-  pushd "${current_dir}/src" > /dev/null
-  
-  # Download latest cacert.pem
+
+  work=$(mktemp -d /tmp/lnmp_cacert.XXXXXX) || {
+    echo "${CFAILURE}Failed to create a temporary directory for CA update${CEND}"
+    return 1
+  }
+  pushd "${current_dir}/src" > /dev/null || {
+    rm -rf "${work}"
+    echo "${CFAILURE}Source directory ${current_dir}/src does not exist${CEND}"
+    return 1
+  }
+
   echo "Downloading latest cacert.pem from curl.se..."
-  wget -O cacert.pem.new https://curl.se/ca/cacert.pem
-  
-  if [ -s cacert.pem.new ]; then
-    # Backup old file
-    [ -f cacert.pem ] && mv cacert.pem cacert.pem.bak
-    
-    # Use new file
-    mv cacert.pem.new cacert.pem
-    
-    # Update OpenSSL cert if installed
-    if [ -d "${openssl_install_dir}" ]; then
-      /bin/cp cacert.pem "${openssl_install_dir}/cert.pem"
-      echo "${CSUCCESS}Updated ${openssl_install_dir}/cert.pem${CEND}"
-    fi
-    
-    # Update system cert if exists
-    if [ -f /etc/pki/tls/certs/ca-bundle.crt ]; then
-      /bin/cp cacert.pem /etc/pki/tls/certs/ca-bundle.crt
-    fi
-    
-    echo "${CSUCCESS}CA root certificates updated successfully!${CEND}"
-  else
-    echo "${CFAILURE}Failed to download cacert.pem${CEND}"
-    rm -f cacert.pem.new
+  if ! curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \
+         -o "${work}/cacert.pem.sha256" "https://curl.se/ca/cacert.pem.sha256" 2>/dev/null \
+     || ! curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \
+         -o "${work}/cacert.pem" "https://curl.se/ca/cacert.pem" 2>/dev/null; then
+    echo "${CFAILURE}Failed to download cacert.pem or its checksum from curl.se${CEND}"
+    rm -rf "${work}"
+    popd > /dev/null
+    return 1
   fi
-  
+
+  expected_sha=$(awk '$2 == "cacert.pem" || $2 == "*cacert.pem" { print $1; exit }' "${work}/cacert.pem.sha256" | tr -d '\r')
+  expected_sha=${expected_sha,,}
+  actual_sha=$(sha256sum "${work}/cacert.pem" | awk '{print $1}')
+  cert_count=$(grep -c '^-----BEGIN CERTIFICATE-----' "${work}/cacert.pem" || true)
+  if [[ ! "${expected_sha}" =~ ^[0-9a-f]{64}$ ]] || [ "${actual_sha}" != "${expected_sha}" ]; then
+    echo "${CFAILURE}cacert.pem failed SHA256 verification (expected ${expected_sha:-<missing>}, got ${actual_sha:-<none>})${CEND}"
+    rm -rf "${work}"
+    popd > /dev/null
+    return 1
+  fi
+  if ! grep -q 'Bundle of CA Root Certificates' "${work}/cacert.pem" \
+     || [ "${cert_count:-0}" -lt 50 ]; then
+    echo "${CFAILURE}cacert.pem does not look like a CA bundle (${cert_count:-0} certificates)${CEND}"
+    rm -rf "${work}"
+    popd > /dev/null
+    return 1
+  fi
+
+  # Backup old file
+  [ -f cacert.pem ] && mv cacert.pem cacert.pem.bak
+
+  # Use new file
+  if ! mv "${work}/cacert.pem" cacert.pem; then
+    echo "${CFAILURE}Failed to replace cacert.pem${CEND}"
+    rm -rf "${work}"
+    popd > /dev/null
+    return 1
+  fi
+
+  # Update OpenSSL cert if installed
+  if [ -d "${openssl_install_dir}" ]; then
+    /bin/cp cacert.pem "${openssl_install_dir}/cert.pem"
+    echo "${CSUCCESS}Updated ${openssl_install_dir}/cert.pem${CEND}"
+  fi
+
+  # Update system cert if exists
+  if [ -f /etc/pki/tls/certs/ca-bundle.crt ]; then
+    /bin/cp cacert.pem /etc/pki/tls/certs/ca-bundle.crt
+  fi
+
+  echo "${CSUCCESS}CA root certificates updated successfully!${CEND}"
+  rm -rf "${work}"
   popd > /dev/null
+  return 0
 }
 
 # ============================================

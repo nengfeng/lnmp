@@ -1692,6 +1692,13 @@ else
   ko "self-upgrade integrity tests failed"
 fi
 
+echo "== CA bundle update mechanism (update_cacert.sh / Upgrade_Cacert) =="
+if bash "$ROOT/tools/test_cacert_update.sh"; then
+  ok "CA bundle update tests passed"
+else
+  ko "CA bundle update tests failed"
+fi
+
 echo ""
 echo "Offline tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && { echo "ALL PASS"; exit 0; } || { echo "FAILURES"; exit 1; }

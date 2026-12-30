@@ -104,6 +104,7 @@ vim options.conf
 ├── download_sources.sh # 组件预下载 (镜像选择/校验)
 ├── update_versions.sh  # 组件版本检测与 versions.txt 更新
 ├── update_checksums.sh # 更新 component_checksums.txt 固定校验值
+├── update_cacert.sh    # 检测/更新内置 CA 根证书 src/cacert.pem (SHA256 校验)
 ├── vhost.sh            # 虚拟主机管理 (支持 HTTPS)
 ├── reverse_proxy.sh    # 反向代理管理 (独立脚本，支持 header/body 改写)
 ├── addons.sh           # 附加组件 (Composer/Fail2ban/VeryNginx)
@@ -313,7 +314,7 @@ VERIFY_CHECKSUM=no ./download_sources.sh nginx
 ./upgrade.sh --php 8.4.10        # 更新 PHP
 ./upgrade.sh --db 8.4.3          # 更新数据库
 ./upgrade.sh --redis 7.4.1       # 更新 Redis
-./upgrade.sh --cacert            # 更新 CA 根证书 (建议每 3-6 个月)
+./upgrade.sh --cacert            # 校验 curl.se SHA256 后更新运行中的 CA 根证书
 ```
 
 ### 版本检测 (update_versions.sh)
@@ -330,6 +331,17 @@ VERIFY_CHECKSUM=no ./download_sources.sh nginx
 - 自动检测 Nginx、PHP、PostgreSQL、Redis 等组件的最新版本
 - 小版本更新（如 8.5.3 → 8.5.4）可自动应用
 - 大版本更新（如 PHP 8.4 → 8.5）仅提示，需手动确认
+
+### CA 根证书更新（update_cacert.sh）
+
+```bash
+./update_cacert.sh            # 检查 src/cacert.pem 是否落后于 curl.se（dry-run）
+./update_cacert.sh --apply    # 下载 curl.se 的 cacert.pem，校验官方 sha256 后替换
+```
+
+- 以 curl.se 发布的 `cacert.pem.sha256` 为准，下载的 bundle 校验 SHA256 与证书数量通过后才原子替换 `src/cacert.pem`，并把 Mozilla 日期写入 `versions.txt` 的 `cacert_updated`
+- `version-drift.yml` 每周自动运行 `update_cacert.sh --apply`，发现上游更新时像组件版本一样提交 PR（包含刷新后的 `src/cacert.pem`），不会静默跳过
+- 已安装主机可执行 `./upgrade.sh --cacert` 更新运行中的 `${openssl_install_dir}/cert.pem`；该路径同样先校验 curl.se 的 SHA256，校验失败会返回非零并保留旧文件
 
 ## 卸载
 
@@ -505,7 +517,7 @@ VERYNGINX_FIREWALL_HELPER=off ./addons.sh --verynginx -i     # 同上（环境�
 项目在 2026 年完成安全审计、多轮功能重构，并由分层 CI 持续验证（见下「CI 测试」）。当前状态以可核查事实描述：
 
 - **支持范围**：Debian 12/13、Ubuntu 24.04/26.04 精确白名单（见「支持策略」），列表之外的版本会直接拒绝
-- **L0 静态/离线**：30 项自定义静态护栏、离线逻辑测试、21 用例发行版门禁决策表
+- **L0 静态/离线**：31 项自定义静态护栏、离线逻辑测试、21 用例发行版门禁决策表
 - **L1–L3 容器真装**：四发行版依赖预检 + systemd 容器安装/幂等/卸载冒烟 + 升级链
 - **发布一致性**：`release.yml` 与 `tools/prepare_release.sh` 保证 `install.sh` 版本/日期与 CHANGELOG 版本节、compare 链接一致
 - **自升级完整性**：只下载并校验 GitHub Release 的 `lnmp.tar.gz`（SHA256 优先、MD5 回退）后才覆盖现有文件
@@ -551,7 +563,7 @@ VERYNGINX_FIREWALL_HELPER=off ./addons.sh --verynginx -i     # 同上（环境�
 
 | 层级 | 工作流 | 内容 |
 |------|--------|------|
-| L0 静态/离线 | `lint.yml` | `bash -n` 全量语法检查、ShellCheck 静态分析（warning 级为门禁；info 级清单与核实结论见 `.shellcheckrc`）、30 项自定义静态护栏（`tools/lint/static_checks.sh`，含 README 与 `install.sh` 数据库菜单一致性检查、发布版本/日期/CHANGELOG 一致性检查、自升级 Release 资产校验检查）、离线逻辑测试（`tools/test_offline.sh`）与发行版门禁决策表 21 用例（`tools/lint/os_gate_checks.sh`）；另有 `verynginx-ci.yml` 覆盖 VeryNginx Lua/Python/Node/Go 测试 |
+| L0 静态/离线 | `lint.yml` | `bash -n` 全量语法检查、ShellCheck 静态分析（warning 级为门禁；info 级清单与核实结论见 `.shellcheckrc`）、31 项自定义静态护栏（`tools/lint/static_checks.sh`，含 README 与 `install.sh` 数据库菜单一致性检查、发布版本/日期/CHANGELOG 一致性检查、自升级 Release 资产校验检查、CA 根证书校验更新检查）、离线逻辑测试（`tools/test_offline.sh`）与发行版门禁决策表 21 用例（`tools/lint/os_gate_checks.sh`）；另有 `verynginx-ci.yml` 覆盖 VeryNginx Lua/Python/Node/Go 测试 |
 | L1 发行版矩阵 | `container.yml` | 在 Debian 12/13、Ubuntu 24.04/26.04 四个容器内跑 `install.sh --preflight`，真装依赖、验证包名是否漂移；`push`/PR 触发 |
 | L2 全量冒烟 | `container-smoke.yml` | systemd 容器内跑 `tools/container/smoke.sh`：完整安装 → 安装树/服务/Type=simple 存活探针/vhost 生命周期/备份往返/Composer/VeryNginx 安装卸载校验 → 幂等复跑 → `uninstall --quiet --yes --all` 卸载；每周日定时 + 手动触发，按周轮换四个受支持发行版 |
 | L3 升级链 | `container-upgrade.yml` | systemd 容器内跑 `tools/container/upgrade_smoke.sh`：安装 Nginx/MariaDB/PHP/Redis → `upgrade.sh --db/--nginx/--php/--redis` → 幂等复跑 → 卸载。PHP 升级必然完整重编译，故超时放宽至 240 分钟，且可用 `UPGRADE_SMOKE_PHP=0` / `UPGRADE_SMOKE_REDIS=0` 关闭对应链路；每周日定时 + 手动触发 |
@@ -568,7 +580,7 @@ VERYNGINX_FIREWALL_HELPER=off ./addons.sh --verynginx -i     # 同上（环境�
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — 提交规范（Conventional Commits），以及推送前必须全绿的四项检查：
 
   ```bash
-  bash tools/lint/static_checks.sh      # 30 项静态护栏
+  bash tools/lint/static_checks.sh      # 31 项静态护栏
   bash tools/test_offline.sh            # 离线逻辑测试
   bash tools/lint/os_gate_checks.sh     # 21 用例发行版门禁
   shellcheck -S warning $(find . -name '*.sh' -not -path './src/*' -not -path './VeryNginx/*')

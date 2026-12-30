@@ -1037,5 +1037,50 @@ grep -q '^script_sha256=' options.conf || {
 }
 [ "$su_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
+echo "== 30. bundled CA bundle has a verified tracked update path [HARD] =="
+# src/cacert.pem used to be refreshed only when a maintainer remembered to
+# replace it by hand, and Upgrade_Cacert replaced the installed copy without
+# checking a hash (and returned 0 on failure). Pin the curl.se sha256-verified
+# updater, its schedule/workflow wiring, and the upgrade path's integrity.
+ca_ok=1
+[ -f update_cacert.sh ] || {
+  echo "  update_cacert.sh is missing"
+  ca_ok=0
+}
+for token in 'cacert.pem.sha256' 'failed SHA256 verification' 'cacert_updated='; do
+  grep -q "${token}" update_cacert.sh || {
+    echo "  update_cacert.sh is missing CA update integrity token: ${token}"
+    ca_ok=0
+  }
+done
+ca_verify_ln=$(grep -n 'failed SHA256 verification' update_cacert.sh | head -n 1 | cut -d: -f1)
+ca_replace_ln=$(grep -n 'mv "${tmp_dest}" "${CACERT_FILE}"' update_cacert.sh | head -n 1 | cut -d: -f1)
+if [ -z "${ca_verify_ln}" ] || [ -z "${ca_replace_ln}" ] || [ "${ca_verify_ln}" -ge "${ca_replace_ln}" ]; then
+  echo "  update_cacert.sh must verify SHA256 before replacing src/cacert.pem"
+  ca_ok=0
+fi
+grep -q 'update_cacert.sh --apply' .github/workflows/version-drift.yml \
+  && grep -q 'src/cacert.pem' .github/workflows/version-drift.yml || {
+  echo "  version-drift.yml does not refresh/detect src/cacert.pem"
+  ca_ok=0
+}
+grep -q '^cacert_updated=' versions.txt || {
+  echo "  versions.txt is missing cacert_updated"
+  ca_ok=0
+}
+upgrade_cacert_body=$(sed -n '/^Upgrade_Cacert()/,/^}/p' upgrade.sh)
+printf '%s\n' "${upgrade_cacert_body}" | grep -q 'cacert.pem.sha256' \
+  && printf '%s\n' "${upgrade_cacert_body}" | grep -q 'SHA256 verification' \
+  && printf '%s\n' "${upgrade_cacert_body}" | grep -q 'return 1' \
+  && printf '%s\n' "${upgrade_cacert_body}" | grep -q 'return 0' || {
+  echo "  upgrade.sh Upgrade_Cacert no longer verifies SHA256 or reports failures"
+  ca_ok=0
+}
+[ -f tools/test_cacert_update.sh ] && grep -q 'tools/test_cacert_update.sh' tools/test_offline.sh || {
+  echo "  tests do not cover the CA bundle update mechanism"
+  ca_ok=0
+}
+[ "$ca_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
 echo ""
 [ "$FAIL" -eq 0 ] && { echo "STATIC CHECKS: PASS"; exit 0; } || { echo "STATIC CHECKS: FAIL"; exit 1; }

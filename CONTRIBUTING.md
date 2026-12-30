@@ -35,7 +35,7 @@ container by CI; a local machine is where you run the fast checks below.
 These four commands are the merge gate. All must be clean.
 
 ```bash
-# 1. syntax + project-specific anti-regression rules (30 checks)
+# 1. syntax + project-specific anti-regression rules (31 checks)
 bash tools/lint/static_checks.sh
 
 # 2. offline logic tests (no network, no root needed)
@@ -143,6 +143,7 @@ tools/test_hardening.sh                  CLI guard/secret/health/backup regressi
 tools/prepare_release.sh                 release metadata promotion/verification helper
 tools/test_prepare_release.sh            release metadata helper unit tests
 tools/test_upgrade_script.sh             self-upgrade integrity unit tests
+tools/test_cacert_update.sh              CA bundle updater / Upgrade_Cacert tests
 tools/container/                         systemd image + smoke/upgrade harnesses
 VeryNginx/                               in-tree VeryNginx WAF source, tests and Firewall Helper
 .github/workflows/verynginx-ci.yml       VeryNginx Lua/Node/Python/Go/container CI

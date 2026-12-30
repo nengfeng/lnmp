@@ -41,6 +41,8 @@ php86_ver=8.6.1
 nodejs_ver=20.20.2
 
 curl_ver=8.24.0
+# Mozilla/curl.se CA bundle date in src/cacert.pem; refreshed by update_cacert.sh
+cacert_updated=2026-12-03
 freetype_ver=2.15.0
 # pinned commit of freetype's 'dlg' submodule (subprojects/dlg) required to
 # build freetype 2.14+ from a plain source tarball; re-derive when freetype_ver
