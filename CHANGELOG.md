@@ -12,6 +12,8 @@ fixes, they are grouped by area rather than listed one by one.
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-30
+
 ### 修复
 
 - **CA 根证书自动更新机制**：新增 `update_cacert.sh`（默认 dry-run，`--apply` 写入），以 curl.se 发布的 `cacert.pem.sha256` 为基准检查 `src/cacert.pem`，下载后校验 SHA256 与证书数量再原子替换并把 Mozilla 日期写入 `versions.txt` 的 `cacert_updated`；`version-drift.yml` 每周执行 `update_cacert.sh --apply` 并自动开 PR（改动检测与提交包含 `src/cacert.pem`）。`upgrade.sh --cacert` 改为校验 curl.se SHA256 并在下载/校验/替换失败时返回非零。内置 `src/cacert.pem` 已刷新至 Mozilla 2026-12-03。新增 `tools/test_cacert_update.sh` 7 项离线断言及静态护栏第 30 项（[HARD]）。
@@ -691,7 +693,8 @@ board, and several paths reported success regardless of outcome.
 
 - Default memory allocator switched from tcmalloc to jemalloc.
 
-[Unreleased]: https://github.com/nengfeng/lnmp/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/nengfeng/lnmp/compare/v1.8.1...HEAD
+[1.8.1]: https://github.com/nengfeng/lnmp/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/nengfeng/lnmp/compare/v1.7.12...v1.8.0
 [1.7.12]: https://github.com/nengfeng/lnmp/compare/v1.7.11...v1.7.12
 [1.7.8]: https://github.com/nengfeng/lnmp/compare/v1.7.7...v1.7.8
