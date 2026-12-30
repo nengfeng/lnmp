@@ -265,8 +265,8 @@ while IFS= read -r f; do
     *exit*) : ;;
     *)
       # download_sources.sh deliberately ends on a guarded 'main' so the
-      # offline tests can source it; everything else must exit explicitly.
-      if [ "$f" != "./download_sources.sh" ]; then
+      # offline tests can source them; everything else must exit explicitly.
+      if [ "$f" != "./download_sources.sh" ] && [ "$f" != "./tools/test_lib.sh" ]; then
         echo "  $f: last statement is not an explicit exit - the exit status is whatever the last command returned"
         echo "        $last"
         exit_ok=0
