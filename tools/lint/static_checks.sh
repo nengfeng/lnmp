@@ -1114,5 +1114,30 @@ grep -q 'include/components.sh' health_check.sh \
 }
 [ "$cc_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
+echo "== 32. update_versions pure helpers stay shared and tested [HARD] =="
+# Version comparison/classification used to live only inside the 900-line
+# update_versions.sh main script with no unit tests. Pin the shared module,
+# its sourcing in update_versions.sh and the offline test suite.
+vu_ok=1
+[ -f include/version-utils.sh ] || {
+  echo "  include/version-utils.sh is missing"
+  vu_ok=0
+}
+for fn in version_lt classify_update ver_lt_rc; do
+  grep -q "^${fn}()" include/version-utils.sh || {
+    echo "  include/version-utils.sh is missing ${fn}()"
+    vu_ok=0
+  }
+done
+grep -q '^\. ./include/version-utils.sh' update_versions.sh || {
+  echo "  update_versions.sh no longer sources include/version-utils.sh"
+  vu_ok=0
+}
+[ -f tools/test_version_utils.sh ] && grep -q 'tools/test_version_utils.sh' tools/test_offline.sh || {
+  echo "  tests do not cover include/version-utils.sh"
+  vu_ok=0
+}
+[ "$vu_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
 echo ""
 [ "$FAIL" -eq 0 ] && { echo "STATIC CHECKS: PASS"; exit 0; } || { echo "STATIC CHECKS: FAIL"; exit 1; }

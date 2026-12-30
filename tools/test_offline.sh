@@ -1726,6 +1726,13 @@ else
   ko "component/options tests failed"
 fi
 
+echo "== version comparison helpers (include/version-utils.sh) =="
+if bash "$ROOT/tools/test_version_utils.sh"; then
+  ok "version-utils tests passed"
+else
+  ko "version-utils tests failed"
+fi
+
 echo ""
 echo "Offline tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && { echo "ALL PASS"; exit 0; } || { echo "FAILURES"; exit 1; }

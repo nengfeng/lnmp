@@ -1435,7 +1435,7 @@ VeryNginx 的 lua 钩子在 server 级别，与 PHP 版本无关。多 PHP 版�
 `include/verynginx.sh` / `include/verynginx_tool.py`，**每道都要绿**：
 
 ```bash
-bash tools/lint/static_checks.sh      # 32 项静态护栏
+bash tools/lint/static_checks.sh      # 33 项静态护栏
 bash tools/test_offline.sh            # 离线逻辑测试
 bash tools/lint/os_gate_checks.sh     # 21 用例发行版门禁
 shellcheck -S warning $(find . -name '*.sh' -not -path './src/*' -not -path './VeryNginx/*')
