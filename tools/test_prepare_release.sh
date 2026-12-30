@@ -7,9 +7,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-PASS=0; FAIL=0
-ok(){ echo "  [PASS] $1"; PASS=$((PASS+1)); }
-ko(){ echo "  [FAIL] $1"; FAIL=$((FAIL+1)); }
+# shellcheck source=test_lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/test_lib.sh"
 
 make_fixture() {
   local dir=$1
@@ -136,6 +135,4 @@ else
   ko "prepare_release did not preserve CRLF line endings"
 fi
 
-echo ""
-echo "Release metadata tests: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] || exit 1
+test_summary "Release metadata tests" || exit 1

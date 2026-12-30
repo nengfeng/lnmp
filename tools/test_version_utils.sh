@@ -3,9 +3,8 @@
 # Offline unit tests for include/version-utils.sh (called by tools/test_offline.sh).
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PASS=0; FAIL=0
-ok(){ echo "  [PASS] $1"; PASS=$((PASS+1)); }
-ko(){ echo "  [FAIL] $1"; FAIL=$((FAIL+1)); }
+# shellcheck source=test_lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/test_lib.sh"
 
 # shellcheck source=/dev/null
 . "$ROOT/include/version-utils.sh"
@@ -52,6 +51,4 @@ grep -q '^\. ./include/version-utils.sh' "$ROOT/update_versions.sh" \
   && ok "update_versions.sh sources the shared version helpers" \
   || ko "update_versions.sh no longer sources include/version-utils.sh"
 
-echo ""
-echo "Version-utils tests: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] || exit 1
+test_summary "Version-utils tests" || exit 1

@@ -14,6 +14,8 @@ fixes, they are grouped by area rather than listed one by one.
 
 ### 修复
 
+- **测试脚手架抽公共库**：新增 `tools/test_lib.sh` 统一 `ok`/`ko`/`test_summary` 断言与汇总输出，新增的离线测试套件（`test_prepare_release.sh`、`test_update_checksums.sh`、`test_options.sh`、`test_upgrade_script.sh`、`test_cacert_update.sh`、`test_version_utils.sh`）改为引用公共库，后续新增套件无需复制断言样板。
+
 - **`update_versions.sh` 简单抓取项表格化**：将 OpenResty、MySQL 9.7/26.10/8.4/8.0、curl、freetype、libmemcached、nghttp2、libzip、phpMyAdmin、Pure-FTPd 的重复 `check_latest` 调用收敛为 `SIMPLE_VERSION_CHECKS` 声明表（label|version_var|url|regex）+ 统一循环，新增同类组件只需加一行；动态 URL/自定义解析（OpenSSL、Node.js、JSON API、Lua 组等）保留原逻辑。
 
 - **`update_versions.sh` 版本比较逻辑抽出为共享模块并补测试**：新增 `include/version-utils.sh`（`version_lt`/`classify_update`/`ver_lt_rc`），`update_versions.sh` 改为 source 该模块；新增 `tools/test_version_utils.sh` 覆盖补丁/大版本/回滚/降级与 rc 排序边界，并纳入 `tools/test_offline.sh` 与静态护栏第 32 项（[HARD]）。

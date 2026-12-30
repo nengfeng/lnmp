@@ -133,6 +133,7 @@ include/upgrade_*.sh                     one upgrade chain per component
 tools/lint/static_checks.sh              project-specific anti-regression rules
 tools/lint/os_gate_checks.sh             supported-release policy gate
 tools/test_offline.sh                    offline logic tests (main entry point)
+tools/test_lib.sh                        shared test assertion/summary helpers
 tools/test_web_build.sh                  web-build helper unit tests
 tools/test_verynginx.sh                  VeryNginx helper unit tests
 tools/test_vhost.sh                      vhost template/cert helper unit tests

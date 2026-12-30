@@ -7,9 +7,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-PASS=0; FAIL=0
-ok(){ echo "  [PASS] $1"; PASS=$((PASS+1)); }
-ko(){ echo "  [FAIL] $1"; FAIL=$((FAIL+1)); }
+# shellcheck source=test_lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/test_lib.sh"
 
 echo "== component catalog helpers =="
 # shellcheck source=/dev/null
@@ -85,6 +84,4 @@ expect_invalid "bad VERIFY_CHECKSUM" "VERIFY_CHECKSUM=maybe"
 expect_invalid "malformed script_md5" "script_md5=nothex"
 expect_invalid "malformed script_sha256" "script_sha256=abc"
 
-echo ""
-echo "Options/component tests: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] || exit 1
+test_summary "Options/component tests" || exit 1

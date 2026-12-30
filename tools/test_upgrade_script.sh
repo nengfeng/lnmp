@@ -7,9 +7,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-PASS=0; FAIL=0
-ok(){ echo "  [PASS] $1"; PASS=$((PASS+1)); }
-ko(){ echo "  [FAIL] $1"; FAIL=$((FAIL+1)); }
+# shellcheck source=test_lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/test_lib.sh"
 
 FAKE_BIN="$work/bin"
 mkdir -p "$FAKE_BIN"
@@ -211,6 +210,4 @@ else
   ko "md5-only upgrade failed: $(tail -5 "$work/last.out" | tr '\n' ' ')"
 fi
 
-echo ""
-echo "Self-upgrade tests: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] || exit 1
+test_summary "Self-upgrade tests" || exit 1
