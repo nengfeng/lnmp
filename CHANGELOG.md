@@ -14,7 +14,9 @@ fixes, they are grouped by area rather than listed one by one.
 
 ### 修复
 
-- **`update_checksums.sh` 抓取失败不再静默覆盖 pin**：任一组件取不到校验和时设置失败标记，`--check` 与写入模式均返回非零；写入模式在失败时保留现有 `component_checksums.txt` 不变（此前会删掉失败组件的旧 pin 并返回 0，与 `version-drift.yml` 的 Fatal 约定不符）。新增 `tools/test_update_checksums.sh` 离线测试（成功刷新、失败不覆盖）。
+- **`update_checksums.sh` 抓取失败不再静默覆盖 pin**：任一组件取不到校验和时设置失败标记，`--check` 与写入模式均返回非零；写入模式在失败时保留现有 `component_checksums.txt` 不变（此前会删掉失败组件的旧 pin 并返回 0，与 `version-drift.yml` 的 Fatal 约定不符）。新增 `tools/test_update_checksums.sh` 离线测试（成功刷新、失败不覆盖）。静态护栏与测试同步纳入 `tools/test_offline.sh`。
+
+- **rebuild 模式阻止遗留 `[Unreleased]` 条目**：`tools/prepare_release.sh` 新增 `--check-rebuild`，`release.yml` 的 rebuild 步骤改用它；若待重建版本发布后又有 `[Unreleased]` 修复未折叠进该版本节，流程会直接失败并提示先合并或发新版本，避免重打包的 release 漏掉变更说明。补充对应离线用例。
 
 - **README 移除未实现的 `update_versions.sh --json` 示例**：脚本实际参数为 `--apply` / `--checksums`，文档改为真实可用的组合命令。
 

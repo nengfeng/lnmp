@@ -50,6 +50,13 @@ else
   ko "prepare_release --check rejected a consistent tree"
 fi
 
+# 1b. Rebuild refuses a tree with pending [Unreleased] entries.
+if LNMP_RELEASE_ROOT="$fx" bash "$ROOT/tools/prepare_release.sh" --check-rebuild >/dev/null 2>&1; then
+  ko "prepare_release --check-rebuild accepted pending [Unreleased] entries"
+else
+  ok "prepare_release --check-rebuild rejects pending [Unreleased] entries"
+fi
+
 # 2. Version drift is rejected.
 fx="$work/version-drift"
 make_fixture "$fx"
@@ -99,8 +106,9 @@ else
   ko "prepare_release did not promote [Unreleased]/links correctly"
 fi
 
-# 6. The prepared tree passes --check and the old section stays intact.
+# 6. The prepared tree passes --check/--check-rebuild and the old section stays intact.
 if LNMP_RELEASE_ROOT="$fx" bash "$ROOT/tools/prepare_release.sh" --check >/dev/null 2>&1 \
+  && LNMP_RELEASE_ROOT="$fx" bash "$ROOT/tools/prepare_release.sh" --check-rebuild >/dev/null 2>&1 \
   && sed 's/\r$//' "$fx/CHANGELOG.md" | grep -qx '## \[1.8.0\] - 2026-12-29' \
   && sed 's/\r$//' "$fx/CHANGELOG.md" | grep -qxF \
        '[1.8.0]: https://github.com/nengfeng/lnmp/compare/v1.7.12...v1.8.0'; then

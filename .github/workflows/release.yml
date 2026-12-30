@@ -93,10 +93,12 @@ jobs:
           git diff -- install.sh CHANGELOG.md
 
       # Rebuild mode republishes an existing tag, so install.sh and CHANGELOG
-      # must already agree on the version before the tag moves.
+      # must already agree on the version before the tag moves, and any fixes
+      # landed since the first cut must be folded into the version section
+      # instead of being silently left under [Unreleased].
       - name: Verify release metadata (rebuild)
         if: ${{ inputs.rebuild == true }}
-        run: bash tools/prepare_release.sh --check
+        run: bash tools/prepare_release.sh --check-rebuild
 
       - name: Commit, tag, package, record checksums
         env:

@@ -12,6 +12,8 @@
 # Usage:
 #   tools/prepare_release.sh <version> [YYYY-MM-DD]   promote [Unreleased]
 #   tools/prepare_release.sh --check                  verify the tree
+#   tools/prepare_release.sh --check-rebuild          verify the tree and that
+#                                                     [Unreleased] is empty
 #
 # LNMP_RELEASE_ROOT overrides the repository root (used by offline tests).
 
@@ -136,9 +138,28 @@ prepare_release() {
   echo "Released ${ver} (${date}): CHANGELOG.md and install.sh are consistent."
 }
 
+check_rebuild_ready() {
+  local ver
+  check_consistency
+  ver=$(install_version)
+  if sed 's/\r$//' "$CHANGELOG" | awk '
+    /^## \[Unreleased\]$/ { in_unrel = 1; next }
+    /^## \[/ { in_unrel = 0 }
+    in_unrel && NF { found = 1 }
+    END { exit(found ? 0 : 1) }
+  '; then
+    die "CHANGELOG.md [Unreleased] has pending entries; fold them into [${ver}] before rebuild, or release a new version"
+  fi
+  echo "Release rebuild metadata check: PASS"
+}
+
 if [ "${1:-}" = "--check" ]; then
   check_consistency
   echo "Release metadata check: PASS"
+  exit 0
+fi
+if [ "${1:-}" = "--check-rebuild" ]; then
+  check_rebuild_ready
   exit 0
 fi
 if [ "$#" -ge 1 ] && [ "$#" -le 2 ]; then
@@ -147,4 +168,5 @@ if [ "$#" -ge 1 ] && [ "$#" -le 2 ]; then
 fi
 echo "Usage: $0 <version> [YYYY-MM-DD]" >&2
 echo "       $0 --check" >&2
+echo "       $0 --check-rebuild" >&2
 exit 2
