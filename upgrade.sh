@@ -83,18 +83,19 @@ validate_version() {
 
 # Show current versions of installed components
 show_versions() {
+  local comp label ver
   echo "${CCYAN}Current Versions:${CEND}"
-  [ -e "${nginx_install_dir}/sbin/nginx" ] && echo "  Nginx: $(${nginx_install_dir}/sbin/nginx -v 2>&1 | awk -F/ '{print $2}')"
-  [ -e "${tengine_install_dir}/sbin/nginx" ] && echo "  Tengine: $(${tengine_install_dir}/sbin/nginx -v 2>&1 | awk -F/ '{print $2}')"
-  [ -e "${openresty_install_dir}/nginx/sbin/nginx" ] && echo "  OpenResty: $(${openresty_install_dir}/nginx/sbin/nginx -v 2>&1 | awk -F/ '{print $2}')"
-  [ -e "${php_install_dir}/bin/php" ] && echo "  PHP: $(${php_install_dir}/bin/php -v 2>/dev/null | head -1 | awk '{print $2}')"
-  if [ -e "${mysql_install_dir}/bin/mysql" ]; then
-    echo "  MySQL: $(${mysql_install_dir}/bin/mysql -V 2>/dev/null | awk '{print $3}')"
-  elif [ -e "${mariadb_install_dir}/bin/mysql" ]; then
-    echo "  MariaDB: $(${mariadb_install_dir}/bin/mysql -V 2>/dev/null | awk '{print $3}')"
-  fi
-  [ -e "${redis_install_dir}/bin/redis-server" ] && echo "  Redis: $(${redis_install_dir}/bin/redis-server --version 2>/dev/null | awk -F= '{print $2}' | awk '{print $1}')"
-  [ -e "${memcached_install_dir}/bin/memcached" ] && echo "  Memcached: $(${memcached_install_dir}/bin/memcached -V 2>&1 | awk '{print $2}')"
+  for comp in nginx tengine openresty php mysql mariadb redis memcached; do
+    component_installed "${comp}" || continue
+    # MySQL and MariaDB are mutually exclusive in practice; keep the first one
+    # shown just like the historical if/elif block.
+    if [[ "${comp}" == "mariadb" ]] && component_installed mysql; then
+      continue
+    fi
+    label=$(component_label "${comp}")
+    ver=$(component_version "${comp}" 2>/dev/null || true)
+    [ -n "${ver}" ] && echo "  ${label}: ${ver}"
+  done
   echo
 }
 

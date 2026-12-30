@@ -43,6 +43,23 @@ done
   && ok "catalog covers the expected component set" \
   || ko "catalog is missing components (${#COMPONENT_ORDER[@]})"
 
+# Version probes via the catalog (one implementation for health_check/upgrade).
+mkdir -p "$work/ver-php/bin" "$work/ver-mysql/bin" "$work/ver-redis/bin" "$work/ver-nginx/sbin"
+printf '#!/bin/sh\necho "PHP 8.5.14 (cli)"\n' > "$work/ver-php/bin/php"
+printf '#!/bin/sh\necho "mysql  Ver 9.7.4 for Linux"\n' > "$work/ver-mysql/bin/mysql"
+printf '#!/bin/sh\necho "Redis server v=8.12.2 sha=0000"\n' > "$work/ver-redis/bin/redis-server"
+printf '#!/bin/sh\necho "nginx version: nginx/1.30.9" >&2\n' > "$work/ver-nginx/sbin/nginx"
+chmod +x "$work/ver-php/bin/php" "$work/ver-mysql/bin/mysql" \
+  "$work/ver-redis/bin/redis-server" "$work/ver-nginx/sbin/nginx"
+php_install_dir="$work/ver-php"; mysql_install_dir="$work/ver-mysql"
+redis_install_dir="$work/ver-redis"; nginx_install_dir="$work/ver-nginx"
+[ "$(component_version php)" = "8.5.14" ] \
+  && [ "$(component_version mysql)" = "9.7.4" ] \
+  && [ "$(component_version redis)" = "8.12.2" ] \
+  && [ "$(component_version nginx)" = "1.30.9" ] \
+  && ok "component_version parses php/mysql/redis/nginx versions" \
+  || ko "component_version returned [$(component_version php)][$(component_version mysql)][$(component_version redis)][$(component_version nginx)]"
+
 echo "== options.conf validation =="
 # shellcheck source=/dev/null
 . "$ROOT/options.conf"

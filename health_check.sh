@@ -55,7 +55,7 @@ check_fail() {
 # 1. Service Status
 # ============================================
 check_services() {
-  local web_checked=0 comp label svc dir ver
+  local web_checked=0 comp label svc ver
   check_header "Service Status"
 
   # Web server: Nginx/Tengine/OpenResty (first installed wins).
@@ -83,8 +83,7 @@ check_services() {
       check_fail "PHP-FPM: not running"
       [[ "${fix_mode}" == "--fix" ]] && { svc_start "${svc}"; echo "    → attempted start"; }
     fi
-    dir=$(component_dir php)
-    php_ver=$("${dir}/bin/php" -v 2>/dev/null | head -1 | awk '{print $2}')
+    php_ver=$(component_version php 2>/dev/null || true)
     [ -n "${php_ver}" ] && check_pass "PHP version: ${php_ver}"
   else
     check_warn "PHP: not installed"
@@ -103,8 +102,7 @@ check_services() {
       check_fail "${label}: not running"
       [[ "${fix_mode}" == "--fix" ]] && { svc_start "${svc}"; echo "    → attempted start"; }
     fi
-    dir=$(component_dir "${comp}")
-    ver=$("${dir}/bin/mysql" -V 2>/dev/null | awk '{print $3}')
+    ver=$(component_version "${comp}" 2>/dev/null || true)
     [ -n "${ver}" ] && check_pass "${label} version: ${ver}"
     break
   done

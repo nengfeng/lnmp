@@ -1104,8 +1104,14 @@ grep -q 'validate_options' install.sh && grep -q 'validate_options' upgrade.sh |
 }
 grep -q 'include/components.sh' health_check.sh \
   && grep -q 'component_installed' health_check.sh \
-  && grep -q 'component_service' health_check.sh || {
-  echo "  health_check.sh no longer resolves services through include/components.sh"
+  && grep -q 'component_service' health_check.sh \
+  && grep -q 'component_version' health_check.sh || {
+  echo "  health_check.sh no longer resolves services/versions through include/components.sh"
+  cc_ok=0
+}
+grep -q 'include/components.sh' upgrade.sh \
+  && grep -q 'component_version' upgrade.sh || {
+  echo "  upgrade.sh no longer shows versions through include/components.sh"
   cc_ok=0
 }
 [ -f tools/test_options.sh ] && grep -q 'tools/test_options.sh' tools/test_offline.sh || {

@@ -16,7 +16,7 @@ COMPONENT_SPECS=(
   "nginx|nginx_install_dir|sbin/nginx|nginx|Nginx|web"
   "tengine|tengine_install_dir|sbin/nginx|nginx|Tengine|web"
   "openresty|openresty_install_dir|nginx/sbin/nginx|nginx|OpenResty|web"
-  "php|php_install_dir|sbin/php-fpm|php-fpm|PHP-FPM|php"
+  "php|php_install_dir|sbin/php-fpm|php-fpm|PHP|php"
   "mysql|mysql_install_dir|bin/mysqld|mysqld|MySQL|mysql"
   "mariadb|mariadb_install_dir|bin/mysqld|mysqld|MariaDB|mysql"
   "postgresql|pgsql_install_dir|bin/pg_ctl|postgresql|PostgreSQL|generic"
@@ -74,4 +74,36 @@ component_installed() {
   local bin
   bin=$(component_bin_path "$1") || return 1
   [ -e "${bin}" ]
+}
+
+# Print the installed component version (empty output + rc 1 when unknown or
+# the binary probe fails). One implementation for health_check/upgrade.
+component_version() {
+  local name=$1 dir ver=""
+  dir=$(component_dir "${name}") || return 1
+  case "${name}" in
+    nginx|tengine|openresty)
+      ver=$("${dir}/${COMPONENT_BIN[${name}]}" -v 2>&1 | awk -F/ '{print $2}')
+      ;;
+    php)
+      ver=$("${dir}/bin/php" -v 2>/dev/null | head -n 1 | awk '{print $2}')
+      ;;
+    mysql|mariadb)
+      ver=$("${dir}/bin/mysql" -V 2>/dev/null | awk '{print $3}')
+      ;;
+    postgresql)
+      ver=$("${dir}/bin/psql" --version 2>/dev/null | awk '{print $NF}')
+      ;;
+    redis)
+      ver=$("${dir}/bin/redis-server" --version 2>/dev/null | awk -F= '{print $2}' | awk '{print $1}')
+      ;;
+    memcached)
+      ver=$("${dir}/bin/memcached" -V 2>&1 | awk '{print $2}')
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+  [ -n "${ver}" ] || return 1
+  printf '%s' "${ver}"
 }

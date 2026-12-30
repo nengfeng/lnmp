@@ -14,6 +14,8 @@ fixes, they are grouped by area rather than listed one by one.
 
 ### 修复
 
+- **组件目录扩展版本探测并接入 `upgrade.sh`/`health_check.sh`**：`include/components.sh` 新增 `component_version`（统一 nginx/tengine/openresty、PHP、MySQL/MariaDB、PostgreSQL、Redis、Memcached 的版本命令解析）；`upgrade.sh` 的 `show_versions` 与 `health_check.sh` 的版本检查改为通过组件目录获取，不再各自硬编码命令；`tools/test_options.sh` 新增版本解析断言并更新静态护栏第 31 项接线检查。
+
 - **测试脚手架抽公共库**：新增 `tools/test_lib.sh` 统一 `ok`/`ko`/`test_summary` 断言与汇总输出，新增的离线测试套件（`test_prepare_release.sh`、`test_update_checksums.sh`、`test_options.sh`、`test_upgrade_script.sh`、`test_cacert_update.sh`、`test_version_utils.sh`）改为引用公共库，后续新增套件无需复制断言样板。
 
 - **`update_versions.sh` 简单抓取项表格化**：将 OpenResty、MySQL 9.7/26.10/8.4/8.0、curl、freetype、libmemcached、nghttp2、libzip、phpMyAdmin、Pure-FTPd 的重复 `check_latest` 调用收敛为 `SIMPLE_VERSION_CHECKS` 声明表（label|version_var|url|regex）+ 统一循环，新增同类组件只需加一行；动态 URL/自定义解析（OpenSSL、Node.js、JSON API、Lua 组等）保留原逻辑。
