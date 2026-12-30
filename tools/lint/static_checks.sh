@@ -417,6 +417,10 @@ echo "== 16. DB install/upgrade callbacks are explicit [HARD] =="
 # through Bash dynamic scoping. The callbacks are now explicit parameters, and
 # Upgrade_DB uses one apply function for both engines.
 db_ok=1
+[ -f include/mysql-config.sh ] && grep -q 'mysql-config.sh' include/db-common.sh || {
+  echo "  MySQL config/tuning module is missing or not sourced by include/db-common.sh"
+  db_ok=0
+}
 if grep -q 'reset_master:-\${root_cmd:-}' include/db-common.sh; then
   echo "  include/db-common.sh still reads reset_master/root_cmd through dynamic scoping"
   db_ok=0
