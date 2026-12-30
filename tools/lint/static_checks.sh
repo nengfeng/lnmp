@@ -1138,6 +1138,14 @@ grep -q 'include/components.sh' upgrade.sh \
   echo "  tests do not cover the component catalog/options validator"
   cc_ok=0
 }
+if grep -q 'password must not contain' include/options-validate.sh; then
+  echo "  validate_options rejects legacy password characters again (would block upgrade.sh/self-upgrade)"
+  cc_ok=0
+fi
+grep -q 'legacy passwords containing' tools/test_options.sh || {
+  echo "  tests no longer cover legacy password acceptance"
+  cc_ok=0
+}
 [ "$cc_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
 echo "== 32. update_versions pure helpers stay shared and tested [HARD] =="

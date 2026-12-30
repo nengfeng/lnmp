@@ -14,6 +14,8 @@ fixes, they are grouped by area rather than listed one by one.
 
 ### 修复
 
+- **修复旧密码字符导致 `upgrade.sh` 启动即退出**：`validate_options` 不再拒绝 `options.conf` 中已有的 `dbrootpwd`/`dbpostgrespwd` 含 `+`、`|`、`&` 的配置（该限制仅适用于安装/改密时输入的新密码），避免历史/手工配置在进入升级菜单或执行 `--script` 自升级前被拦截，也与 `upgrade_script.sh` 保留此类值的合并逻辑一致。新增回归断言与静态护栏第 31 项检查。
+
 - **拆分 MySQL/MariaDB 配置模板模块**：将 `include/db-common.sh` 的 my.cnf 配置/调优模板函数（`config_my_cnf_scenario`、`config_my_cnf_memory`、`generate_my_cnf` 及别名）拆到 `include/mysql-config.sh` 并由 `include/db-common.sh` source（主文件约 1184 → 727 行）；静态护栏第 16 项补充模块接线检查。
 
 - **拆分 vhost 共享 helper 模块**：将 `vhost.sh` 中的 `web_engine_supports_ssl_conf_command`、`nginx_supports_http2_on`、`cleanup_vhost_artifacts`、`_ssl_install_cert`、`_vhost_common_locations`、`_vhost_replace_marker_block`、`_vhost_apply_https_redirect`、`_vhost_test_and_reload`、`_vhost_print_summary` 抽到 `include/vhost-common.sh` 并由 `vhost.sh` source（主文件约 1170 行降至约 1000 行）；`tools/test_vhost.sh` 改为直接 source 新模块，静态护栏第 24 项同步更新。

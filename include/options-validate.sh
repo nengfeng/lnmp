@@ -102,15 +102,13 @@ validate_options() {
     rc=1
   fi
 
-  for var in dbrootpwd dbpostgrespwd; do
-    value=${!var:-}
-    case "${value}" in
-      *'+'*|*'|'*|*'&'*)
-        echo "  ${var}: password must not contain '+', '|' or '&'" >&2
-        rc=1
-        ;;
-    esac
-  done
+  # Passwords are intentionally NOT character-restricted here: options.conf
+  # may come from an older release, a manual edit, or a migrated host whose
+  # existing root password contains characters new installs reject. The CLI/
+  # input_password restriction applies only when choosing a NEW password;
+  # rejecting legacy values here would block upgrade.sh (and --script self-
+  # upgrade) before it could even start. upgrade_script.sh's options merge is
+  # explicitly designed to preserve such values (e.g. dbrootpwd='p&ss|word').
 
   _validate_comma_tokens "backup_destination" "${backup_destination:-}" \
     "local,remote,oss,cos,upyun,qiniu,s3,gdrive,dropbox" || rc=1

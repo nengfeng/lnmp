@@ -92,7 +92,20 @@ expect_invalid "bad server scenario" "server_scenario=weird"
 expect_invalid "non-positive expired_days" "expired_days=0"
 expect_invalid "non-numeric web_archive_max_mb" "web_archive_max_mb=big"
 expect_invalid "empty run_user" "run_user="
-expect_invalid "password with forbidden char" "dbrootpwd='bad+pw'"
+# Legacy/hand-written passwords must not block upgrade.sh/self-upgrade.
+if (
+  # shellcheck source=/dev/null
+  . "$ROOT/options.conf"
+  # shellcheck source=/dev/null
+  . "$ROOT/include/options-validate.sh"
+  dbrootpwd='p&ss|word'
+  dbpostgrespwd='a+b|c&d'
+  validate_options >"$work/legacy.out" 2>&1
+); then
+  ok "validate_options accepts legacy passwords containing + | &"
+else
+  ko "validate_options rejected a legacy password: $(tr '\n' ' ' < "$work/legacy.out")"
+fi
 expect_invalid "unknown backup destination" "backup_destination=local,bogus"
 expect_invalid "unknown backup content" "backup_content=db,files"
 expect_invalid "bad MIRROR_MODE" "MIRROR_MODE=fast"
