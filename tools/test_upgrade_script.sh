@@ -96,8 +96,9 @@ run_upgrade() {
     export PATH="$FAKE_BIN:$PATH"
     export FAKE_CALL_LOG="$log"
     current_dir="$site"
-    script_md5="${TEST_SCRIPT_MD5:-}"
-    script_sha256="${TEST_SCRIPT_SHA256:-}"
+    # upgrade.sh sources options.conf before calling Upgrade_Script
+    # shellcheck disable=SC1091
+    . "$site/options.conf"
     GITHUB_ACCELERATOR_URL=""
     CSUCCESS=""; CWARNING=""; CFAILURE=""; CEND=""
     php_install_dir="$site/no-php"
@@ -159,7 +160,7 @@ site="$work/site-latest"; make_site "$site" ""
 sed -i "s/^script_sha256=.*/script_sha256=${rel_sha}/" "$site/options.conf"
 log="$work/latest.log"; : > "$log"
 if (
-  export TEST_SCRIPT_SHA256="$rel_sha" FAKE_CALL_LOG="$log" FAKE_SHA_FILE="$sha_manifest" \
+  export FAKE_CALL_LOG="$log" FAKE_SHA_FILE="$sha_manifest" \
     FAKE_MD5_FILE="$md5_manifest" FAKE_TARBALL_FILE="$release_tgz"
   run_upgrade "$site" "$log"
 ); then

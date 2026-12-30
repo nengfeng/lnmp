@@ -104,6 +104,7 @@ prepare_release() {
   new_ver="${REPO_URL}/compare/v${current}...v${ver}"
 
   tmp=$(mktemp "${CHANGELOG}.XXXXXX") || die "mktemp failed"
+  chmod --reference="${CHANGELOG}" "${tmp}" || die "failed to preserve CHANGELOG.md permissions"
   trap 'rm -f "${tmp}"' EXIT
   awk -v ver="$ver" -v date="$date" -v old_link="$old_link" \
       -v new_un="$new_un" -v new_ver="$new_ver" '

@@ -38,6 +38,7 @@ EOF
 [Unreleased]: https://github.com/nengfeng/lnmp/compare/v1.8.0...HEAD
 [1.8.0]: https://github.com/nengfeng/lnmp/compare/v1.7.12...v1.8.0
 EOF
+  chmod 644 "$dir/CHANGELOG.md"
 }
 
 # 1. A consistent fixture passes --check.
@@ -91,8 +92,9 @@ if LNMP_RELEASE_ROOT="$fx" bash "$ROOT/tools/prepare_release.sh" 1.9.0 2027-01-0
   && sed 's/\r$//' "$fx/CHANGELOG.md" | grep -qxF \
        '[Unreleased]: https://github.com/nengfeng/lnmp/compare/v1.9.0...HEAD' \
   && sed 's/\r$//' "$fx/CHANGELOG.md" | grep -qxF \
-       '[1.9.0]: https://github.com/nengfeng/lnmp/compare/v1.8.0...v1.9.0'; then
-  ok "prepare_release promotes [Unreleased] into [1.9.0] with compare links"
+       '[1.9.0]: https://github.com/nengfeng/lnmp/compare/v1.8.0...v1.9.0' \
+  && [ "$(stat -c '%a' "$fx/CHANGELOG.md")" = "644" ]; then
+  ok "prepare_release promotes [Unreleased] into [1.9.0] with compare links and preserves file mode"
 else
   ko "prepare_release did not promote [Unreleased]/links correctly"
 fi
