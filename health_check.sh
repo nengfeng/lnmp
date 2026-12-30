@@ -11,6 +11,7 @@ pushd ${current_dir} > /dev/null
 . ./options.conf
 . ./include/color.sh
 . ./include/common.sh
+. ./include/components.sh
 . ./include/check_dir.sh
 . ./include/verynginx.sh
 
@@ -54,107 +55,76 @@ check_fail() {
 # 1. Service Status
 # ============================================
 check_services() {
+  local web_checked=0 comp label svc dir ver
   check_header "Service Status"
 
-  # Nginx/Tengine/OpenResty
-  if [ -e "${nginx_install_dir}/sbin/nginx" ]; then
-    if svc_is_active nginx; then
-      check_pass "Nginx: running"
+  # Web server: Nginx/Tengine/OpenResty (first installed wins).
+  for comp in nginx tengine openresty; do
+    component_installed "${comp}" || continue
+    web_checked=1
+    label=$(component_label "${comp}")
+    svc=$(component_service "${comp}")
+    if svc_is_active "${svc}"; then
+      check_pass "${label}: running"
     else
-      check_fail "Nginx: not running"
-      [[ "${fix_mode}" == "--fix" ]] && { svc_start nginx; echo "    → attempted start"; }
+      check_fail "${label}: not running"
+      [[ "${fix_mode}" == "--fix" ]] && { svc_start "${svc}"; echo "    → attempted start"; }
     fi
-  elif [ -e "${tengine_install_dir}/sbin/nginx" ]; then
-    if svc_is_active nginx; then
-      check_pass "Tengine: running"
-    else
-      check_fail "Tengine: not running"
-      [[ "${fix_mode}" == "--fix" ]] && { svc_start nginx; echo "    → attempted start"; }
-    fi
-  elif [ -e "${openresty_install_dir}/nginx/sbin/nginx" ]; then
-    if svc_is_active nginx; then
-      check_pass "OpenResty: running"
-    else
-      check_fail "OpenResty: not running"
-      [[ "${fix_mode}" == "--fix" ]] && { svc_start nginx; echo "    → attempted start"; }
-    fi
-  else
-    check_warn "Web server: not installed"
-  fi
+    break
+  done
+  [ "${web_checked}" -eq 0 ] && check_warn "Web server: not installed"
 
   # PHP-FPM
-  if [ -e "${php_install_dir}/sbin/php-fpm" ]; then
-    if svc_is_active php-fpm; then
+  if component_installed php; then
+    svc=$(component_service php)
+    if svc_is_active "${svc}"; then
       check_pass "PHP-FPM: running"
     else
       check_fail "PHP-FPM: not running"
-      [[ "${fix_mode}" == "--fix" ]] && { svc_start php-fpm; echo "    → attempted start"; }
+      [[ "${fix_mode}" == "--fix" ]] && { svc_start "${svc}"; echo "    → attempted start"; }
     fi
-    # Check PHP version
-    php_ver=$(${php_install_dir}/bin/php -v 2>/dev/null | head -1 | awk '{print $2}')
+    dir=$(component_dir php)
+    php_ver=$("${dir}/bin/php" -v 2>/dev/null | head -1 | awk '{print $2}')
     [ -n "${php_ver}" ] && check_pass "PHP version: ${php_ver}"
   else
     check_warn "PHP: not installed"
   fi
 
-  # MySQL/MariaDB
-  if [ -e "${mysql_install_dir}/bin/mysqld" ]; then
-    if svc_is_active mysqld; then
-      check_pass "MySQL: running"
+  # MySQL/MariaDB (first installed wins).
+  web_checked=0
+  for comp in mysql mariadb; do
+    component_installed "${comp}" || continue
+    web_checked=1
+    label=$(component_label "${comp}")
+    svc=$(component_service "${comp}")
+    if svc_is_active "${svc}"; then
+      check_pass "${label}: running"
     else
-      check_fail "MySQL: not running"
-      [[ "${fix_mode}" == "--fix" ]] && { svc_start mysqld; echo "    → attempted start"; }
+      check_fail "${label}: not running"
+      [[ "${fix_mode}" == "--fix" ]] && { svc_start "${svc}"; echo "    → attempted start"; }
     fi
-    mysql_ver=$(${mysql_install_dir}/bin/mysql -V 2>/dev/null | awk '{print $3}')
-    [ -n "${mysql_ver}" ] && check_pass "MySQL version: ${mysql_ver}"
-  elif [ -e "${mariadb_install_dir}/bin/mysqld" ]; then
-    if svc_is_active mysqld; then
-      check_pass "MariaDB: running"
-    else
-      check_fail "MariaDB: not running"
-      [[ "${fix_mode}" == "--fix" ]] && { svc_start mysqld; echo "    → attempted start"; }
-    fi
-    mariadb_ver=$(${mariadb_install_dir}/bin/mysql -V 2>/dev/null | awk '{print $3}')
-    [ -n "${mariadb_ver}" ] && check_pass "MariaDB version: ${mariadb_ver}"
-  else
-    check_warn "MySQL/MariaDB: not installed"
-  fi
+    dir=$(component_dir "${comp}")
+    ver=$("${dir}/bin/mysql" -V 2>/dev/null | awk '{print $3}')
+    [ -n "${ver}" ] && check_pass "${label} version: ${ver}"
+    break
+  done
+  [ "${web_checked}" -eq 0 ] && check_warn "MySQL/MariaDB: not installed"
 
-  # PostgreSQL
-  if [ -e "${pgsql_install_dir}/bin/pg_ctl" ]; then
-    if pgrep -x postgres > /dev/null 2>&1; then
-      check_pass "PostgreSQL: running"
+  # PostgreSQL / Redis / Memcached
+  for comp in postgresql redis memcached; do
+    label=$(component_label "${comp}")
+    if component_installed "${comp}"; then
+      svc=$(component_service "${comp}")
+      if svc_is_active "${svc}"; then
+        check_pass "${label}: running"
+      else
+        check_fail "${label}: not running"
+        [[ "${fix_mode}" == "--fix" ]] && { svc_start "${svc}"; echo "    → attempted start"; }
+      fi
     else
-      check_fail "PostgreSQL: not running"
-      [[ "${fix_mode}" == "--fix" ]] && { svc_start postgresql; echo "    → attempted start"; }
+      check_warn "${label}: not installed"
     fi
-  else
-    check_warn "PostgreSQL: not installed"
-  fi
-
-  # Redis
-  if [ -e "${redis_install_dir}/bin/redis-server" ]; then
-    if pgrep -x redis-server > /dev/null 2>&1; then
-      check_pass "Redis: running"
-    else
-      check_fail "Redis: not running"
-      [[ "${fix_mode}" == "--fix" ]] && { svc_start redis-server; echo "    → attempted start"; }
-    fi
-  else
-    check_warn "Redis: not installed"
-  fi
-
-  # Memcached
-  if [ -e "${memcached_install_dir}/bin/memcached" ]; then
-    if pgrep -x memcached > /dev/null 2>&1; then
-      check_pass "Memcached: running"
-    else
-      check_fail "Memcached: not running"
-      [[ "${fix_mode}" == "--fix" ]] && { svc_start memcached; echo "    → attempted start"; }
-    fi
-  else
-    check_warn "Memcached: not installed"
-  fi
+  done
 }
 
 # ============================================

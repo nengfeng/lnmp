@@ -241,6 +241,8 @@ run_services_case() {
   [ -n "$redis_dir" ] || redis_dir=$no_svc
   [ -n "$memcached_dir" ] || memcached_dir=$no_svc
   (
+    # shellcheck source=/dev/null
+    . "$ROOT/include/components.sh"
     nginx_install_dir=$nginx_dir
     tengine_install_dir=$tengine_dir
     openresty_install_dir=$openresty_dir

@@ -14,6 +14,8 @@ fixes, they are grouped by area rather than listed one by one.
 
 ### 修复
 
+- **组件元数据目录与 `options.conf` 前置校验**：新增 `include/components.sh` 声明式组件目录（目录变量/二进制/服务/标签/类型及解析 helper），`health_check.sh` 的服务检查改为遍历目录，不再重复硬编码 web/PHP/MySQL/PostgreSQL/Redis/Memcached 分支；新增 `include/options-validate.sh` 的 `validate_options()` 并在 `install.sh`、`upgrade.sh` 启动早期调用，统一校验安装/数据目录（绝对路径、无 `..`/非法字符）、运行用户/时区、分配器/场景、过期天数/备份阈值、密码禁用字符、备份目标/内容枚举、镜像/校验开关及 `script_md5`/`script_sha256` 格式。新增 `tools/test_options.sh` 23 项离线断言与静态护栏第 31 项（[HARD]）。
+
 - **`update_checksums.sh` 抓取失败不再静默覆盖 pin**：任一组件取不到校验和时设置失败标记，`--check` 与写入模式均返回非零；写入模式在失败时保留现有 `component_checksums.txt` 不变（此前会删掉失败组件的旧 pin 并返回 0，与 `version-drift.yml` 的 Fatal 约定不符）。新增 `tools/test_update_checksums.sh` 离线测试（成功刷新、失败不覆盖）。静态护栏与测试同步纳入 `tools/test_offline.sh`。
 
 - **rebuild 模式阻止遗留 `[Unreleased]` 条目**：`tools/prepare_release.sh` 新增 `--check-rebuild`，`release.yml` 的 rebuild 步骤改用它；若待重建版本发布后又有 `[Unreleased]` 修复未折叠进该版本节，流程会直接失败并提示先合并或发新版本，避免重打包的 release 漏掉变更说明。补充对应离线用例。

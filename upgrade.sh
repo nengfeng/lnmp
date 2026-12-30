@@ -20,10 +20,13 @@ current_dir=$(dirname "$(readlink -f "$0")")
 pushd "${current_dir}" > /dev/null
 . ./versions.txt
 . ./options.conf
+. ./include/color.sh
 . ./include/common.sh
+. ./include/components.sh
+. ./include/options-validate.sh
+validate_options || { echo "${CFAILURE}options.conf validation failed!${CEND}"; exit 1; }
 init_allocator
 . ./include/ip_detect.sh
-. ./include/color.sh
 . ./include/check_os.sh
 . ./include/check_dir.sh
 . ./include/verynginx.sh

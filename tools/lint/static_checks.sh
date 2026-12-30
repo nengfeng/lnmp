@@ -1082,5 +1082,37 @@ printf '%s\n' "${upgrade_cacert_body}" | grep -q 'cacert.pem.sha256' \
 }
 [ "$ca_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
+echo "== 31. component catalog and options validation stay wired [HARD] =="
+# Component metadata used to be repeated across entry points, and options.conf
+# was consumed without validation until a download/build failed. Pin the
+# catalog/validator files, their entry-point wiring and the health_check
+# migration to the catalog.
+cc_ok=1
+for f in include/components.sh include/options-validate.sh; do
+  [ -f "$f" ] || {
+    echo "  $f is missing"
+    cc_ok=0
+  }
+done
+grep -q '^validate_options()' include/options-validate.sh || {
+  echo "  include/options-validate.sh has no validate_options()"
+  cc_ok=0
+}
+grep -q 'validate_options' install.sh && grep -q 'validate_options' upgrade.sh || {
+  echo "  install.sh/upgrade.sh no longer call validate_options"
+  cc_ok=0
+}
+grep -q 'include/components.sh' health_check.sh \
+  && grep -q 'component_installed' health_check.sh \
+  && grep -q 'component_service' health_check.sh || {
+  echo "  health_check.sh no longer resolves services through include/components.sh"
+  cc_ok=0
+}
+[ -f tools/test_options.sh ] && grep -q 'tools/test_options.sh' tools/test_offline.sh || {
+  echo "  tests do not cover the component catalog/options validator"
+  cc_ok=0
+}
+[ "$cc_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
 echo ""
 [ "$FAIL" -eq 0 ] && { echo "STATIC CHECKS: PASS"; exit 0; } || { echo "STATIC CHECKS: FAIL"; exit 1; }

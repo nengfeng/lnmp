@@ -29,6 +29,9 @@ pushd "${current_dir}" > /dev/null
 . ./options.conf
 . ./include/color.sh
 . ./include/common.sh
+. ./include/components.sh
+. ./include/options-validate.sh
+validate_options || { echo "${CFAILURE}options.conf validation failed!${CEND}"; exit 1; }
 init_allocator
 . ./include/ip_detect.sh
 . ./include/check_os.sh

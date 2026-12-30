@@ -1719,6 +1719,13 @@ else
   ko "update_checksums tests failed"
 fi
 
+echo "== component catalog and options.conf validation =="
+if bash "$ROOT/tools/test_options.sh"; then
+  ok "component/options tests passed"
+else
+  ko "component/options tests failed"
+fi
+
 echo ""
 echo "Offline tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && { echo "ALL PASS"; exit 0; } || { echo "FAILURES"; exit 1; }
