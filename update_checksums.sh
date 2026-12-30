@@ -103,6 +103,7 @@ trap 'rm -rf "$work"' EXIT
 
 new_pin="$work/pin.txt"
 : > "$new_pin"
+pin_failed=0
 
 for entry in "${COMPONENTS[@]}"; do
   url="${entry%%|*}"
@@ -132,7 +133,8 @@ for entry in "${COMPONENTS[@]}"; do
     printf '%s  %s\n' "$sum" "$name" >> "$new_pin"
     echo "  ${name}  ${sum}"
   else
-    echo "  ${name}  (could not obtain a checksum)"
+    echo "  ${name}  (could not obtain a checksum)" >&2
+    pin_failed=1
   fi
 done
 
@@ -144,7 +146,16 @@ if [ "$CHECK_ONLY" = "y" ]; then
   else
     echo "  (还没有 pin 文件)"
   fi
+  if [ "$pin_failed" -ne 0 ]; then
+    echo "ERROR: could not obtain every component checksum; pin check incomplete" >&2
+    exit 1
+  fi
   exit 0
+fi
+
+if [ "$pin_failed" -ne 0 ]; then
+  echo "ERROR: could not obtain every component checksum; ${PIN_FILE} was NOT modified" >&2
+  exit 1
 fi
 
 cp "$new_pin" "$PIN_FILE"

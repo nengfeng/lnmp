@@ -1712,6 +1712,13 @@ else
   ko "CA bundle update tests failed"
 fi
 
+echo "== component checksum refresh failure handling (update_checksums.sh) =="
+if bash "$ROOT/tools/test_update_checksums.sh"; then
+  ok "update_checksums tests passed"
+else
+  ko "update_checksums tests failed"
+fi
+
 echo ""
 echo "Offline tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && { echo "ALL PASS"; exit 0; } || { echo "FAILURES"; exit 1; }

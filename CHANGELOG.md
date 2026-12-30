@@ -12,6 +12,12 @@ fixes, they are grouped by area rather than listed one by one.
 
 ## [Unreleased]
 
+### 修复
+
+- **`update_checksums.sh` 抓取失败不再静默覆盖 pin**：任一组件取不到校验和时设置失败标记，`--check` 与写入模式均返回非零；写入模式在失败时保留现有 `component_checksums.txt` 不变（此前会删掉失败组件的旧 pin 并返回 0，与 `version-drift.yml` 的 Fatal 约定不符）。新增 `tools/test_update_checksums.sh` 离线测试（成功刷新、失败不覆盖）。
+
+- **README 移除未实现的 `update_versions.sh --json` 示例**：脚本实际参数为 `--apply` / `--checksums`，文档改为真实可用的组合命令。
+
 ## [1.8.1] - 2026-12-30
 
 ### 修复

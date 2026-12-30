@@ -324,7 +324,7 @@ VERIFY_CHECKSUM=no ./download_sources.sh nginx
 ```bash
 ./update_versions.sh           # 检测版本更新（dry-run）
 ./update_versions.sh --apply   # 自动应用小版本更新
-./update_versions.sh --json    # JSON 格式输出
+./update_versions.sh --apply --checksums  # 同时刷新 component_checksums.txt
 ```
 
 功能特性：
