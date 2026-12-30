@@ -158,6 +158,30 @@ check_latest() {
 echo "${CCYAN}检查组件版本更新...${CEND}"
 echo ""
 
+# Simple URL+regex checks: label|version_var|url|regex (add a row instead of
+# copy-pasting another check_latest block).
+# MySQL 26.10 is an Innovation (year.month) experimental series; tracking only
+# that line keeps it from silently relabeling a newer series.
+SIMPLE_VERSION_CHECKS=(
+  "OpenResty|openresty_ver|https://openresty.org/en/download.html|[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+"
+  "MySQL 9.7|mysql97_ver|https://dev.mysql.com/downloads/mysql/9.7.html|mysql-\K9\.7\.\d+(\.\d+)?"
+  "MySQL 26.10 (Innovation)|mysql2610_ver|https://dev.mysql.com/downloads/mysql/26.10.html|mysql-\K26\.10\.\d+(\.\d+)?"
+  "MySQL 8.4|mysql84_ver|https://dev.mysql.com/downloads/mysql/8.4.html|mysql-\K8\.4\.\d+(\.\d+)?"
+  "MySQL 8.0|mysql80_ver|https://dev.mysql.com/downloads/mysql/8.0.html|mysql-\K8\.0\.\d+"
+  "curl|curl_ver|https://curl.se/download.html|[0-9]+\.[0-9]+\.[0-9]+"
+  "freetype|freetype_ver|https://download.savannah.gnu.org/releases/freetype/|freetype-\K[0-9]+\.[0-9]+\.[0-9]+(?=\.tar\.gz)"
+  "libmemcached|libmemcached_ver|https://launchpad.net/libmemcached/+download|libmemcached-\K[0-9]+\.[0-9]+\.[0-9]+"
+  "nghttp2|nghttp2_ver|https://github.com/nghttp2/nghttp2/releases.atom|<title>[^<]*v?\K[0-9]+\.[0-9]+\.[0-9]+"
+  "libzip|libzip_ver|https://libzip.org/download/|libzip-\K[0-9]+\.[0-9]+\.[0-9]+(?=\.tar\.gz)"
+  "phpMyAdmin|phpmyadmin_ver|https://www.phpmyadmin.net/|Download\s+\K[0-9]+\.[0-9]+\.[0-9]+"
+  "Pure-FTPd|pureftpd_ver|https://download.pureftpd.org/pub/pure-ftpd/releases/|pure-ftpd-\K[0-9]+\.[0-9]+\.[0-9]+"
+)
+for _row in "${SIMPLE_VERSION_CHECKS[@]}"; do
+  IFS='|' read -r _label _var _url _regex <<< "$_row"
+  check_latest "$_label" "${!_var}" "$_url" "$_regex" "sort -V | tail -1" "$_var"
+done
+unset _row _label _var _url _regex
+
 # --- Nginx: stable only (even middle number) ---
 nginx_stable=$(curl -sL --connect-timeout 10 --max-time 20 \
   "https://nginx.org/en/download.html" 2>/dev/null | \
@@ -183,30 +207,7 @@ else
   check_failed=$((check_failed + 1))
 fi
 
-check_latest "OpenResty" "$openresty_ver" \
-  "https://openresty.org/en/download.html" '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "sort -V | tail -1" openresty_ver
-
 # --- Databases ---
-# MySQL
-check_latest "MySQL 9.7" "$mysql97_ver" \
-  "https://dev.mysql.com/downloads/mysql/9.7.html" \
-  'mysql-\K9\.7\.\d+(\.\d+)?' "sort -V | tail -1" mysql97_ver
-
-# MySQL Innovation release (year.month). Experimental, not LTS. This tracks
-# only the 26.10 series; a 26.11+ release needs a new experimental option and
-# source entry instead of silently relabeling 26.10.
-check_latest "MySQL 26.10 (Innovation)" "$mysql2610_ver" \
-  "https://dev.mysql.com/downloads/mysql/26.10.html" \
-  'mysql-\K26\.10\.\d+(\.\d+)?' "sort -V | tail -1" mysql2610_ver
-
-check_latest "MySQL 8.4" "$mysql84_ver" \
-  "https://dev.mysql.com/downloads/mysql/8.4.html" \
-  'mysql-\K8\.4\.\d+(\.\d+)?' "sort -V | tail -1" mysql84_ver
-
-check_latest "MySQL 8.0" "$mysql80_ver" \
-  "https://dev.mysql.com/downloads/mysql/8.0.html" \
-  'mysql-\K8\.0\.\d+' "sort -V | tail -1" mysql80_ver
-
 # MariaDB - use REST API and filter status=="stable" (Preview/RC excluded,
 # otherwise a tracked series could jump to a non-GA release with no tarball)
 mariadb_json=$(curl -sL --connect-timeout 10 --max-time 20 \
@@ -322,16 +323,6 @@ for php_major in "8.3" "8.4" "8.5" "8.6"; do
   fi
 done
 
-# --- curl ---
-check_latest "curl" "$curl_ver" \
-  "https://curl.se/download.html" \
-  '[0-9]+\.[0-9]+\.[0-9]+' "sort -V | tail -1" curl_ver
-
-# --- freetype (PHP GD dependency; official source on savannah) ---
-check_latest "freetype" "$freetype_ver" \
-  "https://download.savannah.gnu.org/releases/freetype/" \
-  'freetype-\K[0-9]+\.[0-9]+\.[0-9]+(?=\.tar\.gz)' "sort -V | tail -1" freetype_ver
-
 # --- libsodium (web scraping) ---
 libsodium_latest=$(curl -sL --connect-timeout 10 --max-time 20 \
   "https://github.com/jedisct1/libsodium/releases" 2>/dev/null | \
@@ -380,11 +371,6 @@ else
   check_failed=$((check_failed + 1))
 fi
 
-# --- libmemcached ---
-check_latest "libmemcached" "$libmemcached_ver" \
-  "https://launchpad.net/libmemcached/+download" \
-  'libmemcached-\K[0-9]+\.[0-9]+\.[0-9]+' "sort -V | tail -1" libmemcached_ver
-
 # --- OpenSSL LTS (match same major.minor, e.g. 3.5.x when current is 3.5.5) ---
 openssl_minor=$(echo "$openssl_ver" | cut -d. -f1,2)
 check_latest "OpenSSL" "$openssl_ver" \
@@ -417,16 +403,6 @@ else
   results="${results}⚠️  PCRE2: 无法获取版本信息\n"
   check_failed=$((check_failed + 1))
 fi
-
-# --- nghttp2 (curl HTTP/2 dependency) ---
-check_latest "nghttp2" "$nghttp2_ver" \
-  "https://github.com/nghttp2/nghttp2/releases.atom" \
-  "<title>[^<]*v?\K[0-9]+\.[0-9]+\.[0-9]+" "sort -V | tail -1" nghttp2_ver
-
-# --- libzip (PHP zip extension dependency) ---
-check_latest "libzip" "$libzip_ver" \
-  "https://libzip.org/download/" \
-  'libzip-\K[0-9]+\.[0-9]+\.[0-9]+(?=\.tar\.gz)' "sort -V | tail -1" libzip_ver
 
 # --- LuaJIT (web scraping tags atom) ---
 luajit_latest=$(curl -sL --connect-timeout 10 --max-time 20 \
@@ -796,15 +772,6 @@ for item in "${pecl_repos[@]}"; do
     up_to_date=$((up_to_date + 1))
   fi
 done
-
-# --- Others ---
-# phpMyAdmin: use context-aware regex to avoid matching unrelated numbers
-check_latest "phpMyAdmin" "$phpmyadmin_ver" \
-  "https://www.phpmyadmin.net/" 'Download\s+\K[0-9]+\.[0-9]+\.[0-9]+' "sort -V | tail -1" phpmyadmin_ver
-
-check_latest "Pure-FTPd" "$pureftpd_ver" \
-  "https://download.pureftpd.org/pub/pure-ftpd/releases/" \
-  'pure-ftpd-\K[0-9]+\.[0-9]+\.[0-9]+' "sort -V | tail -1" pureftpd_ver
 
 # --- fail2ban (web scraping releases atom) ---
 if [ "$fail2ban_ver" != "master" ]; then
