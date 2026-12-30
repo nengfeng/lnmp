@@ -660,6 +660,19 @@ generate_php_ini "$_pdir" >/dev/null 2>&1
 grep -q '^memory_limit = 256M' "$_pdir/etc/php.ini" && ok "memory_limit follows Memory_limit" || ko "got [$(grep '^memory_limit' "$_pdir/etc/php.ini")]"
 grep -q '^date.timezone = Asia/Shanghai' "$_pdir/etc/php.ini" && ok "date.timezone follows timezone" || ko "got [$(grep 'date.timezone' "$_pdir/etc/php.ini")]"
 grep -q '^expose_php = Off' "$_pdir/etc/php.ini" && ok "expose_php hardened to Off" || ko "expose_php not hardened"
+# openssl.capath must be a directory; curl.cainfo/openssl.cafile stay files.
+printf ';curl.cainfo =\n;openssl.cafile =\n;openssl.capath =\n' >> "$_pdir/etc/php.ini"
+openssl_install_dir="/usr/local/openssl"; with_old_openssl_flag=y
+generate_php_ini "$_pdir" >/dev/null 2>&1
+grep -q '^curl.cainfo = "/usr/local/openssl/cert.pem"$' "$_pdir/etc/php.ini" \
+  && grep -q '^openssl.cafile = "/usr/local/openssl/cert.pem"$' "$_pdir/etc/php.ini" \
+  && ok "curl.cainfo/openssl.cafile point at the CA bundle file" \
+  || ko "got [$(grep -E '^(curl.cainfo|openssl.cafile)' "$_pdir/etc/php.ini" | tr '\n' ' ')]"
+grep -q '^openssl.capath = "/usr/local/openssl/certs"$' "$_pdir/etc/php.ini" \
+  && ! grep -q '^openssl.capath = .*cert\.pem' "$_pdir/etc/php.ini" \
+  && ok "openssl.capath points at the CA certificate directory" \
+  || ko "got [$(grep '^openssl.capath' "$_pdir/etc/php.ini")]"
+with_old_openssl_flag=n; unset openssl_install_dir
 # proc_open / symlink must NOT be in disable_functions: Symfony Process and
 # Laravel storage:link both die without them (that was a real breakage).
 grep -q '^disable_functions = .*proc_open' "$_pdir/etc/php.ini" && ko "proc_open must stay ENABLED (Composer/Symfony Process dies without it)" || ok "proc_open absent from disable_functions (Composer works)"

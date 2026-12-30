@@ -12,6 +12,10 @@ fixes, they are grouped by area rather than listed one by one.
 
 ## [Unreleased]
 
+### 修复
+
+- **PHP `openssl.capath` 指向证书目录而非文件**：`generate_php_ini` 原先将 `curl.cainfo`、`openssl.cafile`、`openssl.capath` 全部设为 `${openssl_install_dir}/cert.pem`，其中 `openssl.capath` 按 OpenSSL 语义必须指向目录（certs 目录）。现改为指向 `${openssl_install_dir}/certs`，并在 `Install_openSSL` 中确保该目录存在；新增离线断言锁定三个 CA INI 配置项的类型与路径。
+
 ## [1.8.1] - 2026-12-30
 
 ### 修复

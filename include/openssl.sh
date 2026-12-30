@@ -108,6 +108,7 @@ Install_openSSL() {
       local installed_ok=0
       if { [ -f "${openssl_install_dir}/lib/libcrypto.a" ] || [ -f "${openssl_install_dir}/lib/libcrypto.so" ] \
         || [ -f "${openssl_install_dir}/lib64/libcrypto.a" ] || [ -f "${openssl_install_dir}/lib64/libcrypto.so" ]; } \
+         && mkdir -p "${openssl_install_dir}/certs" \
          && /bin/cp cacert.pem "${openssl_install_dir}/cert.pem"; then
         success_msg "openSSL"
         cleanup_src openssl-${openssl_ver}

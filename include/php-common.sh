@@ -351,7 +351,7 @@ generate_php_ini() {
   if [ "${with_old_openssl_flag}" = 'y' ]; then
     sed -i "s@^;curl.cainfo.*@curl.cainfo = \"${openssl_install_dir}/cert.pem\"@" ${php_dir}/etc/php.ini
     sed -i "s@^;openssl.cafile.*@openssl.cafile = \"${openssl_install_dir}/cert.pem\"@" ${php_dir}/etc/php.ini
-    sed -i "s@^;openssl.capath.*@openssl.capath = \"${openssl_install_dir}/cert.pem\"@" ${php_dir}/etc/php.ini
+    sed -i "s@^;openssl.capath.*@openssl.capath = \"${openssl_install_dir}/certs\"@" ${php_dir}/etc/php.ini
   fi
 }
 
