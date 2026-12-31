@@ -376,9 +376,9 @@ else
 fi
 if (
   . "$ROOT/include/upgrade_script.sh"
-  GITHUB_ACCELERATOR_URL=""
-  FAKE_TARBALL_FAIL=1
-  export FAKE_TARBALL_FAIL GITHUB_ACCELERATOR_URL
+  export PATH="$FAKE_BIN:$PATH"  # stub wget, never the real network binary
+  FAKE_CALL_LOG="$log" GITHUB_ACCELERATOR_URL="" FAKE_TARBALL_FAIL=1
+  export FAKE_CALL_LOG GITHUB_ACCELERATOR_URL FAKE_TARBALL_FAIL
   _upgrade_download_asset "https://github.com/nengfeng/lnmp/releases/latest/download/lnmp.tar.gz" "$work/direct-out.tar.gz"
 ); then
   ko "tarball download failure wrapper returned 0 on total fetch failure"
