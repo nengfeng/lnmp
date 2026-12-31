@@ -31,6 +31,7 @@ init_allocator
 . ./include/check_dir.sh
 . ./include/verynginx.sh
 . ./include/download.sh
+. ./include/download-verify.sh
 . ./include/check_download.sh
 . ./include/openssl.sh
 . ./include/php-common.sh
@@ -121,21 +122,21 @@ Upgrade_Cacert() {
   }
 
   echo "Downloading latest cacert.pem from curl.se..."
-  if ! curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \
-         -o "${work}/cacert.pem.sha256" "https://curl.se/ca/cacert.pem.sha256" 2>/dev/null \
-     || ! curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \
-         -o "${work}/cacert.pem" "https://curl.se/ca/cacert.pem" 2>/dev/null; then
+  dv_fetch "https://curl.se/ca/cacert.pem.sha256" "${work}/cacert.pem.sha256" \
+    && dv_fetch "https://curl.se/ca/cacert.pem" "${work}/cacert.pem" || {
     echo "${CFAILURE}Failed to download cacert.pem or its checksum from curl.se${CEND}"
     rm -rf "${work}"
     popd > /dev/null
     return 1
-  fi
+  }
 
   expected_sha=$(awk '$2 == "cacert.pem" || $2 == "*cacert.pem" { print $1; exit }' "${work}/cacert.pem.sha256" | tr -d '\r')
   expected_sha=${expected_sha,,}
-  actual_sha=$(sha256sum "${work}/cacert.pem" | awk '{print $1}')
   cert_count=$(grep -c '^-----BEGIN CERTIFICATE-----' "${work}/cacert.pem" || true)
-  if [[ ! "${expected_sha}" =~ ^[0-9a-f]{64}$ ]] || [ "${actual_sha}" != "${expected_sha}" ]; then
+  actual_sha=$(dv_hash "${work}/cacert.pem" sha256) || actual_sha=""
+  verify_rc=0
+  dv_verify_file "${work}/cacert.pem" sha256 "${expected_sha}" || verify_rc=$?
+  if [ "${verify_rc}" -ne 0 ]; then
     echo "${CFAILURE}cacert.pem failed SHA256 verification (expected ${expected_sha:-<missing>}, got ${actual_sha:-<none>})${CEND}"
     rm -rf "${work}"
     popd > /dev/null

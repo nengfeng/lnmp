@@ -40,21 +40,16 @@ case "${1:-}" in
     ;;
 esac
 
-# Fetch a URL to a file. curl is preferred (the installer depends on it);
-# wget is a fallback for minimal environments.
-fetch() {
-  local url=$1 out=$2
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 -o "${out}" "${url}" 2>/dev/null \
-      && [ -s "${out}" ]
-    return $?
-  fi
-  if command -v wget >/dev/null 2>&1; then
-    wget -q -T 30 -t 3 -O "${out}" "${url}" 2>/dev/null && [ -s "${out}" ]
-    return $?
-  fi
-  return 1
-}
+# Shared fetch/verify/atomic-install primitives. This script must remain
+# runnable standalone (version-drift CI checks out the whole repo), so the
+# include is mandatory: a missing module means a broken tree, fail loudly.
+if [ -f "${current_dir}/include/download-verify.sh" ]; then
+  # shellcheck source=include/download-verify.sh
+  . "${current_dir}/include/download-verify.sh"
+else
+  echo "ERROR: include/download-verify.sh not found next to $0" >&2
+  exit 1
+fi
 
 work=$(mktemp -d) || {
   echo "ERROR: could not create a temporary directory" >&2
@@ -62,20 +57,20 @@ work=$(mktemp -d) || {
 }
 trap 'rm -rf "${work}"' EXIT
 
-if ! fetch "${CACERT_SHA_URL}" "${work}/cacert.sha256"; then
+if ! dv_fetch "${CACERT_SHA_URL}" "${work}/cacert.sha256"; then
   echo "ERROR: cannot fetch ${CACERT_SHA_URL}" >&2
   exit 1
 fi
 remote_sha=$(awk '$2 == "cacert.pem" || $2 == "*cacert.pem" { print $1; exit }' "${work}/cacert.sha256" | tr -d '\r')
 remote_sha=${remote_sha,,}
-if [[ ! "${remote_sha}" =~ ^[0-9a-f]{64}$ ]]; then
+if ! dv_hash_is_valid "${remote_sha}" sha256; then
   echo "ERROR: invalid sha256 manifest from ${CACERT_SHA_URL}" >&2
   exit 1
 fi
 
 local_sha=""
 if [ -s "${CACERT_FILE}" ]; then
-  local_sha=$(sha256sum "${CACERT_FILE}" | awk '{print $1}')
+  local_sha=$(dv_hash "${CACERT_FILE}" sha256) || local_sha=""
 fi
 
 if [ "${local_sha}" = "${remote_sha}" ]; then
@@ -89,13 +84,17 @@ if [ "${apply_changes}" != "y" ]; then
   exit 0
 fi
 
-if ! fetch "${CACERT_URL}" "${work}/cacert.pem"; then
+if ! dv_fetch "${CACERT_URL}" "${work}/cacert.pem"; then
   echo "ERROR: cannot download ${CACERT_URL}" >&2
   exit 1
 fi
-actual_sha=$(sha256sum "${work}/cacert.pem" | awk '{print $1}')
-if [ "${actual_sha}" != "${remote_sha}" ]; then
-  echo "ERROR: downloaded CA bundle failed SHA256 verification (expected ${remote_sha}, got ${actual_sha})" >&2
+# rc 2/3 both mean "do not install this file": malformed manifest value or a
+# digest mismatch. Report the actual digest for diagnosis.
+verify_rc=0
+dv_verify_file "${work}/cacert.pem" sha256 "${remote_sha}" || verify_rc=$?
+if [ "${verify_rc}" -ne 0 ]; then
+  actual_sha=$(dv_hash "${work}/cacert.pem" sha256)
+  echo "ERROR: downloaded CA bundle failed SHA256 verification (expected ${remote_sha}, got ${actual_sha:-<none>})" >&2
   exit 1
 fi
 cert_count=$(grep -c '^-----BEGIN CERTIFICATE-----' "${work}/cacert.pem" || true)
@@ -115,9 +114,7 @@ mkdir -p "$(dirname "${CACERT_FILE}")" || {
   echo "ERROR: cannot create directory for ${CACERT_FILE}" >&2
   exit 1
 }
-tmp_dest="${CACERT_FILE}.tmp.$$"
-if ! cp "${work}/cacert.pem" "${tmp_dest}" || ! mv "${tmp_dest}" "${CACERT_FILE}"; then
-  rm -f "${tmp_dest}"
+if ! dv_atomic_replace "${work}/cacert.pem" "${CACERT_FILE}"; then
   echo "ERROR: failed to replace ${CACERT_FILE}" >&2
   exit 1
 fi
@@ -130,5 +127,5 @@ if [ -n "${remote_date_iso}" ] && [ -f "${VERSIONS_FILE}" ]; then
   fi
 fi
 
-echo "Updated ${CACERT_FILE} to Mozilla ${remote_date_iso:-bundle} (sha256 ${actual_sha})."
+echo "Updated ${CACERT_FILE} to Mozilla ${remote_date_iso:-bundle} (sha256 ${remote_sha})."
 exit 0

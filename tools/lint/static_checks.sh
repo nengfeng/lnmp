@@ -1062,13 +1062,21 @@ grep -q 'copy_failed=1' include/upgrade_script.sh \
   su_ok=0
 }
 # Signal interruption mid-overlay must roll back (not just delete the temp
-# dir), overlay must use sibling temp + mv (never truncate live inodes), and
-# package + checksum must not both come from GITHUB_ACCELERATOR_URL.
+# dir), overlay must install via the shared sibling-temp + mv primitive
+# (never truncate live inodes), and package + checksum must not both come
+# from GITHUB_ACCELERATOR_URL.
 for token in "_upgrade_rollback_overlay" "trap 'exit 143' TERM" \
-  '${dst_file}.lnmp-tmp.$$' 'chmod 600 "${new_root}/options.conf"' \
+  'dv_atomic_replace' 'chmod 600 "${new_root}/options.conf"' \
   'both fetched through GITHUB_ACCELERATOR_URL' '_UPGRADE_DOWNLOAD_SOURCE'; do
   grep -qF "${token}" include/upgrade_script.sh || {
     echo "  include/upgrade_script.sh is missing atomic/rollback/source guard: ${token}"
+    su_ok=0
+  }
+done
+# The atomic-install primitive itself lives in include/download-verify.sh.
+for token in '${dst}.lnmp-tmp.$$' 'mv -f "${tmp}" "${dst}"'; do
+  grep -qF "${token}" include/download-verify.sh || {
+    echo "  include/download-verify.sh lost the atomic sibling-temp install primitive: ${token}"
     su_ok=0
   }
 done
@@ -1118,7 +1126,7 @@ for token in 'cacert.pem.sha256' 'failed SHA256 verification' 'cacert_updated=';
   }
 done
 ca_verify_ln=$(grep -n 'failed SHA256 verification' update_cacert.sh | head -n 1 | cut -d: -f1)
-ca_replace_ln=$(grep -n 'mv "${tmp_dest}" "${CACERT_FILE}"' update_cacert.sh | head -n 1 | cut -d: -f1)
+ca_replace_ln=$(grep -n 'dv_atomic_replace "${work}/cacert.pem" "${CACERT_FILE}"' update_cacert.sh | head -n 1 | cut -d: -f1)
 if [ -z "${ca_verify_ln}" ] || [ -z "${ca_replace_ln}" ] || [ "${ca_verify_ln}" -ge "${ca_replace_ln}" ]; then
   echo "  update_cacert.sh must verify SHA256 before replacing src/cacert.pem"
   ca_ok=0

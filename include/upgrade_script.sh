@@ -11,6 +11,17 @@
 # before extraction or any user file is touched; a mismatch, missing manifest
 # or an unavailable download leaves the installed tree untouched.
 
+# Shared fetch/verify/atomic-install primitives (include/download-verify.sh).
+# Sourced the same way include/download.sh sources gh_direct.sh: an if/else
+# rather than a && chain, so a missing file cannot return non-zero under
+# callers running with `set -e`.
+if [ -z "${_DOWNLOAD_VERIFY_SH_LOADED:-}" ]; then
+  _download_verify_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+  if [ -n "$_download_verify_dir" ] && [ -f "${_download_verify_dir}/download-verify.sh" ]; then
+    . "${_download_verify_dir}/download-verify.sh"
+  fi
+fi
+
 _upgrade_manifest_value() {
   local manifest=$1 name=$2
   awk -v f="${name}" '$1 !~ /^#/ && $2 == f { print $1; exit }' "${manifest}"
@@ -21,33 +32,36 @@ _UPGRADE_FETCH_SOURCE=""
 _UPGRADE_DOWNLOAD_SOURCE=""
 
 _upgrade_fetch_text() {
-  local url=$1 out=$2
-  _UPGRADE_FETCH_SOURCE=""
-  curl --connect-timeout 3 -m 10 -fsS "${url}" -o "${out}" 2>/dev/null \
-    && [ -s "${out}" ] && { _UPGRADE_FETCH_SOURCE="direct"; return 0; }
-  rm -f "${out}"
-  if [ -n "${GITHUB_ACCELERATOR_URL:-}" ]; then
-    local accel="${GITHUB_ACCELERATOR_URL%/}/${url}"
-    curl --connect-timeout 5 -m 20 -fsS "${accel}" -o "${out}" 2>/dev/null \
-      && [ -s "${out}" ] && { _UPGRADE_FETCH_SOURCE="accelerator"; return 0; }
-  fi
-  rm -f "${out}"
-  return 1
+  local url=$1 out=$2 source=$3
+  case "${source}" in
+    direct)
+      curl --connect-timeout 3 -m 10 -fsS "${url}" -o "${out}" 2>/dev/null && [ -s "${out}" ]
+      ;;
+    *)
+      curl --connect-timeout 5 -m 20 -fsS "${url}" -o "${out}" 2>/dev/null && [ -s "${out}" ]
+      ;;
+  esac
+}
+
+# Tracked wrapper used by Upgrade_Script: routes through the shared
+# accelerator fallback and records where the manifest came from.
+_upgrade_fetch_manifest() {
+  dv_github_fetch _upgrade_fetch_text "$@"
+  _UPGRADE_FETCH_SOURCE="${_DV_FETCH_SOURCE}"
 }
 
 # Download the release archive, with accelerator fallback.
-_upgrade_download_asset() {
+_upgrade_wget_asset() {
   local url=$1 out=$2
-  _UPGRADE_DOWNLOAD_SOURCE=""
   command -v wget >/dev/null 2>&1 || return 1
-  wget -qc "${url}" -O "${out}" 2>/dev/null && [ -s "${out}" ] && { _UPGRADE_DOWNLOAD_SOURCE="direct"; return 0; }
-  rm -f "${out}"
-  if [ -n "${GITHUB_ACCELERATOR_URL:-}" ]; then
-    local accel="${GITHUB_ACCELERATOR_URL%/}/${url}"
-    wget -qc "${accel}" -O "${out}" 2>/dev/null && [ -s "${out}" ] && { _UPGRADE_DOWNLOAD_SOURCE="accelerator"; return 0; }
-  fi
-  rm -f "${out}"
-  return 1
+  wget -qc "${url}" -O "${out}" 2>/dev/null && [ -s "${out}" ]
+}
+
+# Tracked wrapper used by Upgrade_Script; _UPGRADE_DOWNLOAD_SOURCE stays the
+# single source record for the archive.
+_upgrade_download_asset() {
+  dv_github_fetch _upgrade_wget_asset "$@"
+  _UPGRADE_DOWNLOAD_SOURCE="${_DV_FETCH_SOURCE}"
 }
 
 _upgrade_set_conf_value() {
@@ -83,12 +97,7 @@ _upgrade_rollback_overlay() {
     [ -n "${rel}" ] || continue
     dst_file="${current_dir}/${rel}"
     backup_file="${_UPGRADE_BACKUP_DIR}/${rel}"
-    if ! mkdir -p "$(dirname "${dst_file}")" 2>/dev/null \
-       || ! cp -a "${backup_file}" "${dst_file}.lnmp-tmp.$$" 2>/dev/null \
-       || ! mv -f "${dst_file}.lnmp-tmp.$$" "${dst_file}" 2>/dev/null; then
-      rm -f "${dst_file}.lnmp-tmp.$$" 2>/dev/null || true
-      rc=1
-    fi
+    dv_atomic_replace "${backup_file}" "${dst_file}" || rc=1
   done < "${_UPGRADE_EXISTED_LIST}"
   return "${rc}"
 }
@@ -108,7 +117,7 @@ Upgrade_Script() {
   local release_url="https://github.com/nengfeng/lnmp/releases/latest/download/lnmp.tar.gz"
   local manifest_base="https://raw.githubusercontent.com/nengfeng/lnmp/main"
   local latest_md5="" latest_sha="" sha_src="" md5_src="" verify_by="sha256"
-  local sha_file md5_file actual_sha="" actual_md5="" new_root
+  local sha_file md5_file new_root
 
   UPGRADE_TMP_DIR=$(mktemp -d /tmp/lnmp_upgrade.XXXXXX) || {
     echo "${CFAILURE}LNMP upgrade failed: could not create a temporary directory. Your files were not modified.${CEND}"
@@ -125,22 +134,18 @@ Upgrade_Script() {
 
   sha_file="${UPGRADE_TMP_DIR}/sha256sum.txt"
   md5_file="${UPGRADE_TMP_DIR}/md5sum.txt"
-  if _upgrade_fetch_text "${manifest_base}/sha256sum.txt" "${sha_file}"; then
+  if _upgrade_fetch_manifest "${manifest_base}/sha256sum.txt" "${sha_file}"; then
     latest_sha=$(_upgrade_manifest_value "${sha_file}" "lnmp.tar.gz")
     sha_src="${_UPGRADE_FETCH_SOURCE}"
   fi
-  if _upgrade_fetch_text "${manifest_base}/md5sum.txt" "${md5_file}"; then
+  if _upgrade_fetch_manifest "${manifest_base}/md5sum.txt" "${md5_file}"; then
     latest_md5=$(_upgrade_manifest_value "${md5_file}" "lnmp.tar.gz")
     md5_src="${_UPGRADE_FETCH_SOURCE}"
   fi
 
   # Reject malformed values before they are used in comparisons or options.conf.
-  if [ -n "${latest_sha}" ] && [[ ! "${latest_sha}" =~ ^[0-9a-fA-F]{64}$ ]]; then
-    latest_sha=""
-  fi
-  if [ -n "${latest_md5}" ] && [[ ! "${latest_md5}" =~ ^[0-9a-fA-F]{32}$ ]]; then
-    latest_md5=""
-  fi
+  dv_hash_is_valid "${latest_sha:-}" sha256 || latest_sha=""
+  dv_hash_is_valid "${latest_md5:-}" md5 || latest_md5=""
   if [ -z "${latest_sha}" ] && [ -z "${latest_md5}" ]; then
     echo "${CFAILURE}LNMP upgrade failed: could not fetch md5sum.txt/sha256sum.txt, refusing an unverified upgrade. Your files were not modified.${CEND}"
     rm -rf "${UPGRADE_TMP_DIR}"; trap - EXIT HUP INT TERM; popd > /dev/null; return 1
@@ -180,18 +185,21 @@ Upgrade_Script() {
     verify_by="md5"
   fi
 
-  if [ "${verify_by}" = "sha256" ]; then
-    actual_sha=$(sha256sum "${UPGRADE_TMP_DIR}/lnmp.tar.gz" | awk '{print $1}')
-    if [ "${actual_sha}" != "${latest_sha}" ]; then
-      echo "${CFAILURE}LNMP upgrade failed: package SHA256 mismatch (expected ${latest_sha}, got ${actual_sha:-<none>}). Your files were not modified.${CEND}"
-      rm -rf "${UPGRADE_TMP_DIR}"; trap - EXIT HUP INT TERM; popd > /dev/null; return 1
+  # rc 2 = malformed expected digest (manifest drift), rc 3 = mismatch; both
+  # must abort before extraction. Keep the user-facing messages stable.
+  local expected_sum="${latest_sha}"
+  [ "${verify_by}" = "md5" ] && expected_sum="${latest_md5}"
+  local verify_rc=0
+  dv_verify_file "${UPGRADE_TMP_DIR}/lnmp.tar.gz" "${verify_by}" "${expected_sum}" || verify_rc=$?
+  if [ "${verify_rc}" -ne 0 ]; then
+    local actual_sum
+    actual_sum=$(dv_hash "${UPGRADE_TMP_DIR}/lnmp.tar.gz" "${verify_by}")
+    if [ "${verify_by}" = "sha256" ]; then
+      echo "${CFAILURE}LNMP upgrade failed: package SHA256 mismatch (expected ${expected_sum:-<none>}, got ${actual_sum:-<none>}). Your files were not modified.${CEND}"
+    else
+      echo "${CFAILURE}LNMP upgrade failed: package MD5 mismatch (expected ${expected_sum:-<none>}, got ${actual_sum:-<none>}). Your files were not modified.${CEND}"
     fi
-  else
-    actual_md5=$(md5sum "${UPGRADE_TMP_DIR}/lnmp.tar.gz" | awk '{print $1}')
-    if [ "${actual_md5}" != "${latest_md5}" ]; then
-      echo "${CFAILURE}LNMP upgrade failed: package MD5 mismatch (expected ${latest_md5}, got ${actual_md5:-<none>}). Your files were not modified.${CEND}"
-      rm -rf "${UPGRADE_TMP_DIR}"; trap - EXIT HUP INT TERM; popd > /dev/null; return 1
-    fi
+    rm -rf "${UPGRADE_TMP_DIR}"; trap - EXIT HUP INT TERM; popd > /dev/null; return 1
   fi
 
   if ! tar xzf "${UPGRADE_TMP_DIR}/lnmp.tar.gz" -C "${UPGRADE_TMP_DIR}/"; then
@@ -291,11 +299,7 @@ Upgrade_Script() {
   while IFS= read -r rel; do
     [ -n "${rel}" ] || continue
     dst_file="${current_dir}/${rel}"
-    rm -f "${dst_file}.lnmp-tmp.$$" 2>/dev/null || true
-    if ! mkdir -p "$(dirname "${dst_file}")" \
-       || ! cp -a "${new_root}/${rel}" "${dst_file}.lnmp-tmp.$$" \
-       || ! mv -f "${dst_file}.lnmp-tmp.$$" "${dst_file}"; then
-      rm -f "${dst_file}.lnmp-tmp.$$" 2>/dev/null || true
+    if ! dv_atomic_replace "${new_root}/${rel}" "${dst_file}"; then
       copy_failed=1
       break
     fi

@@ -60,8 +60,10 @@ printf 'not a bundle\n' > "$tampered"
 make_site() {
   local dir=$1
   rm -rf "$dir"
-  mkdir -p "$dir/src"
+  mkdir -p "$dir/src" "$dir/include"
   cp "$ROOT/update_cacert.sh" "$dir/update_cacert.sh"
+  # update_cacert.sh sources the shared fetch/verify primitives from include/.
+  cp "$ROOT/include/download-verify.sh" "$dir/include/download-verify.sh"
   printf 'old bundle\n' > "$dir/src/cacert.pem"
   printf 'curl_ver=8.24.0\ncacert_updated=2026-10-20\n' > "$dir/versions.txt"
 }
@@ -144,6 +146,10 @@ else
 fi
 
 echo "== upgrade.sh Upgrade_Cacert verifies and reports failures =="
+# Upgrade_Cacert now uses the shared fetch/verify primitives; production
+# upgrade.sh sources them before calling the function, so mirror that here.
+# shellcheck source=/dev/null
+. "$ROOT/include/download-verify.sh"
 eval "$(awk '/^Upgrade_Cacert\(\) \{/{p=1} p{print} p&&/^\}/{exit}' "$ROOT/upgrade.sh")"
 
 run_upgrade_cacert() {
