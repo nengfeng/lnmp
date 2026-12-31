@@ -353,4 +353,50 @@ else
   ko "options.conf permission hardening is missing from upgrade_script.sh"
 fi
 
+# 11. Tarball download failure returns non-zero from the wrapper and hits the
+# download-failure branch (not a misleading SHA256 mismatch branch).
+site="$work/site-tar-fail"; make_site "$site" "original"
+log="$work/tar-fail.log"; : > "$log"
+if (
+  export FAKE_CALL_LOG="$log" FAKE_SHA_FILE="$sha_manifest" FAKE_MD5_FILE="$md5_manifest" \
+    FAKE_TARBALL_FILE="$release_tgz" FAKE_TARBALL_FAIL=1 FAKE_ACCEL_URL=""
+  run_upgrade "$site" "$log"
+); then
+  ko "tarball download failure returned success"
+else
+  if grep -q 'could not download the release package' "$work/last.out" \
+     && ! grep -q 'package SHA256 mismatch' "$work/last.out" \
+     && grep -qx 'original' "$site/marker.txt" \
+     && [ ! -e "$site/released.txt" ] \
+     && grep -qx 'script_sha256=oldsha' "$site/options.conf"; then
+    ok "tarball download failure reports download error and leaves old tree/pin intact"
+  else
+    ko "tarball download failure took wrong branch: $(tail -3 "$work/last.out" | tr '\n' ' ')"
+  fi
+fi
+if (
+  . "$ROOT/include/upgrade_script.sh"
+  GITHUB_ACCELERATOR_URL=""
+  FAKE_TARBALL_FAIL=1
+  export FAKE_TARBALL_FAIL GITHUB_ACCELERATOR_URL
+  _upgrade_download_asset "https://github.com/nengfeng/lnmp/releases/latest/download/lnmp.tar.gz" "$work/direct-out.tar.gz"
+); then
+  ko "tarball download failure wrapper returned 0 on total fetch failure"
+else
+  ok "tarball download failure wrapper propagates non-zero rc from dv_github_fetch"
+fi
+
+# 12. download-verify.sh module idempotency guard is actually armed.
+if (
+  unset _DOWNLOAD_VERIFY_SH_LOADED _DV_FETCH_SOURCE
+  . "$ROOT/include/download-verify.sh"
+  _DV_FETCH_SOURCE="direct"
+  . "$ROOT/include/download-verify.sh"
+  [ "${_DOWNLOAD_VERIFY_SH_LOADED:-}" = "1" ] && [ "${_DV_FETCH_SOURCE}" = "direct" ]
+); then
+  ok "download-verify.sh sets load flag and repeat sourcing preserves fetch source"
+else
+  ko "download-verify.sh load guard did not prevent state reset on re-source"
+fi
+
 test_summary "Self-upgrade tests" || exit 1

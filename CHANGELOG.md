@@ -12,6 +12,9 @@ fixes, they are grouped by area rather than listed one by one.
 
 ## [Unreleased]
 
+- **下载校验模块加载与自升级下载失败返回码加固**：`_upgrade_fetch_manifest`/`_upgrade_download_asset` 显式保留 `dv_github_fetch` 非零返回码，发布包下载失败回到 `could not download the release package` 分支而非误报 SHA256 mismatch；`include/download-verify.sh` 补上真正生效的 `_DOWNLOAD_VERIFY_SH_LOADED` 幂等守卫（重复 source 不再清空 `_DV_FETCH_SOURCE`），模块缺失时明确报错并在 `Upgrade_Script` 入口安全拒绝升级。补充 tarball 下载失败与重复 source 离线用例。
+- **静态护栏 #27 覆盖 VeryNginx Python 调用接线与语法**：由仅 grep `_verynginx_py_dir` 变量名改为逐一核对 5 个调用脚本路径实际出现在 `verynginx.sh` 中，并对 5 个新抽出的 `verynginx_*.py` 一并执行 `ast.parse` 语法检查。
+
 ### 修复
 
 - **VeryNginx 内嵌 Python 抽为独立模块**：`include/verynginx.sh` 中 5 个 `python3 -` heredoc（admin 哈希探测、server 块粒度钩子验证、Firewall Helper enforce 需求判定、vhost 钩子模板渲染、nginx 配置文件枚举）抽为独立的 `include/verynginx_{admin_hash,verify_hooks,helper_required,render_hooks,list_configs}.py`，参数契约与退出码逐字保留；`verynginx.sh` 由 1581 行降至约 1370 行，Python 逻辑可单独 lint 与测试。静态护栏第 27 项补充 5 个新 .py 的存在性检查。

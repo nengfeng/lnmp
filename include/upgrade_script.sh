@@ -19,6 +19,8 @@ if [ -z "${_DOWNLOAD_VERIFY_SH_LOADED:-}" ]; then
   _download_verify_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
   if [ -n "$_download_verify_dir" ] && [ -f "${_download_verify_dir}/download-verify.sh" ]; then
     . "${_download_verify_dir}/download-verify.sh"
+  else
+    echo "LNMP upgrade: include/download-verify.sh is missing; self-upgrade will be refused." >&2
   fi
 fi
 
@@ -46,8 +48,10 @@ _upgrade_fetch_text() {
 # Tracked wrapper used by Upgrade_Script: routes through the shared
 # accelerator fallback and records where the manifest came from.
 _upgrade_fetch_manifest() {
-  dv_github_fetch _upgrade_fetch_text "$@"
+  local rc=0
+  dv_github_fetch _upgrade_fetch_text "$@" || rc=$?
   _UPGRADE_FETCH_SOURCE="${_DV_FETCH_SOURCE}"
+  return "${rc}"
 }
 
 # Download the release archive, with accelerator fallback.
@@ -60,8 +64,10 @@ _upgrade_wget_asset() {
 # Tracked wrapper used by Upgrade_Script; _UPGRADE_DOWNLOAD_SOURCE stays the
 # single source record for the archive.
 _upgrade_download_asset() {
-  dv_github_fetch _upgrade_wget_asset "$@"
+  local rc=0
+  dv_github_fetch _upgrade_wget_asset "$@" || rc=$?
   _UPGRADE_DOWNLOAD_SOURCE="${_DV_FETCH_SOURCE}"
+  return "${rc}"
 }
 
 _upgrade_set_conf_value() {
@@ -113,6 +119,10 @@ _upgrade_exit_trap() {
 }
 
 Upgrade_Script() {
+  if ! command -v dv_github_fetch >/dev/null 2>&1 || ! command -v dv_verify_file >/dev/null 2>&1; then
+    echo "${CFAILURE}LNMP upgrade failed: include/download-verify.sh is missing. Your files were not modified.${CEND}"
+    return 1
+  fi
   pushd "${current_dir}" > /dev/null || return 1
   local release_url="https://github.com/nengfeng/lnmp/releases/latest/download/lnmp.tar.gz"
   local manifest_base="https://raw.githubusercontent.com/nengfeng/lnmp/main"

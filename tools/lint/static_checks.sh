@@ -705,10 +705,14 @@ for vn_py in verynginx_admin_hash.py verynginx_verify_hooks.py \
              verynginx_list_configs.py; do
   [ -f "include/${vn_py}" ] || { echo "  include/${vn_py} is missing (extracted python3 helpers)"; vn_ok=0; }
 done
-grep -qF '_verynginx_py_dir' include/verynginx.sh || {
-  echo "  include/verynginx.sh no longer wires the extracted python3 helpers"
-  vn_ok=0
-}
+for vn_py in verynginx_admin_hash.py verynginx_verify_hooks.py \
+             verynginx_helper_required.py verynginx_render_hooks.py \
+             verynginx_list_configs.py; do
+  grep -qF '"${_verynginx_py_dir}/'"${vn_py}"'"' include/verynginx.sh || {
+    echo "  include/verynginx.sh does not invoke ${_verynginx_py_dir}/${vn_py} via _verynginx_py_dir"
+    vn_ok=0
+  }
+done
 grep -q 'include/verynginx.sh' addons.sh || {
   echo "  addons.sh does not source include/verynginx.sh"
   vn_ok=0
@@ -972,10 +976,14 @@ if printf '%s\n' "$clean_pkg_body" | grep -q 'default_prefix'; then
   vn_ok=0
 fi
 if command -v python3 >/dev/null 2>&1; then
-  python3 -c 'import ast; ast.parse(open("include/verynginx_tool.py", encoding="utf-8").read())' || {
-    echo "  include/verynginx_tool.py does not compile"
-    vn_ok=0
-  }
+  for vn_py in include/verynginx_tool.py include/verynginx_admin_hash.py \
+               include/verynginx_verify_hooks.py include/verynginx_helper_required.py \
+               include/verynginx_render_hooks.py include/verynginx_list_configs.py; do
+    python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "${vn_py}" || {
+      echo "  ${vn_py} does not compile"
+      vn_ok=0
+    }
+  done
 fi
 post_upgrade_body=$(sed -n '/^verynginx_post_upgrade_check()/,/^}/p' include/verynginx.sh)
 printf '%s\n' "$post_upgrade_body" | grep -q '_verynginx_verify_firewall_helper || rc=1' \
@@ -1091,6 +1099,10 @@ for token in '${dst}.lnmp-tmp.$$' 'mv -f "${tmp}" "${dst}"'; do
 done
 grep -q 'SIGTERM mid-overlay' tools/test_upgrade_script.sh || {
   echo "  self-upgrade tests no longer cover SIGTERM rollback"
+  su_ok=0
+}
+grep -q 'tarball download failure' tools/test_upgrade_script.sh || {
+  echo "  self-upgrade tests no longer cover tarball download failure rc propagation"
   su_ok=0
 }
 

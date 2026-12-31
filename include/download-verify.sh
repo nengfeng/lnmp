@@ -21,6 +21,10 @@
 # This module is self-contained: no colors, no die_hard, no other includes.
 # Failures are return codes; callers print their own messages.
 
+if [ -n "${_DOWNLOAD_VERIFY_SH_LOADED:-}" ]; then
+  return 0 2>/dev/null || exit 0
+fi
+
 _DV_FETCH_SOURCE=""
 
 # dv_hash <file> <algo>  -> prints the digest, rc 0
@@ -125,3 +129,5 @@ dv_atomic_replace() {
   rm -f "${tmp}" 2>/dev/null || true
   return 1
 }
+
+_DOWNLOAD_VERIFY_SH_LOADED=1
