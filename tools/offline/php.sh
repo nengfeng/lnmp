@@ -5,6 +5,7 @@
 # and is executed by tools/test_offline.sh for CI.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_lib.sh"
 
+# shellcheck disable=SC1090  # _unit_lib is set by _lib.sh, sourced above
 . "${_unit_lib}"
 
 # ---- PHP option window helpers (include/common.sh) ----
