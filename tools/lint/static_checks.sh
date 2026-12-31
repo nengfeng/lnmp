@@ -1009,7 +1009,7 @@ elif ! bash tools/prepare_release.sh --check; then
   rel_ok=0
 fi
 grep -q 'prepare_release.sh" --check' tools/test_prepare_release.sh \
-  && grep -q 'tools/test_prepare_release.sh' tools/test_offline.sh \
+  && grep -rq 'test_prepare_release.sh' tools/test_offline.sh tools/offline/ \
   && grep -q 'tools/prepare_release.sh "${VERSION}"' .github/workflows/release.yml \
   && grep -q 'git add install.sh CHANGELOG.md' .github/workflows/release.yml || {
   echo "  tests or release workflow no longer exercise the release metadata helper"
@@ -1051,7 +1051,7 @@ grep -q '^script_sha256=' options.conf || {
   echo "  options.conf is missing script_sha256"
   su_ok=0
 }
-[ -f tools/test_upgrade_script.sh ] && grep -q 'tools/test_upgrade_script.sh' tools/test_offline.sh || {
+[ -f tools/test_upgrade_script.sh ] && grep -rq 'test_upgrade_script.sh' tools/test_offline.sh tools/offline/ || {
   echo "  tests do not cover self-upgrade integrity"
   su_ok=0
 }
@@ -1148,7 +1148,7 @@ printf '%s\n' "${upgrade_cacert_body}" | grep -q 'cacert.pem.sha256' \
   echo "  upgrade.sh Upgrade_Cacert no longer verifies SHA256 or reports failures"
   ca_ok=0
 }
-[ -f tools/test_cacert_update.sh ] && grep -q 'tools/test_cacert_update.sh' tools/test_offline.sh || {
+[ -f tools/test_cacert_update.sh ] && grep -rq 'test_cacert_update.sh' tools/test_offline.sh tools/offline/ || {
   echo "  tests do not cover the CA bundle update mechanism"
   ca_ok=0
 }
@@ -1186,7 +1186,7 @@ grep -q 'include/components.sh' upgrade.sh \
   echo "  upgrade.sh no longer shows versions through include/components.sh"
   cc_ok=0
 }
-[ -f tools/test_options.sh ] && grep -q 'tools/test_options.sh' tools/test_offline.sh || {
+[ -f tools/test_options.sh ] && grep -rq 'test_options.sh' tools/test_offline.sh tools/offline/ || {
   echo "  tests do not cover the component catalog/options validator"
   cc_ok=0
 }
@@ -1219,7 +1219,7 @@ grep -q '^\. ./include/version-utils.sh' update_versions.sh || {
   echo "  update_versions.sh no longer sources include/version-utils.sh"
   vu_ok=0
 }
-[ -f tools/test_version_utils.sh ] && grep -q 'tools/test_version_utils.sh' tools/test_offline.sh || {
+[ -f tools/test_version_utils.sh ] && grep -rq 'test_version_utils.sh' tools/test_offline.sh tools/offline/ || {
   echo "  tests do not cover include/version-utils.sh"
   vu_ok=0
 }

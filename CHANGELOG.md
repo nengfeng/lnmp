@@ -14,6 +14,8 @@ fixes, they are grouped by area rather than listed one by one.
 
 ### 修复
 
+- **离线测试单体拆分为按域套件**：`tools/test_offline.sh`（约 1700 行）拆为 `tools/offline/` 下 7 个独立套件（download/deps/services/php/db/web/meta）加共享的 `_lib.sh`（stub 环境）与 `_units.sh`（web/php/db 单元加载），`test_offline.sh` 退化为聚合器（逐套件子进程执行，任一失败即非零）。断言内容逐字保留、执行顺序近似保真；每个套件可本机单独运行，无需等 CI 才能定位失败。静态护栏中 5 处「测试覆盖」引用同步指向套件目录。
+
 - **抽取共享的下载→校验→原子落盘原语**：新增自包含的 `include/download-verify.sh`（`dv_hash`/`dv_hash_is_valid`/`dv_verify_file`/`dv_fetch`/`dv_github_fetch`/`dv_atomic_replace`），把此前分散在 `upgrade_script.sh`（自升级两份加速器回退逻辑）、`upgrade.sh` 的 `Upgrade_Cacert`、`update_cacert.sh` 各自手写的「来源追踪、哈希格式校验、摘要比对、原子替换」收敛到一处，行为逐项保持等价（含 direct/accelerator 差异化超时）；自升级的同源加速器包+哈希自证拒绝、错误消息与退出码不变。`update_cacert.sh` 现强制依赖该模块（缺失即报错退出）。
 
 - **自升级覆盖原子化与信号中断回滚**：`include/upgrade_script.sh` 改为同目录临时文件 `cp -a` + `mv -f` 原子替换覆盖（不再截断运行中 inode），文件级备份覆盖所有目标文件；`EXIT` trap 与 `HUP`/`INT`/`TERM` 信号处理共用统一回滚函数（回滚期间忽略后续信号，回滚失败保留现场告警），覆盖失败或收到信号中断都会删除新增文件、从备份恢复旧文件与旧校验 pin，避免重跑误判“已是最新”。`options.conf` 合并改为当前 shell 读取并在暂存与覆盖后均保持 `0600` 权限。新增模拟 SIGTERM 中断回滚后重跑成功的离线用例。
