@@ -487,21 +487,84 @@ _verynginx_print_summary() {
   echo "${CWARNING}Vhosts from nested includes or manual includes still need the *by_lua_file hooks.${CEND}"
 }
 
+# Every server{} block that references any VeryNginx hook must carry all three
+# hooks (rewrite/access/log) for that prefix: flags counted across different
+# files could otherwise mask a half-patched site.
 _verynginx_verify_vhost_hooks() {
-  local nginx_conf=$1 vn_dir=$2 f re
-  local found_rewrite=n found_access=n found_log=n files=0
-  re=${vn_dir//./\\.}
+  local nginx_conf=$1 vn_dir=$2 f
+  local files=()
   while IFS= read -r f; do
-    [ -n "${f}" ] || continue
-    files=$((files + 1))
-    grep -Eq "^[[:space:]]*rewrite_by_lua_file[[:space:]]+\"?${re}/on_rewrite\.lua\"?[[:space:]]*;" "${f}" 2>/dev/null && found_rewrite=y
-    grep -Eq "^[[:space:]]*access_by_lua_file[[:space:]]+\"?${re}/on_access\.lua\"?[[:space:]]*;" "${f}" 2>/dev/null && found_access=y
-    grep -Eq "^[[:space:]]*log_by_lua_file[[:space:]]+\"?${re}/on_log\.lua\"?[[:space:]]*;" "${f}" 2>/dev/null && found_log=y
+    [ -n "${f}" ] && files+=("${f}")
   done < <(_verynginx_list_config_files "${nginx_conf}")
-  if [ "${files}" -eq 0 ] || [ "${found_rewrite}" != y ] \
-    || [ "${found_access}" != y ] || [ "${found_log}" != y ]; then
-    echo "${CFAILURE}VeryNginx vhost hooks are missing from nginx.conf/included vhosts.${CEND}"
-    echo "${CWARNING}Expected rewrite/access/log *_by_lua_file hooks for ${vn_dir}.${CEND}"
+  if [ "${#files[@]}" -eq 0 ] || ! command -v python3 >/dev/null 2>&1 \
+    || ! python3 - "${vn_dir}" "${files[@]}" <<'PYEOF'
+import re
+import sys
+
+vn_dir = sys.argv[1].rstrip('/')
+
+
+def strip_comments(text):
+    out = []
+    for line in text.splitlines():
+        quote = None
+        for i, ch in enumerate(line):
+            if quote:
+                if ch == quote:
+                    quote = None
+            elif ch in '"\'':
+                quote = ch
+            elif ch == '#':
+                line = line[:i]
+                break
+        out.append(line)
+    return '\n'.join(out)
+
+
+def server_blocks(text):
+    for m in re.finditer(r'(?<![A-Za-z0-9_])server\s*\{', text):
+        start = text.index('{', m.start())
+        depth = 0
+        for i in range(start, len(text)):
+            if text[i] == '{':
+                depth += 1
+            elif text[i] == '}':
+                depth -= 1
+                if depth == 0:
+                    yield text[start + 1:i]
+                    break
+
+
+def hook_re(directive, lua):
+    return re.compile(
+        r'(?<![A-Za-z0-9_])' + directive + r'\s+"?'
+        + re.escape(vn_dir) + r'/' + re.escape(lua) + r'"?\s*;'
+    )
+
+
+r_re = hook_re('rewrite_by_lua_file', 'on_rewrite.lua')
+a_re = hook_re('access_by_lua_file', 'on_access.lua')
+l_re = hook_re('log_by_lua_file', 'on_log.lua')
+complete = 0
+incomplete = 0
+for path in sys.argv[2:]:
+    try:
+        with open(path, encoding='utf-8', errors='replace') as fh:
+            text = strip_comments(fh.read())
+    except OSError:
+        continue
+    for block in server_blocks(text):
+        flags = (bool(r_re.search(block)), bool(a_re.search(block)), bool(l_re.search(block)))
+        if any(flags):
+            if all(flags):
+                complete += 1
+            else:
+                incomplete += 1
+sys.exit(0 if complete > 0 and incomplete == 0 else 1)
+PYEOF
+  then
+    echo "${CFAILURE}VeryNginx vhost hooks are missing or incomplete in a server block.${CEND}"
+    echo "${CWARNING}Every hooked server block needs rewrite/access/log *_by_lua_file hooks for ${vn_dir}.${CEND}"
     return 1
   fi
   return 0
@@ -1030,6 +1093,11 @@ _verynginx_rollback_helper_state() {
     while IFS= read -r path; do
       [ -n "${path}" ] || continue
       saved=$(awk -F '\t' -v p="${path}" '$1 == p { print $2; exit }' "${helper_dir}/artifact-manifest" 2>/dev/null)
+      # A pre-existing live runtime dir holds the active helper's unix socket
+      # inode; rm+cp would orphan listeners and break a still-running helper.
+      if [ "${path}" = "${verynginx_runtime_dir}" ] && [ -n "${saved}" ]; then
+        continue
+      fi
       rm -rf -- "${path}" || rc=1
       if [ -n "${saved}" ]; then
         mkdir -p "$(dirname "${path}")" || { rc=1; continue; }
@@ -1079,8 +1147,13 @@ _verynginx_rollback_nginx_conf() {
   return 1
 }
 
+# Set to 1 when rollback could not reload nginx back to the old config: in that
+# case running workers may still execute code under the failed install prefix.
+_VERY_NGINX_KEEP_PREFIX=0
+
 _verynginx_rollback_install() {
   local nginx_conf=$1 backup=$2 snap_dir=$3 rc=0
+  _VERY_NGINX_KEEP_PREFIX=0
   if ! _verynginx_restore_configs "${nginx_conf}" "${snap_dir}"; then
     echo "${CFAILURE}Failed to restore all nginx configuration files.${CEND}"
     _verynginx_rollback_nginx_conf "${nginx_conf}" "${backup}" || true
@@ -1092,12 +1165,46 @@ _verynginx_rollback_install() {
   fi
   if [ "${rc}" -eq 0 ] && [ -x "${web_install_dir}/sbin/nginx" ]; then
     if "${web_install_dir}/sbin/nginx" -t >/dev/null 2>&1; then
-      echo "${CWARNING}Rolled back nginx.conf, included vhosts and Firewall Helper; nginx -t passed.${CEND}"
+      # Upstream reloaded nginx mid-install; reload again so workers actually
+      # drop the failed VeryNginx config before callers remove its prefix.
+      if _verynginx_reload_nginx >/dev/null 2>&1; then
+        echo "${CWARNING}Rolled back nginx.conf, included vhosts and Firewall Helper; reloaded nginx.${CEND}"
+      else
+        echo "${CFAILURE}nginx reload failed after rollback; keeping prefix and snapshot for recovery.${CEND}"
+        _VERY_NGINX_KEEP_PREFIX=1
+        rc=1
+      fi
     else
       echo "${CFAILURE}nginx -t failed after rollback; inspect restored configuration manually.${CEND}"
       rc=1
     fi
   fi
+  return "${rc}"
+}
+
+# Remove only prefix artifacts created by the failed install. Never touch the
+# prefix when rollback itself failed (running workers may still depend on it).
+_verynginx_rollback_prefix_artifacts() {
+  local prefix_created=$1 rollback_rc=$2 snap=$3 after_list rel rc=0
+  [ "${_VERY_NGINX_KEEP_PREFIX:-0}" -ne 1 ] || return 0
+  if [ "${prefix_created}" = n ] && [ "${rollback_rc}" -ne 0 ]; then
+    return 0
+  fi
+  if [ "${prefix_created}" = y ]; then
+    if [ -d "${verynginx_install_dir}" ]; then
+      rm -rf -- "${verynginx_install_dir}" || return 1
+    fi
+    return 0
+  fi
+  after_list="${snap}/vn-prefix-files.after"
+  [ -f "${snap}/vn-prefix-files.before" ] && [ -d "${verynginx_install_dir}" ] || return 0
+  (cd "${verynginx_install_dir}" \
+    && find . -mindepth 1 \( -type f -o -type l \) -print | sed 's@^\./@@' | LC_ALL=C sort) \
+    > "${after_list}" 2>/dev/null || return 1
+  while IFS= read -r rel; do
+    [ -n "${rel}" ] || continue
+    rm -f -- "${verynginx_install_dir}/${rel}" 2>/dev/null || rc=1
+  done < <(LC_ALL=C comm -13 "${snap}/vn-prefix-files.before" "${after_list}")
   return "${rc}"
 }
 
@@ -1111,7 +1218,10 @@ install_verynginx() {
 
   verynginx_check_prereqs || return 1
 
-  if verynginx_is_installed; then
+  # Both files on disk AND nginx.conf activation are required: a failed
+  # earlier run may have left on_access.lua/config.json without an active
+  # config, and treating that as "already installed" would wedge upgrades.
+  if verynginx_is_installed && verynginx_is_enabled; then
     echo "${CWARNING}VeryNginx is already installed at $(get_verynginx_dir).${CEND}"
     echo "${CWARNING}Use ${verynginx_install_dir}/tools/upgrade.sh to upgrade it.${CEND}"
     return 0
@@ -1162,6 +1272,11 @@ install_verynginx() {
   fi
 
   [ -e "${verynginx_install_dir}" ] || prefix_created=y
+  if [ "${prefix_created}" = n ] && [ -d "${verynginx_install_dir}" ]; then
+    (cd "${verynginx_install_dir}" \
+      && find . -mindepth 1 \( -type f -o -type l \) -print | sed 's@^\./@@' | LC_ALL=C sort) \
+      > "${snapshot_dir}/vn-prefix-files.before" 2>/dev/null || true
+  fi
   if ! _verynginx_prepare_admin "${src_dir}"; then
     if [ "${prefix_created}" = y ]; then
       rm -rf -- "${verynginx_install_dir}"
@@ -1181,9 +1296,7 @@ install_verynginx() {
       echo "${CFAILURE}Failed to remove legacy ngx_lua_waf include from ${nginx_conf}.${CEND}"
       rollback_rc=0
       _verynginx_rollback_install "${nginx_conf}" "${backup}" "${snapshot_dir}" || rollback_rc=1
-      if [ "${prefix_created}" = y ]; then
-        rm -rf -- "${verynginx_install_dir}"
-      fi
+      _verynginx_rollback_prefix_artifacts "${prefix_created}" "${rollback_rc}" "${snapshot_dir}" || rollback_rc=1
       if [ "${rollback_rc}" -eq 0 ]; then
         rm -rf -- "${snapshot_dir}"
       else
@@ -1205,9 +1318,7 @@ install_verynginx() {
     echo "${CFAILURE}VeryNginx install-lnmp.sh failed (exit ${rc}).${CEND}"
     rollback_rc=0
     _verynginx_rollback_install "${nginx_conf}" "${backup}" "${snapshot_dir}" || rollback_rc=1
-    if [ "${prefix_created}" = y ] && [ -d "${verynginx_install_dir}" ]; then
-      rm -rf -- "${verynginx_install_dir}"
-    fi
+    _verynginx_rollback_prefix_artifacts "${prefix_created}" "${rollback_rc}" "${snapshot_dir}" || rollback_rc=1
     if [ "${rollback_rc}" -eq 0 ]; then
       rm -rf -- "${snapshot_dir}"
     else
@@ -1221,9 +1332,7 @@ install_verynginx() {
     echo "${CFAILURE}nginx -t failed after VeryNginx install.${CEND}"
     rollback_rc=0
     _verynginx_rollback_install "${nginx_conf}" "${backup}" "${snapshot_dir}" || rollback_rc=1
-    if [ "${prefix_created}" = y ] && [ -d "${verynginx_install_dir}" ]; then
-      rm -rf -- "${verynginx_install_dir}"
-    fi
+    _verynginx_rollback_prefix_artifacts "${prefix_created}" "${rollback_rc}" "${snapshot_dir}" || rollback_rc=1
     if [ "${rollback_rc}" -eq 0 ]; then
       rm -rf -- "${snapshot_dir}"
     else
@@ -1238,9 +1347,7 @@ install_verynginx() {
     echo "${CWARNING}lua-resty dependencies, reload status and Firewall Helper units/socket.${CEND}"
     rollback_rc=0
     _verynginx_rollback_install "${nginx_conf}" "${backup}" "${snapshot_dir}" || rollback_rc=1
-    if [ "${prefix_created}" = y ] && [ -d "${verynginx_install_dir}" ]; then
-      rm -rf -- "${verynginx_install_dir}"
-    fi
+    _verynginx_rollback_prefix_artifacts "${prefix_created}" "${rollback_rc}" "${snapshot_dir}" || rollback_rc=1
     if [ "${rollback_rc}" -eq 0 ]; then
       rm -rf -- "${snapshot_dir}"
     else
@@ -1396,25 +1503,54 @@ _verynginx_keep_configs() {
     return 1
   }
   for local_file in VERSION COMMIT; do
-    if [ -f "${vn_dir}/${local_file}" ]; then
-      /bin/mv "${vn_dir}/${local_file}" "${keep_dir}/" || {
-        echo "${CFAILURE}Failed to preserve ${vn_dir}/${local_file}.${CEND}"
-        return 1
-      }
+    if [ -f "${vn_dir}/${local_file}" ] && ! cp -a -- "${vn_dir}/${local_file}" "${keep_dir}/"; then
+      rm -f -- "${keep_dir}/VERSION" "${keep_dir}/COMMIT"
+      /bin/mv "${keep_dir}" "${vn_dir}/configs" 2>/dev/null || true
+      echo "${CFAILURE}Failed to preserve ${vn_dir}/${local_file}; restored configs directory.${CEND}"
+      return 1
     fi
   done
   echo "${CMSG}VeryNginx rules preserved: ${keep_dir}${CEND}"
   return 0
 }
 
+# Apply the cleaned nginx configuration to running workers while the VN prefix
+# is still on disk. Once this succeeds, later file-removal errors cannot leave
+# running nginx pointing at half-deleted lua paths.
+_verynginx_apply_cleaned_config() {
+  if [ -x "${web_install_dir}/sbin/nginx" ]; then
+    if ! "${web_install_dir}/sbin/nginx" -t; then
+      echo "${CFAILURE}nginx -t failed after VeryNginx config cleanup.${CEND}"
+      echo "${CWARNING}VeryNginx prefix was kept; inspect nginx configuration and reload manually.${CEND}"
+      return 1
+    fi
+    # LNMP installs every web engine (including OpenResty) under the
+    # systemd unit/service name "nginx".
+    local svc=nginx
+    if command -v svc_reload >/dev/null 2>&1; then
+      svc_reload "${svc}" || echo "${CWARNING}${svc} reload failed; reload it manually.${CEND}"
+    else
+      "${web_install_dir}/sbin/nginx" -s reload 2>/dev/null \
+        || echo "${CWARNING}${svc} reload failed; reload it manually.${CEND}"
+    fi
+  fi
+  return 0
+}
+
 uninstall_verynginx() {
-  if ! verynginx_is_installed; then
+  # Also clean up partial installs: config hooks present while marker files
+  # are gone (or vice versa). Only a completely clean system is a no-op.
+  local vn_dir nginx_conf
+  nginx_conf=$(_verynginx_nginx_conf 2>/dev/null || true)
+  if ! verynginx_is_installed && ! verynginx_is_enabled \
+    && ! _verynginx_infer_dir >/dev/null 2>&1 \
+    && { [ -z "${nginx_conf}" ] || ! grep -Eq '(on_rewrite|on_access|on_log)\.lua' "${nginx_conf}" 2>/dev/null; }; then
     echo "${CWARNING}VeryNginx is not installed.${CEND}"
     return 0
   fi
 
-  local vn_dir nginx_conf
-  vn_dir=$(get_verynginx_dir) || vn_dir="${verynginx_install_dir}"
+  vn_dir=$(get_verynginx_dir)
+  [ -n "${vn_dir}" ] || vn_dir="${verynginx_install_dir}"
   if ! vn_dir=$(_verynginx_safe_prefix "${vn_dir}"); then
     echo "${CFAILURE}Refusing to uninstall unsafe VeryNginx prefix: ${vn_dir}${CEND}"
     return 1
@@ -1431,29 +1567,13 @@ uninstall_verynginx() {
     echo "${CFAILURE}Failed to clean VeryNginx from ${nginx_conf}.${CEND}"
     return 1
   }
+  _verynginx_apply_cleaned_config || return 1
 
   _verynginx_keep_configs "${vn_dir}" || return 1
   _verynginx_remove_firewall_helper
   if ! rm -rf "${vn_dir}"; then
     echo "${CFAILURE}Failed to remove ${vn_dir}.${CEND}"
     return 1
-  fi
-
-  if [ -x "${web_install_dir}/sbin/nginx" ]; then
-    if ! "${web_install_dir}/sbin/nginx" -t; then
-      echo "${CFAILURE}nginx -t failed after VeryNginx removal.${CEND}"
-      echo "${CWARNING}Check ${nginx_conf}; backups were kept beside it.${CEND}"
-      return 1
-    fi
-    # LNMP installs every web engine (including OpenResty) under the
-    # systemd unit/service name "nginx".
-    local svc=nginx
-    if command -v svc_reload >/dev/null 2>&1; then
-      svc_reload "${svc}" || echo "${CWARNING}${svc} reload failed; reload it manually.${CEND}"
-    else
-      "${web_install_dir}/sbin/nginx" -s reload 2>/dev/null \
-        || echo "${CWARNING}${svc} reload failed; reload it manually.${CEND}"
-    fi
   fi
 
   echo "${CSUCCESS}VeryNginx uninstalled successfully.${CEND}"

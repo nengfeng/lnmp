@@ -183,7 +183,7 @@ Uninstall_Web() {
   # VeryNginx lives outside the web-server tree and injects into nginx.conf
   # plus every vhost. Remove it first so the later nginx stop/rm cannot leave
   # dangling includes behind.
-  if verynginx_is_installed; then
+  if verynginx_is_installed || verynginx_is_enabled; then
     echo "${CMSG}Uninstalling VeryNginx...${CEND}"
     uninstall_verynginx || return 1
   fi

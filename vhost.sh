@@ -875,9 +875,9 @@ Add_Vhost() {
       if verynginx_include=$(verynginx_vhost_hooks "${verynginx_dir}"); then
         echo "${CMSG}VeryNginx WAF enabled for this vhost${CEND}"
       else
-        verynginx_include=""
-        echo "${CFAILURE}VeryNginx WAF hooks could not be generated; this vhost will NOT have WAF enabled.${CEND}"
-        echo "${CWARNING}Fix the VeryNginx installation and add the hooks manually.${CEND}"
+        echo "${CFAILURE}VeryNginx WAF hooks could not be generated; refusing to create an unprotected vhost.${CEND}"
+        echo "${CWARNING}Fix the VeryNginx installation and retry vhost creation.${CEND}"
+        return 1
       fi
     else
       echo "${CWARNING}VeryNginx WAF not installed. Use ./addons.sh --verynginx -i to install.${CEND}"

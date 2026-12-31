@@ -940,7 +940,7 @@ if grep -q '^/VeryNginx$' .gitignore || ! grep -q '^/VeryNginx/luajit2/$' .gitig
   vn_ok=0
 fi
 grep -q 'if verynginx_include=$(verynginx_vhost_hooks' vhost.sh \
-  && grep -q 'will NOT have WAF enabled' vhost.sh || {
+  && grep -q 'refusing to create an unprotected vhost' vhost.sh || {
   echo "  vhost.sh does not handle VeryNginx hook generation failure"
   vn_ok=0
 }
@@ -1211,6 +1211,27 @@ grep -q '^\. ./include/version-utils.sh' update_versions.sh || {
   vu_ok=0
 }
 [ "$vu_ok" -eq 1 ] && echo "  OK" || FAIL=1
+
+echo "== 33. VeryNginx/vhost transactional and fail-closed guards [HARD] =="
+vn_guard_ok=1
+for token in '_verynginx_rollback_prefix_artifacts' \
+  'verynginx_is_installed && verynginx_is_enabled' \
+  '_verynginx_apply_cleaned_config' 'incomplete == 0'; do
+  grep -qF "${token}" include/verynginx.sh || {
+    echo "  include/verynginx.sh is missing guard: ${token}"
+    vn_guard_ok=0
+  }
+done
+sed -n '/^Uninstall_Web()/,/^}/p' uninstall.sh | grep -q 'verynginx_is_enabled' || {
+  echo "  uninstall.sh Uninstall_Web must clean up VeryNginx even when only hooks remain"
+  vn_guard_ok=0
+}
+vu_add_body=$(sed -n '/^Add_Vhost()/,/^}/p' vhost.sh)
+printf '%s\n' "$vu_add_body" | grep -q 'refusing to create an unprotected vhost' || {
+  echo "  Add_Vhost must fail closed when VeryNginx hooks cannot be rendered"
+  vn_guard_ok=0
+}
+[ "$vn_guard_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
 echo ""
 [ "$FAIL" -eq 0 ] && { echo "STATIC CHECKS: PASS"; exit 0; } || { echo "STATIC CHECKS: FAIL"; exit 1; }

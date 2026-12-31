@@ -20,6 +20,10 @@ fixes, they are grouped by area rather than listed one by one.
 
 - **发布流水线串行化并消除 latest 资产/清单错位窗口**：`release.yml` 增加 `concurrency`（`cancel-in-progress: false`），调整发布顺序为：推 tag → 创建 draft Release（draft 不会成为 latest）→ `gh release download` 回读核对上传资产 SHA256 → 推 `main` 的 md5/sha256 清单 → `gh release edit --draft=false --latest` 公开。`rebuild=true` 要求远端 tag 已存在，删除旧 Release/tag 失败即中止不再 `|| true` 吞错，且重建非当前 latest 的旧版本时用 `--latest=false` 不抢占最新标识；推 `main` 失败会清理已暂存的 draft Release。
 
+- **VeryNginx 安装/回滚/卸载状态一致性加固**：安装回滚在 `nginx -t` 通过后重新 `_verynginx_reload_nginx`（上游安装中途已 reload，避免运行中 worker 仍用失败配置却删掉前缀）；仅当回滚成功才清理前缀，且 `prefix_created=n` 时只删除本次新增的 prefix 文件；回滚 helper 状态时若快照中 runtime_dir 已存在则保留活跃 socket inode 不做 `rm+cp`。`install_verynginx` 的“已安装”短路条件改为 `verynginx_is_installed && verynginx_is_enabled`（半装/未激活自动重装修复）。`uninstall_verynginx` 与 `uninstall.sh` 入口支持清理“仅残留 nginx 钩子但文件缺失”的残留；清理 nginx.conf 后立即 `nginx -t` + reload（前缀尚在）再删文件，`_verynginx_keep_configs` 部分失败自动回移 configs。
+
+- **VeryNginx vhost 钩子验证改为按 server 块粒度**：`_verynginx_verify_vhost_hooks` 用 Python 解析每个 `server {}` 块（去注释后匹配大括号），凡引用任一 VN 钩子的 server 块必须同时具备 rewrite/access/log 三个钩子，且至少存在一个完整块（此前跨文件累加标志会漏判 A 站缺一半、B 站缺另一半）。`vhost.sh` 的 `Add_Vhost` 在 VN 钩子渲染失败时改为 `return 1` 拒绝创建无 WAF 保护的站点（与 TLS 片段失败一致）。
+
 - **修复旧密码字符导致 `upgrade.sh` 启动即退出**：`validate_options` 不再拒绝 `options.conf` 中已有的 `dbrootpwd`/`dbpostgrespwd` 含 `+`、`|`、`&` 的配置（该限制仅适用于安装/改密时输入的新密码），避免历史/手工配置在进入升级菜单或执行 `--script` 自升级前被拦截，也与 `upgrade_script.sh` 保留此类值的合并逻辑一致。新增回归断言与静态护栏第 31 项检查。
 
 - **拆分 MySQL/MariaDB 配置模板模块**：将 `include/db-common.sh` 的 my.cnf 配置/调优模板函数（`config_my_cnf_scenario`、`config_my_cnf_memory`、`generate_my_cnf` 及别名）拆到 `include/mysql-config.sh` 并由 `include/db-common.sh` source（主文件约 1184 → 727 行）；静态护栏第 16 项补充模块接线检查。

@@ -931,6 +931,21 @@ _verynginx_rollback_install "${web_install_dir}/conf/nginx.conf" \
   || ko "rollback did not restore pre-existing helper state"
 rm -f "${verynginx_systemd_dir}/firewall-helper.service"
 
+# When runtime_dir already existed at snapshot time, rollback must not rm/cp
+# it (preserves the live unix socket inode).
+mkdir -p "${verynginx_runtime_dir}"
+_rollback_snap2="$work/rollback-pre/snap2"
+mkdir -p "$_rollback_snap2"
+_verynginx_snapshot_configs "${web_install_dir}/conf/nginx.conf" "$_rollback_snap2" >/dev/null 2>&1
+_verynginx_snapshot_helper_state "$_rollback_snap2" "${web_install_dir}/conf/nginx.conf" >/dev/null 2>&1
+# Stand in for the live socket inode owned by a running helper.
+printf 'live-socket-placeholder\n' > "${verynginx_runtime_dir}/firewall-helper.sock"
+_verynginx_rollback_helper_state "$_rollback_snap2" >/dev/null 2>&1
+[ "$(cat "${verynginx_runtime_dir}/firewall-helper.sock" 2>/dev/null)" = "live-socket-placeholder" ] \
+  && ok "rollback preserves pre-existing helper runtime dir and live socket inode" \
+  || ko "rollback replaced pre-existing helper runtime dir (would orphan socket inode)"
+rm -rf "${verynginx_runtime_dir}"
+
 echo "== shared TLS fingerprint include helper =="
 mkdir -p "$work/vn-tls/nginx_conf"
 printf 'ssl_client_hello_by_lua_block { }\n' > "$work/vn-tls/nginx_conf/tls-fingerprint.conf"
@@ -972,6 +987,25 @@ if _verynginx_verify_vhost_hooks "$work/verify-missing.conf" "$verynginx_install
   ko "post-install hook check accepted missing rewrite/log hooks"
 else
   ok "post-install hook check rejects missing vhost hooks"
+fi
+# Hooks split across two different server blocks must NOT sum to a pass.
+cat > "$work/verify-split.conf" <<EOF
+http {
+    server {
+        listen 80;
+        rewrite_by_lua_file ${verynginx_install_dir}/on_rewrite.lua;
+    }
+    server {
+        listen 81;
+        access_by_lua_file ${verynginx_install_dir}/on_access.lua;
+        log_by_lua_file ${verynginx_install_dir}/on_log.lua;
+    }
+}
+EOF
+if _verynginx_verify_vhost_hooks "$work/verify-split.conf" "$verynginx_install_dir" >/dev/null 2>&1; then
+  ko "post-install hook check accepted hooks split across different server blocks"
+else
+  ok "post-install hook check requires all three hooks inside the same server block"
 fi
 
 lua_root="$work/lua-root"
@@ -1224,8 +1258,8 @@ cmp -s "$work/nginx.before" "${web_install_dir}/conf/nginx.conf" \
   && [ ! -e "$verynginx_install_dir" ] \
   && [ ! -e "$verynginx_systemd_dir/firewall-helper.service" ] \
   && [ ! -e "$verynginx_helper_bin" ] && [ ! -e "$verynginx_runtime_dir" ] \
-  && ! grep -qx 'nginx' "$RELOAD_LOG" \
-  && ok "helper policy mismatch rolls back configs, prefix and helper without reload" \
+  && grep -qx 'nginx' "$RELOAD_LOG" \
+  && ok "helper policy mismatch rolls back configs, prefix and helper and reloads nginx" \
   || ko "helper policy mismatch rollback was incomplete"
 rm -rf "$work/vn-install-no-helper-mismatch"
 
@@ -1253,8 +1287,8 @@ cmp -s "$work/nginx.before" "${web_install_dir}/conf/nginx.conf" \
   && [ ! -e "$verynginx_systemd_dir/firewall-helper.service" ] \
   && [ ! -e "$verynginx_helper_bin" ] \
   && [ ! -e "$verynginx_runtime_dir" ] \
-  && ! grep -qx 'nginx' "$RELOAD_LOG" \
-  && ok "post-install verification failure restores configs/helper and skips reload" \
+  && grep -qx 'nginx' "$RELOAD_LOG" \
+  && ok "post-install verification failure restores configs/helper and reloads nginx" \
   || ko "post-install verification failure rollback was incomplete"
 
 echo "== nginx -t failure rolls back upstream changes and keeps the snapshot =="
@@ -1584,6 +1618,54 @@ uninstall_verynginx >/dev/null 2>&1
   && ok "OpenResty uninstall reloads the nginx service, not openresty" \
   || ko "OpenResty uninstall reloaded the wrong service"
 web_install_dir="$_old_web_dir"
+verynginx_install_dir="$_old_vn_dir"
+
+echo "== half-installed prefix (files without nginx.conf activation) is not a no-op =="
+mkdir -p "$work/vn-half/configs"
+: > "$work/vn-half/on_access.lua"
+printf '{}\n' > "$work/vn-half/configs/config.json"
+cp "$work/nginx.before" "${web_install_dir}/conf/nginx.conf"
+: > "$work/install-answers.log"
+_old_src_half="$verynginx_src_dir"
+verynginx_install_dir="$work/vn-half"
+verynginx_src_dir="$work/fake-src"
+verynginx_is_installed && half_looks=y || half_looks=n
+verynginx_is_enabled && half_on=y || half_on=n
+install_verynginx > "$work/install-half.out" 2>&1 || true
+if [ "$half_looks" = y ] && [ "$half_on" = n ] \
+   && [ -s "$work/install-answers.log" ] \
+   && ! grep -q 'VeryNginx is already installed' "$work/install-half.out"; then
+  ok "install_verynginx retries upstream install when files exist but activation is missing"
+else
+  ko "install_verynginx treated an unactivated half-install as already installed"
+fi
+verynginx_src_dir="$_old_src_half"
+verynginx_install_dir="$_old_vn_dir"
+
+echo "== uninstall cleans leftover nginx hooks even when prefix files are missing =="
+rm -rf "$work/vn-leftover"
+cat > "${web_install_dir}/conf/nginx.conf" <<EOF
+http {
+    lua_shared_dict vn_config 2m;
+    server {
+        listen 80;
+        rewrite_by_lua_file $work/vn-leftover/on_rewrite.lua;
+        access_by_lua_file $work/vn-leftover/on_access.lua;
+        log_by_lua_file $work/vn-leftover/on_log.lua;
+    }
+}
+EOF
+verynginx_install_dir="$work/vn-leftover"
+: > "$RELOAD_LOG"
+if ! verynginx_is_installed && verynginx_is_enabled \
+   && uninstall_verynginx >/dev/null 2>&1 \
+   && ! grep -q 'on_access.lua\|lua_shared_dict vn_config' "${web_install_dir}/conf/nginx.conf" \
+   && grep -qx 'nginx' "$RELOAD_LOG"; then
+  ok "uninstall_verynginx cleans hooks and reloads nginx even without marker files"
+else
+  ko "uninstall_verynginx skipped or failed on leftover hooks without prefix files"
+fi
+cp "$work/nginx.before" "${web_install_dir}/conf/nginx.conf"
 verynginx_install_dir="$_old_vn_dir"
 
 echo ""
