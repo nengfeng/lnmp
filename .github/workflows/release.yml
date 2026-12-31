@@ -38,6 +38,10 @@ on:
         default: false
         type: boolean
 
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
 permissions:
   contents: write   # push the two commits + the tag, create/delete the release
 
@@ -70,6 +74,10 @@ jobs:
           else
             # Rebuild: the tag is expected to exist; require install.sh to
             # already read this version so the rebuilt tag matches the tree.
+            if ! git ls-remote --tags origin "refs/tags/v${VERSION}" | grep -q .; then
+              echo "::error::rebuild=true but remote tag v${VERSION} does not exist"
+              exit 1
+            fi
             if ! grep -q "^  echo \"version: ${VERSION}\"" install.sh; then
               echo "::error::rebuild=true but install.sh version() is not ${VERSION}; bump it first or drop rebuild"
               exit 1
@@ -104,19 +112,25 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           REBUILD: ${{ inputs.rebuild }}
+          NOTES: ${{ inputs.notes }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          # Remember the current latest tag so rebuild of an older version does
+          # not steal the latest badge from a newer release.
+          prev_latest=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name 2>/dev/null || true)
+          printf '%s\n' "${prev_latest}" > "${RUNNER_TEMP}/prev-latest"
+
           if [ "${REBUILD}" = "true" ]; then
-            # Re-publish: drop the old tag + Release so they can be recreated
-            # from the current HEAD (which now contains the folded-in fixes).
-            git push origin --delete "v${VERSION}" 2>/dev/null || true
-            gh release delete "v${VERSION}" --yes 2>/dev/null || true
-            # checkout fetches all tags, so the local tag must go too or the
-            # `git tag -a` below fails with "tag already exists".
+            # Re-publish: require explicit success when removing the existing
+            # Release and remote tag (only tolerate an absent local tag).
+            if gh release view "v${VERSION}" >/dev/null 2>&1; then
+              gh release delete "v${VERSION}" --yes
+            fi
+            git push origin --delete "v${VERSION}"
             git tag -d "v${VERSION}" 2>/dev/null || true
           else
             git add install.sh CHANGELOG.md
@@ -130,6 +144,7 @@ jobs:
           git archive --format=tar.gz --prefix=lnmp/ "v${VERSION}" -o "${RUNNER_TEMP}/lnmp.tar.gz"
           md5=$(md5sum "${RUNNER_TEMP}/lnmp.tar.gz" | awk '{print $1}')
           sha=$(sha256sum "${RUNNER_TEMP}/lnmp.tar.gz" | awk '{print $1}')
+          echo "${sha}" > "${RUNNER_TEMP}/lnmp.sha256"
           echo "artifact md5:    ${md5}"
           echo "artifact sha256: ${sha}"
 
@@ -143,16 +158,13 @@ jobs:
 
           git add md5sum.txt sha256sum.txt
           git commit -m "chore(release): record lnmp.tar.gz checksum for v${VERSION}"
-          git push origin main "v${VERSION}"
 
-      - name: Create the GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NOTES: ${{ inputs.notes }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          set -euo pipefail
-          args=("--title" "LNMP v${VERSION}" "${RUNNER_TEMP}/lnmp.tar.gz")
+          # Stage order keeps `latest` consistent for self-upgrade clients:
+          # push tag -> draft Release (never latest) -> verify asset bytes ->
+          # push main manifest -> publish (only now can latest move).
+          git push origin "v${VERSION}"
+
+          args=("--title" "LNMP v${VERSION}" --draft "${RUNNER_TEMP}/lnmp.tar.gz")
           if [ -n "${NOTES}" ]; then
             printf '%s\n' "${NOTES}" > "${RUNNER_TEMP}/notes.md"
             args+=("--notes-file" "${RUNNER_TEMP}/notes.md")
@@ -160,3 +172,36 @@ jobs:
             args+=("--notes-from-tag")
           fi
           gh release create "v${VERSION}" "${args[@]}"
+
+          mkdir -p "${RUNNER_TEMP}/verify"
+          gh release download "v${VERSION}" -p lnmp.tar.gz -D "${RUNNER_TEMP}/verify" --clobber
+          got_sha=$(sha256sum "${RUNNER_TEMP}/verify/lnmp.tar.gz" | awk '{print $1}')
+          if [ "${got_sha}" != "${sha}" ]; then
+            echo "::error::uploaded release asset sha256 mismatch (${got_sha} != ${sha})"
+            gh release delete "v${VERSION}" --yes || true
+            if [ "${REBUILD}" != "true" ]; then
+              git push origin --delete "v${VERSION}" || true
+            fi
+            exit 1
+          fi
+
+      - name: Publish manifest and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          REBUILD: ${{ inputs.rebuild }}
+        run: |
+          set -euo pipefail
+          if ! git push origin main; then
+            echo "::error::failed to push manifest commit to main; cleaning up staged release"
+            gh release delete "v${VERSION}" --yes || true
+            if [ "${REBUILD}" != "true" ]; then
+              git push origin --delete "v${VERSION}" || true
+            fi
+            exit 1
+          fi
+          prev_latest=$(cat "${RUNNER_TEMP}/prev-latest")
+          if [ "${REBUILD}" = "true" ] && [ "${prev_latest}" != "v${VERSION}" ]; then
+            gh release edit "v${VERSION}" --draft=false --latest=false
+          else
+            gh release edit "v${VERSION}" --draft=false --latest

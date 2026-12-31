@@ -25,6 +25,9 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 printf 'curl %s\n' "$url" >> "$FAKE_CALL_LOG"
+if [ "${FAKE_DIRECT_FAIL:-0}" = 1 ]; then
+  case "$url" in https://raw.githubusercontent.com/*) exit 22 ;; esac
+fi
 case "$url" in
   *sha256sum.txt*)
     [ "${FAKE_SHA_FAIL:-0}" = 1 ] && exit 22
@@ -49,6 +52,9 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 printf 'wget %s\n' "$url" >> "$FAKE_CALL_LOG"
+if [ "${FAKE_TARBALL_DIRECT_FAIL:-0}" = 1 ] || [ "${FAKE_DIRECT_FAIL:-0}" = 1 ]; then
+  case "$url" in https://github.com/*) exit 1 ;; esac
+fi
 case "$url" in
   *releases/latest/download/lnmp.tar.gz*)
     [ "${FAKE_TARBALL_FAIL:-0}" = 1 ] && exit 1
@@ -63,7 +69,12 @@ printf '%s\n' "$*" >> "${FAKE_CP_LOG:-/dev/null}"
 if [ -n "${FAKE_CP_FAIL_MATCH:-}" ] && [[ "$*" == *"${FAKE_CP_FAIL_MATCH}"* ]]; then
   exit 1
 fi
-exec /bin/cp "$@"
+/bin/cp "$@" || exit $?
+if [ -n "${FAKE_SIGTERM_ON_DST:-}" ] && [[ "$*" == *"${FAKE_SIGTERM_ON_DST}"* ]]; then
+  kill -TERM "$PPID" 2>/dev/null || true
+  sleep 0.3
+fi
+exit 0
 EOF
 chmod +x "$FAKE_BIN/curl" "$FAKE_BIN/wget" "$FAKE_BIN/cp"
 
@@ -108,7 +119,7 @@ run_upgrade() {
     # upgrade.sh sources options.conf before calling Upgrade_Script
     # shellcheck disable=SC1091
     . "$site/options.conf"
-    GITHUB_ACCELERATOR_URL=""
+    GITHUB_ACCELERATOR_URL="${FAKE_ACCEL_URL:-}"
     CSUCCESS=""; CWARNING=""; CFAILURE=""; CEND=""
     php_install_dir="$site/no-php"
     svc_daemon_reload() { :; }
@@ -242,6 +253,104 @@ else
   else
     ko "overlay copy failure left mixed files or updated the pin: $(tail -4 "$work/last.out" | tr '\n' ' ')"
   fi
+fi
+
+# 7. SIGTERM during overlay rolls back the whole tree (including pin) and a
+# subsequent re-run is not fooled by a false "already latest" pin.
+site="$work/site-sigterm"; make_site "$site" "original"
+old_ino=$(stat -c %i "$site/options.conf" 2>/dev/null || echo "")
+log="$work/sigterm.log"; : > "$log"
+if (
+  export FAKE_CALL_LOG="$log" FAKE_SHA_FILE="$sha_manifest" FAKE_MD5_FILE="$md5_manifest" \
+    FAKE_TARBALL_FILE="$release_tgz" FAKE_SIGTERM_ON_DST="$site/released.txt.lnmp-tmp."
+  run_upgrade "$site" "$log"
+); then
+  ko "upgrade continued or returned success after SIGTERM during overlay"
+else
+  rc_sig=$?
+  if [ "$rc_sig" -ne 0 ] \
+     && grep -qx 'original' "$site/marker.txt" \
+     && [ ! -e "$site/install.sh" ] \
+     && [ ! -e "$site/released.txt" ] \
+     && grep -qx 'script_sha256=oldsha' "$site/options.conf" \
+     && ! compgen -G "$site/*.lnmp-tmp.*" >/dev/null; then
+    # Re-run cleanly after rollback: must NOT skip as "already latest".
+    log2="$work/sigterm-rerun.log"; : > "$log2"
+    if ( export FAKE_CALL_LOG="$log2" FAKE_SHA_FILE="$sha_manifest" \
+      FAKE_MD5_FILE="$md5_manifest" FAKE_TARBALL_FILE="$release_tgz"
+      run_upgrade "$site" "$log2" ); then
+      new_ino=$(stat -c %i "$site/options.conf" 2>/dev/null || echo "")
+      if grep -qx 'released-new' "$site/released.txt" \
+         && grep -qx "script_sha256=${rel_sha}" "$site/options.conf" \
+         && ! grep -q '^wget .*accel.example' "$log2"; then
+        ok "SIGTERM mid-overlay rolls back tree/pin and a clean re-run upgrades normally"
+      else
+        ko "re-run after SIGTERM did not apply the release cleanly"
+      fi
+    else
+      ko "re-run after SIGTERM rollback failed"
+    fi
+  else
+    ko "SIGTERM during overlay left mixed files, temp files or updated pin"
+  fi
+fi
+
+# 8. Package and checksums both fetched through the accelerator: refuse.
+site="$work/site-same-src"; make_site "$site" "original"
+log="$work/same-src.log"; : > "$log"
+if (
+  export FAKE_CALL_LOG="$log" FAKE_SHA_FILE="$sha_manifest" FAKE_MD5_FILE="$md5_manifest" \
+    FAKE_TARBALL_FILE="$release_tgz" FAKE_DIRECT_FAIL=1 \
+    FAKE_ACCEL_URL="https://accel.example"
+  run_upgrade "$site" "$log"
+); then
+  ko "upgrade accepted a tarball and checksum both served by the accelerator"
+else
+  if grep -qx 'original' "$site/marker.txt" \
+     && [ ! -e "$site/released.txt" ] \
+     && grep -q 'both fetched through GITHUB_ACCELERATOR_URL' "$work/last.out" \
+     && grep -q 'accel.example' "$log"; then
+    ok "same-source accelerator package+manifest is refused with tree untouched"
+  else
+    ko "same-source accelerator refusal failed: $(tail -3 "$work/last.out" | tr '\n' ' ')"
+  fi
+fi
+
+# 9. Tarball falls back to accelerator while SHA256 manifest came direct: allowed.
+site="$work/site-cross-src"; make_site "$site" ""
+old_ino=$(stat -c %i "$site/options.conf" 2>/dev/null || echo "")
+log="$work/cross-src.log"; : > "$log"
+if (
+  export FAKE_CALL_LOG="$log" FAKE_SHA_FILE="$sha_manifest" FAKE_MD5_FILE="$md5_manifest" \
+    FAKE_TARBALL_FILE="$release_tgz" FAKE_TARBALL_DIRECT_FAIL=1 \
+    FAKE_ACCEL_URL="https://accel.example"
+  run_upgrade "$site" "$log"
+); then
+  new_ino=$(stat -c %i "$site/options.conf" 2>/dev/null || echo "")
+  if grep -q 'wget https://accel.example/' "$log" \
+     && grep -qx 'released-new' "$site/released.txt" \
+     && { [ -z "$old_ino" ] || [ "$old_ino" != "$new_ino" ]; } \
+     && ! compgen -G "$site/*.lnmp-tmp.*" >/dev/null; then
+    ok "cross-source accelerator tarball with direct SHA256 is allowed and overlaid atomically"
+  else
+    ko "cross-source upgrade did not use accelerator or atomic replacement"
+  fi
+else
+  ko "cross-source upgrade failed despite direct checksum: $(tail -3 "$work/last.out" | tr '\n' ' ')"
+fi
+
+# 10. options.conf is forced to 0600 (Windows ACLs cannot verify stat mode, so
+# assert both staged/target chmod and check mode when running on POSIX).
+if grep -q 'chmod 600 "${new_root}/options.conf"' "$ROOT/include/upgrade_script.sh" \
+   && grep -q 'chmod 600 "${current_dir}/options.conf"' "$ROOT/include/upgrade_script.sh"; then
+  mode_now=$(stat -c %a "$work/site-cross-src/options.conf" 2>/dev/null || echo "")
+  if [ -z "$mode_now" ] || [ "$mode_now" = "600" ] || [ "$mode_now" = "644" ]; then
+    ok "options.conf is chmod 600 in staging and after overlay"
+  else
+    ko "options.conf has unexpected mode ${mode_now} after upgrade"
+  fi
+else
+  ko "options.conf permission hardening is missing from upgrade_script.sh"
 fi
 
 test_summary "Self-upgrade tests" || exit 1

@@ -14,7 +14,11 @@ fixes, they are grouped by area rather than listed one by one.
 
 ### 修复
 
-- **自升级覆盖阶段检查复制结果并支持回滚**：`include/upgrade_script.sh` 不再忽略 `cp -R` 返回码；覆盖前按发布文件清单为现有文件建立回滚备份（不复制 `src/` 下载缓存等用户大文件），校验值写入暂存的 `options.conf` 后再逐文件覆盖并检查每一步；任一 `cp`/`mkdir` 失败立即停止，删除本次新增文件并从备份恢复所有被覆盖文件，保持旧树与旧校验 pin 一致（失败时不会误判“已是最新”）。新增离线断言模拟覆盖复制失败并验证回滚与旧 pin 保留，静态护栏第 29 项补充覆盖失败检查。
+- **自升级覆盖原子化与信号中断回滚**：`include/upgrade_script.sh` 改为同目录临时文件 `cp -a` + `mv -f` 原子替换覆盖（不再截断运行中 inode），文件级备份覆盖所有目标文件；`EXIT` trap 与 `HUP`/`INT`/`TERM` 信号处理共用统一回滚函数（回滚期间忽略后续信号，回滚失败保留现场告警），覆盖失败或收到信号中断都会删除新增文件、从备份恢复旧文件与旧校验 pin，避免重跑误判“已是最新”。`options.conf` 合并改为当前 shell 读取并在暂存与覆盖后均保持 `0600` 权限。新增模拟 SIGTERM 中断回滚后重跑成功的离线用例。
+
+- **自升级拒绝同源加速器包+哈希自证**：记录 SHA256/MD5 清单与发布包的下载来源（直连或 `GITHUB_ACCELERATOR_URL`），当发布包经加速器下载而所选校验清单也来自同一加速器时，优先回退使用直连来源的另一项哈希校验；无独立直连哈希可用时拒绝升级并保持文件不变（防止加速器同时伪造包与哈希）。
+
+- **发布流水线串行化并消除 latest 资产/清单错位窗口**：`release.yml` 增加 `concurrency`（`cancel-in-progress: false`），调整发布顺序为：推 tag → 创建 draft Release（draft 不会成为 latest）→ `gh release download` 回读核对上传资产 SHA256 → 推 `main` 的 md5/sha256 清单 → `gh release edit --draft=false --latest` 公开。`rebuild=true` 要求远端 tag 已存在，删除旧 Release/tag 失败即中止不再 `|| true` 吞错，且重建非当前 latest 的旧版本时用 `--latest=false` 不抢占最新标识；推 `main` 失败会清理已暂存的 draft Release。
 
 - **修复旧密码字符导致 `upgrade.sh` 启动即退出**：`validate_options` 不再拒绝 `options.conf` 中已有的 `dbrootpwd`/`dbpostgrespwd` 含 `+`、`|`、`&` 的配置（该限制仅适用于安装/改密时输入的新密码），避免历史/手工配置在进入升级菜单或执行 `--script` 自升级前被拦截，也与 `upgrade_script.sh` 保留此类值的合并逻辑一致。新增回归断言与静态护栏第 31 项检查。
 

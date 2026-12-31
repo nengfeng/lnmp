@@ -1061,6 +1061,39 @@ grep -q 'copy_failed=1' include/upgrade_script.sh \
   echo "  self-upgrade overlay copy failure no longer checked/rolled back/tested"
   su_ok=0
 }
+# Signal interruption mid-overlay must roll back (not just delete the temp
+# dir), overlay must use sibling temp + mv (never truncate live inodes), and
+# package + checksum must not both come from GITHUB_ACCELERATOR_URL.
+for token in "_upgrade_rollback_overlay" "trap 'exit 143' TERM" \
+  '${dst_file}.lnmp-tmp.$$' 'chmod 600 "${new_root}/options.conf"' \
+  'both fetched through GITHUB_ACCELERATOR_URL' '_UPGRADE_DOWNLOAD_SOURCE'; do
+  grep -qF "${token}" include/upgrade_script.sh || {
+    echo "  include/upgrade_script.sh is missing atomic/rollback/source guard: ${token}"
+    su_ok=0
+  }
+done
+grep -q 'SIGTERM mid-overlay' tools/test_upgrade_script.sh || {
+  echo "  self-upgrade tests no longer cover SIGTERM rollback"
+  su_ok=0
+}
+
+echo "== 29b. release and PostgreSQL health invariants [HARD] =="
+rel_pipe_ok=1
+grep -q 'concurrency:' .github/workflows/release.yml \
+  && grep -q -- '--draft' .github/workflows/release.yml \
+  && grep -q -- '--draft=false --latest' .github/workflows/release.yml \
+  && grep -q 'releases/download\|gh release download' .github/workflows/release.yml || {
+  echo "  release.yml must serialize releases and stage draft releases before moving latest"
+  rel_pipe_ok=0
+}
+# Tag + draft + asset verification must precede `git push origin main`.
+tag_push_ln=$(grep -n 'git push origin "v${VERSION}"' .github/workflows/release.yml | head -n 1 | cut -d: -f1)
+main_push_ln=$(grep -n 'git push origin main' .github/workflows/release.yml | head -n 1 | cut -d: -f1)
+if [ -z "${tag_push_ln}" ] || [ -z "${main_push_ln}" ] || [ "${tag_push_ln}" -ge "${main_push_ln}" ]; then
+  echo "  release.yml must push/verify the release asset before pushing main manifest"
+  rel_pipe_ok=0
+fi
+[ "$rel_pipe_ok" -eq 1 ] && echo "  OK" || FAIL=1
 [ "$su_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
 echo "== 30. bundled CA bundle has a verified tracked update path [HARD] =="
