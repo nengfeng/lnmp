@@ -339,6 +339,68 @@ else
   bad "Web archive does not restore to the marker file"
 fi
 
+# ------------------------------------------- 2d2/4 the real restore closed loop
+# Everything above only proves the archive CONTAINS the data. This is the part
+# that was missing: destroy the live database and site, then put them back with
+# restore.sh and assert the marker is queryable / served again. An archive that
+# cannot be restored is not a backup.
+stage "2d2/4 restore closed loop (destroy -> restore.sh -> verify)"
+env MYSQL_PWD="${DB_ROOT_PWD}" "${MARIADB_CLI}" -uroot -e "DROP DATABASE IF EXISTS ${BK_SITE};" >/dev/null 2>&1
+rm -rf /data/wwwroot/${BK_SITE}
+if env MYSQL_PWD="${DB_ROOT_PWD}" "${MARIADB_CLI}" -uroot -N -B \
+     -e "SHOW DATABASES" 2>/dev/null | grep -Fxq "${BK_SITE}"; then
+  bad "the database survived the destroy step - the loop would prove nothing"
+else
+  ok "database ${BK_SITE} destroyed"
+fi
+[ ! -e /data/wwwroot/${BK_SITE} ] \
+  && ok "site ${BK_SITE} destroyed" \
+  || bad "the site survived the destroy step - the loop would prove nothing"
+
+if ./restore.sh --db "${BK_SITE}" --yes > smoke-restore-db.log 2>&1; then
+  ok "restore.sh --db exited 0"
+else
+  bad "restore.sh --db exited non-zero"
+  tail -n 20 smoke-restore-db.log
+fi
+if env MYSQL_PWD="${DB_ROOT_PWD}" "${MARIADB_CLI}" -uroot -N -B \
+     -e "SELECT marker FROM ${BK_SITE}.t WHERE id = 1" 2>/dev/null | grep -Fxq 'smoke-db-marker-42'; then
+  ok "the restored database answers with the original marker row"
+else
+  bad "the restored database does not contain the marker row"
+  tail -n 20 smoke-restore-db.log
+fi
+
+if ./restore.sh --web "${BK_SITE}" --yes > smoke-restore-web.log 2>&1; then
+  ok "restore.sh --web exited 0"
+else
+  bad "restore.sh --web exited non-zero"
+  tail -n 20 smoke-restore-web.log
+fi
+grep -q 'smoke-web-marker-42' /data/wwwroot/${BK_SITE}/marker.txt 2>/dev/null \
+  && ok "the restored site carries the original marker file" \
+  || { bad "the restored site does not contain the marker file"; tail -n 20 smoke-restore-web.log; }
+
+# The refusal paths matter as much as the happy path: a restore tool that
+# silently overwrites is worse than one that does nothing.
+if ./restore.sh --db "${BK_SITE}" > smoke-restore-noask.log 2>&1; then
+  bad "restore.sh ran without --yes on a non-interactive stdin"
+else
+  ok "restore.sh refuses to run non-interactively without --yes"
+fi
+if ./restore.sh --db "${BK_SITE}" --dry-run --yes > smoke-restore-dry.log 2>&1 \
+   && grep -q 'dry-run' smoke-restore-dry.log; then
+  ok "restore.sh --dry-run reports the plan"
+else
+  bad "restore.sh --dry-run did not behave as a no-op"
+fi
+if ./restore.sh --list > smoke-restore-list.log 2>&1 \
+   && grep -q "DB_${BK_SITE}_" smoke-restore-list.log; then
+  ok "restore.sh --list shows the database archive"
+else
+  bad "restore.sh --list did not show the database archive"
+fi
+
 # Cleanup: the uninstall stage asserts /data/wwwroot is gone, the idempotent
 # re-run reads options.conf, and leftover fixtures would pollute later runs.
 env MYSQL_PWD="${DB_ROOT_PWD}" "${MARIADB_CLI}" -uroot -e "DROP DATABASE IF EXISTS ${BK_SITE};" >/dev/null 2>&1
