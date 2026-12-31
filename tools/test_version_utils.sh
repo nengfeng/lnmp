@@ -51,4 +51,15 @@ grep -q '^\. ./include/version-utils.sh' "$ROOT/update_versions.sh" \
   && ok "update_versions.sh sources the shared version helpers" \
   || ko "update_versions.sh no longer sources include/version-utils.sh"
 
+check_rc "0.10.32" "0.10.32rc4" no "ver_lt_rc stable is not older than rc4 on same base (self-upgrade pin case)"
+check_rc "0.10.32rc4" "0.10.32" yes "ver_lt_rc rc4 upgrades to stable 0.10.32"
+core_block=$(sed -n '/# --- lua-resty-core ---/,/# --- lua-resty-lrucache ---/p' "$ROOT/update_versions.sh")
+ngx_core_block=$(sed -n '/matched_core=/,/fi/p' "$ROOT/update_versions.sh" | head -n 6)
+if ! printf '%s\n%s\n' "$core_block" "$ngx_core_block" | grep -q 'version_lt "\$.*core' \
+   && printf '%s\n' "$core_block" | grep -q 'ver_lt_rc'; then
+  ok "lua-resty-core comparisons in update_versions.sh use rc-aware ver_lt_rc"
+else
+  ko "lua-resty-core block still uses stable-only version_lt for rc-capable tags"
+fi
+
 test_summary "Version-utils tests" || exit 1

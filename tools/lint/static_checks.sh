@@ -1093,7 +1093,12 @@ if [ -z "${tag_push_ln}" ] || [ -z "${main_push_ln}" ] || [ "${tag_push_ln}" -ge
   echo "  release.yml must push/verify the release asset before pushing main manifest"
   rel_pipe_ok=0
 fi
-[ "$rel_pipe_ok" -eq 1 ] && echo "  OK" || FAIL=1
+hc_pg_ok=1
+grep -q 'pgrep -x postgres' health_check.sh || {
+  echo "  health_check.sh must verify a live postgres process (postgresql.service is oneshot)"
+  hc_pg_ok=0
+}
+[ "$rel_pipe_ok" -eq 1 ] && [ "$hc_pg_ok" -eq 1 ] && echo "  OK" || FAIL=1
 [ "$su_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
 echo "== 30. bundled CA bundle has a verified tracked update path [HARD] =="
@@ -1210,6 +1215,11 @@ grep -q '^\. ./include/version-utils.sh' update_versions.sh || {
   echo "  tests do not cover include/version-utils.sh"
   vu_ok=0
 }
+core_uv_body=$(sed -n '/# --- lua-resty-core ---/,/# --- lua-resty-lrucache ---/p' update_versions.sh)
+if printf '%s\n' "$core_uv_body" | grep -q 'version_lt "\$'; then
+  echo "  lua-resty-core block still uses version_lt instead of rc-aware ver_lt_rc"
+  vu_ok=0
+fi
 [ "$vu_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
 echo "== 33. VeryNginx/vhost transactional and fail-closed guards [HARD] =="

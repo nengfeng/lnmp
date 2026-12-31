@@ -113,7 +113,10 @@ check_services() {
     label=$(component_label "${comp}")
     if component_installed "${comp}"; then
       svc=$(component_service "${comp}")
-      if svc_is_active "${svc}"; then
+      # APT postgresql.service is a oneshot (RemainAfterExit=yes) meta-unit:
+      # is-active can still succeed after the actual cluster is stopped.
+      if svc_is_active "${svc}" \
+         && { [ "${comp}" != "postgresql" ] || pgrep -x postgres >/dev/null 2>&1; }; then
         check_pass "${label}: running"
       else
         check_fail "${label}: not running"

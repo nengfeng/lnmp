@@ -20,6 +20,12 @@ fixes, they are grouped by area rather than listed one by one.
 
 - **发布流水线串行化并消除 latest 资产/清单错位窗口**：`release.yml` 增加 `concurrency`（`cancel-in-progress: false`），调整发布顺序为：推 tag → 创建 draft Release（draft 不会成为 latest）→ `gh release download` 回读核对上传资产 SHA256 → 推 `main` 的 md5/sha256 清单 → `gh release edit --draft=false --latest` 公开。`rebuild=true` 要求远端 tag 已存在，删除旧 Release/tag 失败即中止不再 `|| true` 吞错，且重建非当前 latest 的旧版本时用 `--latest=false` 不抢占最新标识；推 `main` 失败会清理已暂存的 draft Release。
 
+- **`health_check.sh` 修复 PostgreSQL `active(exited)` 假运行**：APT 的 `postgresql.service` 是 `RemainAfterExit=yes` 的 oneshot 元单元，集群停止后 `systemctl is-active` 仍可能成功；现在 PostgreSQL 除 `svc_is_active` 外还要求 `pgrep -x postgres` 存在才判定运行中，避免误报健康、漏做 `--fix` 拉起。补充对应离线断言。
+
+- **`component_version` 修正 MariaDB 与 PGDG psql 版本提取**：MariaDB 的 `mysql -V`（`mysql Ver 15.1 Distrib 10.11.6-MariaDB, ...`）改取 `Distrib` 后字段并去尾逗号；`psql --version` 改取 `(PostgreSQL)` 后字段，不再误取 Debian 尾段或 `15.1`。`tools/test_options.sh` 补充两类 mock 断言。
+
+- **`update_versions.sh` lua-resty-core 组统一使用 `ver_lt_rc`**：core 与 lua-nginx-module 映射版本比较统一走支持 rc 语义的 `ver_lt_rc`，避免 `0.10.32` 与 `0.10.32rc4` 等 rc 边界比较错误；静态护栏第 32 项与 `test_version_utils.sh` 同步锁定。
+
 - **VeryNginx 安装/回滚/卸载状态一致性加固**：安装回滚在 `nginx -t` 通过后重新 `_verynginx_reload_nginx`（上游安装中途已 reload，避免运行中 worker 仍用失败配置却删掉前缀）；仅当回滚成功才清理前缀，且 `prefix_created=n` 时只删除本次新增的 prefix 文件；回滚 helper 状态时若快照中 runtime_dir 已存在则保留活跃 socket inode 不做 `rm+cp`。`install_verynginx` 的“已安装”短路条件改为 `verynginx_is_installed && verynginx_is_enabled`（半装/未激活自动重装修复）。`uninstall_verynginx` 与 `uninstall.sh` 入口支持清理“仅残留 nginx 钩子但文件缺失”的残留；清理 nginx.conf 后立即 `nginx -t` + reload（前缀尚在）再删文件，`_verynginx_keep_configs` 部分失败自动回移 configs。
 
 - **VeryNginx vhost 钩子验证改为按 server 块粒度**：`_verynginx_verify_vhost_hooks` 用 Python 解析每个 `server {}` 块（去注释后匹配大括号），凡引用任一 VN 钩子的 server 块必须同时具备 rewrite/access/log 三个钩子，且至少存在一个完整块（此前跨文件累加标志会漏判 A 站缺一半、B 站缺另一半）。`vhost.sh` 的 `Add_Vhost` 在 VN 钩子渲染失败时改为 `return 1` 拒绝创建无 WAF 保护的站点（与 TLS 片段失败一致）。

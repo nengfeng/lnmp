@@ -277,6 +277,30 @@ run_services_case "all services" \
   "$SVC_ROOT/nginx" "" "" "$SVC_ROOT/php" "$SVC_ROOT/mysql" \
   "$SVC_ROOT/pgsql" "$SVC_ROOT/redis" "$SVC_ROOT/memcached"
 
+# Debian/Ubuntu postgresql.service is oneshot (RemainAfterExit=yes): systemd
+# reports active even after the postgres cluster stopped. Must check pgrep too.
+pg_svc_fail_log="$work/pg-svc-fail.log"
+: > "$pg_svc_fail_log"
+(
+  # shellcheck source=/dev/null
+  . "$ROOT/include/components.sh"
+  no_svc="$work/no-svc"
+  nginx_install_dir=$no_svc
+  php_install_dir=$no_svc
+  mysql_install_dir=$no_svc
+  mariadb_install_dir=$no_svc
+  pgsql_install_dir="$SVC_ROOT/pgsql"
+  redis_install_dir=$no_svc
+  memcached_install_dir=$no_svc
+  svc_is_active(){ return 0; }
+  pgrep(){ return 1; }
+  check_fail(){ printf '%s\n' "$1" >> "$pg_svc_fail_log"; }
+  check_services >/dev/null
+)
+grep -q 'PostgreSQL: not running' "$pg_svc_fail_log" \
+  && ok "PostgreSQL reports not running when oneshot unit is active but postgres process is gone" \
+  || ko "PostgreSQL trusted active(exited) meta-unit without a postgres process"
+
 echo "== health_check MySQL probe uses MYSQL_PWD =="
 eval "$(awk '/^check_functional\(\) \{/{p=1} p{print} p&&/^\}/{exit}' \
   "$ROOT/health_check.sh")"

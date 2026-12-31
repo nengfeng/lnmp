@@ -533,7 +533,7 @@ _check_nginx_lua_group() {
             minor_updated=$((minor_updated + 1))
             ngx_updated="y"
             tgt_ngx="$latest_lua_ngx"
-            if version_lt "$tgt_core" "$matched_core"; then
+            if ver_lt_rc "$tgt_core" "$matched_core"; then
                 tgt_core="$matched_core"
             fi
         else
@@ -559,7 +559,7 @@ _check_nginx_lua_group() {
     elif [[ "$tgt_core" == "$latest_core" && ( "$ngx_updated" == "y" || "$cur_core" == "$latest_core" ) ]]; then
         # already up to date (either originally, or via group update)
         local display="$tgt_core"
-        if [[ "$ngx_updated" == "y" ]] && version_lt "$cur_core" "$tgt_core"; then
+        if [[ "$ngx_updated" == "y" ]] && ver_lt_rc "$cur_core" "$tgt_core"; then
             results="${results}🔄 lua-resty-core: ${cur_core} → ${tgt_core} (随 lua-nginx-module 同步更新)\n"
             minor_updated=$((minor_updated + 1))
         else
@@ -570,8 +570,8 @@ _check_nginx_lua_group() {
         # core has a newer version available
         if [[ "$ngx_updated" == "n" ]]; then
             local expected="${LUA_NGINX_RESTY_CORE_MAP[$cur_ngx]}"
-            if [ -n "$expected" ] && version_lt "$cur_core" "$latest_core"; then
-                if version_lt "$latest_core" "$expected"; then
+            if [ -n "$expected" ] && ver_lt_rc "$cur_core" "$latest_core"; then
+                if ver_lt_rc "$latest_core" "$expected"; then
                     results="${results}🔄 lua-resty-core: ${cur_core} → ${latest_core} (在兼容范围内)\n"
                     minor_updated=$((minor_updated + 1))
                     tgt_core="$latest_core"
@@ -589,7 +589,7 @@ _check_nginx_lua_group() {
             fi
         else
             # ngx was updated but core target still lags behind latest
-            if version_lt "$tgt_core" "$latest_core"; then
+            if ver_lt_rc "$tgt_core" "$latest_core"; then
                 results="${results}🔄 lua-resty-core: ${cur_core} → ${tgt_core} (随 lua-nginx-module 同步更新，最新可用: ${latest_core})\n"
                 minor_updated=$((minor_updated + 1))
             fi

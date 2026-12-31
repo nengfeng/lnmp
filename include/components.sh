@@ -89,10 +89,13 @@ component_version() {
       ver=$("${dir}/bin/php" -v 2>/dev/null | head -n 1 | awk '{print $2}')
       ;;
     mysql|mariadb)
-      ver=$("${dir}/bin/mysql" -V 2>/dev/null | awk '{print $3}')
+      # MySQL: "mysql Ver 8.0.36 for Linux..." -> $3;
+      # MariaDB: "mysql Ver 15.1 Distrib 10.11.6-MariaDB, for..." -> after Distrib.
+      ver=$("${dir}/bin/mysql" -V 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="Distrib" && (i+1)<=NF){v=$(i+1); sub(/,$/,"",v); print v; exit} print $3; exit}')
       ;;
     postgresql)
-      ver=$("${dir}/bin/psql" --version 2>/dev/null | awk '{print $NF}')
+      # "psql (PostgreSQL) 17.2 (Debian 17.2-1.pgdg...)" -> token after (PostgreSQL).
+      ver=$("${dir}/bin/psql" --version 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="(PostgreSQL)" && (i+1)<=NF){print $(i+1); exit} print $NF; exit}')
       ;;
     redis)
       ver=$("${dir}/bin/redis-server" --version 2>/dev/null | awk -F= '{print $2}' | awk '{print $1}')

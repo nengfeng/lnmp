@@ -60,6 +60,16 @@ redis_install_dir="$work/ver-redis"; nginx_install_dir="$work/ver-nginx"
   && ok "component_version parses php/mysql/redis/nginx versions" \
   || ko "component_version returned [$(component_version php)][$(component_version mysql)][$(component_version redis)][$(component_version nginx)]"
 
+mkdir -p "$work/ver-mariadb/bin" "$work/ver-pgdg/bin"
+printf '#!/bin/sh\necho "mysql  Ver 15.1 Distrib 10.11.6-MariaDB, for Linux (x86_64) using readline 5.1"\n' > "$work/ver-mariadb/bin/mysql"
+printf '#!/bin/sh\necho "psql (PostgreSQL) 17.2 (Debian 17.2-1.pgdg120+1)"\n' > "$work/ver-pgdg/bin/psql"
+chmod +x "$work/ver-mariadb/bin/mysql" "$work/ver-pgdg/bin/psql"
+mariadb_install_dir="$work/ver-mariadb"; pgsql_install_dir="$work/ver-pgdg"
+[ "$(component_version mariadb)" = "10.11.6-MariaDB" ] \
+  && [ "$(component_version postgresql)" = "17.2" ] \
+  && ok "component_version extracts MariaDB Distrib version and PGDG psql version" \
+  || ko "component_version misparsed mariadb=[$(component_version mariadb)] postgresql=[$(component_version postgresql)]"
+
 echo "== options.conf validation =="
 # shellcheck source=/dev/null
 . "$ROOT/options.conf"
