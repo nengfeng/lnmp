@@ -7,6 +7,11 @@ Type=forking
 PIDFile=/run/redis/redis.pid
 User=redis
 Group=redis
+# Redis 8.12+ exits(1) when setlocale(LC_COLLATE, locale-collate="") fails.
+# The "" default resolves from LANG, which some distro images set to an
+# ungenerated locale (ubuntu:24.04 ships /etc/default/locale with
+# LANG=en_US.UTF-8 but no locales package). Pin a locale glibc always has.
+Environment=LANG=C.UTF-8
 
 RuntimeDirectory=redis
 RuntimeDirectoryMode=0755
