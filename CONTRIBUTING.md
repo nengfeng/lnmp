@@ -153,6 +153,7 @@ Freeze gates before tagging a release — all must be green:
 
 ```
 install.sh / upgrade.sh / uninstall.sh   entry scripts (arg parsing, menus)
+backup.sh / restore.sh                   backup + restore entry scripts
 include/common.sh                        shared abstraction layer (svc, download, escaping)
 include/download_core.sh                 shared download/transfer primitives
 include/download-verify.sh               fetch -> hash-verify -> atomic-replace primitives (dv_*)
@@ -191,6 +192,7 @@ tools/test_cacert_update.sh              CA bundle updater / Upgrade_Cacert test
 tools/test_update_checksums.sh           component checksum refresh tests
 tools/test_options.sh                    component catalog / options.conf validation tests
 tools/test_version_utils.sh              version comparison/update classification tests
+tools/test_restore.sh                    restore.sh archive-verification/refusal/rollback tests
 tools/container/                         systemd image + preflight/smoke/upgrade/script-drill harnesses
 VeryNginx/                               in-tree VeryNginx WAF source, tests and Firewall Helper
 .github/workflows/verynginx-ci.yml       VeryNginx Lua/Node/Python/Go/container CI

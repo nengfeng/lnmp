@@ -12,6 +12,15 @@ fixes, they are grouped by area rather than listed one by one.
 
 ## [Unreleased]
 
+### 新增
+
+- **备份恢复闭环（`restore.sh`）**：此前仓库只有备份、没有恢复——`backup.sh` 写出的归档从未被还原验证过，等于「有备份」不等于「能恢复」。新增 `restore.sh` 从 `backup_dir` 恢复数据库（MySQL/MariaDB/PostgreSQL）、网站目录（归档或大站镜像）与 VeryNginx 配置快照：
+  - `--list` 列出可用归档/镜像/快照；`--db <name>` / `--web <site>` / `--verynginx` 选目标（默认取最新归档，`--file` 指定具体归档）；`--dry-run` 只打印计划；`--drop-db` 导入前 DROP + CREATE（PostgreSQL dump 不含 DROP 语句，覆盖现有库时必须）。
+  - **恢复本身可回退**：覆盖前自动留快照——数据库走 `tools/db_bk.sh`（与备份同一条代码路径），站点挪到 `${backup_dir}/prerestore/<site>_<时间戳>/`，VeryNginx 走 `verynginx_backup_configs`；导入/落位失败自动回滚，`--skip-prerestore` 可关闭。
+  - **归档按不可信输入处理**：解压前先 `tar -t` 证明 gzip 流完整，再逐条拒绝绝对路径成员、`..` 成员与**指向目录外的符号链接/硬链接目标**（成员名干净但链接目标逃逸是另一条路径），网站归档还要求所有成员落在 `./<site>/` 内；数据库归档必须恰好含一个 `DB_<name>_*.sql` 成员；MySQL/MariaDB dump 必须带 `-- Dump completed` 页脚（与 `db_bk.sh` 出库时的截断判据对称），缺失即拒绝且不下发任何 DDL。
+  - **非交互必须 `--yes`**（与 `uninstall.sh` 拒绝静默卸载一致），拒绝前不改动任何状态；密码走 `MYSQL_PWD`/`PGPASSWORD`，DDL 走 stdin，不上 argv；`--drop-db` 会先读出原库的字符集/排序规则再重建，避免静默回落到服务器默认值。
+  - 覆盖验证：新增 `tools/test_restore.sh` 45 项离线断言（已接入 `tools/offline/meta.sh`），并对 7 个定向变异体（去页脚校验、去链接守卫、去预恢复快照、去 `--yes` 门禁、密码上 argv、去掉站点挪移、放宽成员前缀）逐一验证测试会失败；`tools/container/smoke.sh` 新增 `2d2/4` 阶段：销毁数据库与站点 → `restore.sh` 还原 → 校验 marker 重新可查/可读，并覆盖无 `--yes` 拒绝、`--dry-run`、`--list` 三条路径。
+
 ## [1.8.2] - 2026-12-31
 
 ### 升级注意事项

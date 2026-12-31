@@ -25,7 +25,7 @@
 ### 其他服务
 - Redis / Memcached / Pure-FTPd / phpMyAdmin / Node.js
 - Fail2ban (安全防护) / Composer / VeryNginx (WAF，源码随仓库内置)
-- 独立反向代理管理 (`reverse_proxy.sh`) / 备份 (`backup.sh`、`backup_setup.sh`) / 健康检查 (`health_check.sh`)
+- 独立反向代理管理 (`reverse_proxy.sh`) / 备份与恢复 (`backup.sh`、`backup_setup.sh`、`restore.sh`) / 健康检查 (`health_check.sh`)
 
 ## 快速开始
 
@@ -110,6 +110,7 @@ vim options.conf
 ├── addons.sh           # 附加组件 (Composer/Fail2ban/VeryNginx)
 ├── backup.sh           # 网站/数据库备份
 ├── backup_setup.sh     # 云存储/备份环境配置
+├── restore.sh          # 从备份归档恢复数据库/网站/VeryNginx 配置
 ├── health_check.sh     # 安装后健康检查 (--fix 可自动尝试修复)
 ├── pureftpd_vhost.sh   # FTP 虚拟用户管理
 ├── reset_db_root_password.sh  # 数据库密码重置
@@ -488,6 +489,18 @@ systemctl {start|stop|restart} redis-server
 # 数据库密码重置
 ./reset_db_root_password.sh
 
+# 备份与恢复
+./backup.sh                    # 按 options.conf 的 backup_destination/backup_content 备份
+./restore.sh --list            # 列出 backup_dir 里可用的归档与镜像
+./restore.sh --db mydb         # 恢复数据库（默认取最新归档，交互确认）
+./restore.sh --db mydb --drop-db   # 导入前先 DROP + CREATE（PostgreSQL 覆盖现有库时必须）
+./restore.sh --web example.com # 恢复站点目录（归档或大站镜像）
+./restore.sh --verynginx       # 恢复 VeryNginx 配置与规则快照
+./restore.sh --db mydb --dry-run   # 只打印将要做什么，不改动任何东西
+# 恢复是破坏性操作：非交互环境（cron/CI）必须显式加 --yes，否则直接拒绝执行
+# 覆盖前会自动留快照（数据库走 db_bk.sh，站点挪到 backup_dir/prerestore/），
+# 因此恢复本身可以回退；--skip-prerestore 可关闭该行为
+
 # FTP 用户管理
 ./pureftpd_vhost.sh
 
@@ -557,7 +570,7 @@ VERYNGINX_FIREWALL_HELPER=off ./addons.sh --verynginx -i     # 同上（环境�
 **主要功能：**
 - 独立反向代理管理 `reverse_proxy.sh`（header/body 改写、探测、TLS 指纹注入）
 - VeryNginx WAF（源码内置、事务化安装/卸载/回滚、Firewall Helper 可开关）
-- 备份 `backup.sh` / `backup_setup.sh`、健康检查 `health_check.sh`、数据库密码重置
+- 备份 `backup.sh` / `backup_setup.sh`、恢复 `restore.sh`、健康检查 `health_check.sh`、数据库密码重置
 - `--customcert` 自定义证书、`--preflight` 依赖预检、`--md5sum` 安装包校验、`--version` 版本信息
 
 **CI 测试：**
@@ -568,7 +581,7 @@ VERYNGINX_FIREWALL_HELPER=off ./addons.sh --verynginx -i     # 同上（环境�
 |------|--------|------|
 | L0 静态/离线 | `lint.yml` | `bash -n` 全量语法检查、ShellCheck 静态分析（warning 级为门禁；info 级清单与核实结论见 `.shellcheckrc`）、33 项自定义静态护栏（`tools/lint/static_checks.sh`，含 README 与 `install.sh` 数据库菜单一致性检查、发布版本/日期/CHANGELOG 一致性检查、自升级 Release 资产校验检查、CA 根证书校验更新检查、组件目录/options 校验接线检查、版本比较共享模块检查）、离线逻辑测试（`tools/test_offline.sh`）与发行版门禁决策表 21 用例（`tools/lint/os_gate_checks.sh`）；另有 `verynginx-ci.yml` 覆盖 VeryNginx Lua/Python/Node/Go 测试 |
 | L1 发行版矩阵 | `container.yml` | 在 Debian 12/13、Ubuntu 24.04/26.04 四个容器内跑 `install.sh --preflight`，真装依赖、验证包名是否漂移；`push`/PR 触发 |
-| L2 全量冒烟 | `container-smoke.yml` | systemd 容器内跑 `tools/container/smoke.sh`：完整安装 → 安装树/服务/Type=simple 存活探针/vhost 生命周期/备份往返/Composer/VeryNginx 安装卸载校验 → 幂等复跑 → `uninstall --quiet --yes --all` 卸载；每周日定时 + 手动触发，按周轮换四个受支持发行版 |
+| L2 全量冒烟 | `container-smoke.yml` | systemd 容器内跑 `tools/container/smoke.sh`：完整安装 → 安装树/服务/Type=simple 存活探针/vhost 生命周期/备份往返/恢复闭环（销毁数据库与站点后用 `restore.sh` 还原并校验 marker）/Composer/VeryNginx 安装卸载校验 → 幂等复跑 → `uninstall --quiet --yes --all` 卸载；每周日定时 + 手动触发，按周轮换四个受支持发行版 |
 | L3 升级链 | `container-upgrade.yml` | systemd 容器内跑 `tools/container/upgrade_smoke.sh`：安装 Nginx/MariaDB/PHP/Redis → `upgrade.sh --db/--nginx/--php/--redis` → 幂等复跑 → 卸载。PHP 升级必然完整重编译，故超时放宽至 240 分钟，且可用 `UPGRADE_SMOKE_PHP=0` / `UPGRADE_SMOKE_REDIS=0` 关闭对应链路；同 workflow 另有一个轻量 `script-upgrade` job，在普通容器内经本地 HTTP 对 `upgrade.sh --script` 做端到端演练（真实 curl/wget 取包 → 校验 → options.conf 合并 → 原子覆盖，含校验和不匹配拒绝负例）；每周日定时 + 手动触发 |
 
 **未来改进方向：**
