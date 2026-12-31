@@ -20,6 +20,11 @@ name: Container upgrade
 # The two workflows pick the same base image for a given week, so a red
 # upgrade layer and a red smoke layer on the same distro are correlated
 # signals, not coincidences.
+#
+# The script-upgrade job is a cheap addition (minutes, fixed debian:13, no
+# systemd and no install layer): it drills `upgrade.sh --script` end to end
+# against a runner-built package served over local HTTP -- the only upgrade
+# chain that previously had fake-curl offline proof but no real execution.
 
 on:
   schedule:
@@ -162,3 +167,86 @@ jobs:
       - name: Remove the container
         if: always()
         run: docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+
+  script-upgrade:
+    name: script upgrade drill (upgrade.sh --script over local HTTP)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BASE: http://127.0.0.1:8123
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Build the drill package, manifests and tampered twin
+        run: |
+          set -euo pipefail
+          mkdir -p stage pkg/ok pkg/bad
+          # The pristine release tree (git archive = exactly what the release
+          # asset contains). Sites inside the container are built from this
+          # same tree, so the only difference between "installed" and
+          # "package" is the marker file added below - which makes the
+          # overlay provable.
+          git archive --prefix=lnmp/ HEAD | tar -x -C stage
+          printf 'script-smoke-package\n' > stage/lnmp/upgrade_marker.txt
+          tar -czf pkg/ok/lnmp.tar.gz -C stage lnmp
+          sha=$(sha256sum pkg/ok/lnmp.tar.gz | awk '{print $1}')
+          md5=$(md5sum pkg/ok/lnmp.tar.gz | awk '{print $1}')
+          printf '%s  lnmp.tar.gz\n' "$sha" > pkg/ok/sha256sum.txt
+          printf '%s  lnmp.tar.gz\n' "$md5" > pkg/ok/md5sum.txt
+          # Tampered twin: different bytes under the SAME manifests, so the
+          # only thing standing between it and the tree is dv_verify_file.
+          printf 'tampered bytes\n' > pkg/bad/lnmp.tar.gz
+          cp pkg/ok/sha256sum.txt pkg/ok/md5sum.txt pkg/bad/
+
+      - name: Serve the package over local HTTP
+        run: |
+          python3 -m http.server 8123 --directory pkg > http-server.log 2>&1 &
+          for _ in $(seq 1 10); do
+            if curl -fsS "${BASE}/ok/sha256sum.txt" >/dev/null 2>&1; then
+              echo "package server is up on 8123"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "package server never came up" >&2
+          exit 1
+
+      - name: Run the drill in a plain container (host network)
+        # --network host lets the container reach the runner's package
+        # server on 127.0.0.1:8123. No systemd image needed: the --script
+        # chain starts no services. curl/wget are the REAL fetch binaries
+        # the shipped code calls; a plain debian:13 lacks both.
+        run: |
+          docker run --rm --network host -v "$PWD:/work" -w /work \
+            debian:13 bash -c '
+              set -e
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends curl wget ca-certificates
+              bash tools/container/script_smoke.sh
+            '
+
+      - name: Show logs on failure
+        if: failure()
+        run: |
+          for f in script-drift-ok.log script-drift-bad.log http-server.log; do
+            if [ -f "$f" ]; then
+              echo "===== ${f} (tail) ====="
+              tail -n 60 "$f"
+            fi
+          done
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: script-drift-logs
+          path: |
+            script-drift-ok.log
+            script-drift-bad.log
+            http-server.log
+          if-no-files-found: ignore
+
+      - name: Stop the package server
+        if: always()
+        run: pkill -f "http.server 8123" || true
