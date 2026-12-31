@@ -52,7 +52,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       # Everything downstream interpolates VERSION into sed programs and a
       # git ref, so the strict format check has to pass before any of that.

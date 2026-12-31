@@ -37,7 +37,7 @@ jobs:
           - image: ubuntu:26.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Preflight in ${{ matrix.image }}
         run: |
@@ -48,7 +48,7 @@ jobs:
       # artifact preserves the full transcript for follow-up analysis.
       - name: Upload installer logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: preflight-logs-${{ strategy.job-index }}
           path: |

@@ -83,7 +83,7 @@ jobs:
       UPGRADE_SMOKE_REDIS: ${{ vars.UPGRADE_SMOKE_REDIS || 'y' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Build a systemd-enabled base image
         run: docker build --build-arg BASE_IMAGE="$BASE_IMAGE" -t "$IMAGE" -f tools/container/systemd.Dockerfile tools/container
@@ -151,7 +151,7 @@ jobs:
 
       - name: Upload logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: upgrade-smoke-logs
           path: |
