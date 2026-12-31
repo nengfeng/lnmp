@@ -124,8 +124,15 @@ Upgrade_Script() {
     return 1
   fi
   pushd "${current_dir}" > /dev/null || return 1
-  local release_url="https://github.com/nengfeng/lnmp/releases/latest/download/lnmp.tar.gz"
-  local manifest_base="https://raw.githubusercontent.com/nengfeng/lnmp/main"
+  # Test seam for the container self-upgrade drill (tools/container/script_smoke.sh):
+  # LNMP_UPGRADE_RELEASE_URL / LNMP_UPGRADE_MANIFEST_BASE point the fetch at a
+  # local HTTP server that serves a package plus its manifests, so the real
+  # end-to-end path (fetch -> verify -> merge -> overlay) runs against a
+  # controlled package instead of the published release. Same trust model as
+  # GITHUB_ACCELERATOR_URL: whoever sets the variable controls the bytes, so
+  # the shipped tree never sets them.
+  local release_url="${LNMP_UPGRADE_RELEASE_URL:-https://github.com/nengfeng/lnmp/releases/latest/download/lnmp.tar.gz}"
+  local manifest_base="${LNMP_UPGRADE_MANIFEST_BASE:-https://raw.githubusercontent.com/nengfeng/lnmp/main}"
   local latest_md5="" latest_sha="" sha_src="" md5_src="" verify_by="sha256"
   local sha_file md5_file new_root
 

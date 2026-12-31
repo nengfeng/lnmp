@@ -56,7 +56,9 @@ if [ "${FAKE_TARBALL_DIRECT_FAIL:-0}" = 1 ] || [ "${FAKE_DIRECT_FAIL:-0}" = 1 ];
   case "$url" in https://github.com/*) exit 1 ;; esac
 fi
 case "$url" in
-  *releases/latest/download/lnmp.tar.gz*)
+  # Broadened from 'releases/latest/download/lnmp.tar.gz' so the
+  # LNMP_UPGRADE_RELEASE_URL test seam (local HTTP URL) also lands here.
+  *lnmp.tar.gz*)
     [ "${FAKE_TARBALL_FAIL:-0}" = 1 ] && exit 1
     [ -n "${FAKE_TARBALL_FILE:-}" ] && [ -f "${FAKE_TARBALL_FILE}" ] || exit 1
     cp "${FAKE_TARBALL_FILE}" "$out" ;;
@@ -428,6 +430,54 @@ else
   else
     ko "grep rc2 handling took the wrong branch: $(tail -3 "$work/last.out" | tr '\n' ' ')"
   fi
+fi
+
+# 14. URL override seam (LNMP_UPGRADE_RELEASE_URL / LNMP_UPGRADE_MANIFEST_BASE):
+# the container drill (tools/container/script_smoke.sh) relies on it, so lock
+# in that the seam is actually honored end to end and the default URLs are
+# never touched while it is set.
+site="$work/site-seam"; make_site "$site" ""
+seam_base="http://127.0.0.1:8123/seam"
+log="$work/seam.log"; : > "$log"
+if (
+  export FAKE_CALL_LOG="$log" FAKE_SHA_FILE="$sha_manifest" FAKE_MD5_FILE="$md5_manifest" \
+    FAKE_TARBALL_FILE="$release_tgz" \
+    LNMP_UPGRADE_RELEASE_URL="${seam_base}/lnmp.tar.gz" \
+    LNMP_UPGRADE_MANIFEST_BASE="${seam_base}"
+  run_upgrade "$site" "$log"
+); then
+  if [ -f "$site/released.txt" ] \
+     && grep -qx "script_sha256=${rel_sha}" "$site/options.conf" \
+     && grep -q "wget ${seam_base}/lnmp.tar.gz" "$log" \
+     && grep -q "curl ${seam_base}/sha256sum.txt" "$log" \
+     && ! grep -q 'github.com/nengfeng/lnmp' "$log" \
+     && ! grep -q 'raw.githubusercontent.com' "$log"; then
+    ok "URL override seam redirects manifest and package fetches (defaults unused)"
+  else
+    ko "URL override seam was not honored end to end: $(tail -5 "$work/last.out" | tr '\n' ' ')"
+  fi
+else
+  ko "upgraded via the override seam failed: $(tail -5 "$work/last.out" | tr '\n' ' ')"
+fi
+
+# 15. Seam unset: the shipped defaults are still the release URLs.
+site="$work/site-default-urls"; make_site "$site" ""
+log="$work/default-urls.log"; : > "$log"
+if (
+  unset LNMP_UPGRADE_RELEASE_URL LNMP_UPGRADE_MANIFEST_BASE
+  export FAKE_CALL_LOG="$log" FAKE_SHA_FILE="$sha_manifest" FAKE_MD5_FILE="$md5_manifest" \
+    FAKE_TARBALL_FILE="$release_tgz"
+  run_upgrade "$site" "$log"
+); then
+  if [ -f "$site/released.txt" ] \
+     && grep -q 'curl https://raw.githubusercontent.com/nengfeng/lnmp/main/sha256sum.txt' "$log" \
+     && grep -q 'wget https://github.com/nengfeng/lnmp/releases/latest/download/lnmp.tar.gz' "$log"; then
+    ok "defaults still point at the published release when the seam is unset"
+  else
+    ko "default URLs changed or were not used: $(head -3 "$log" | tr '\n' ' ')"
+  fi
+else
+  ko "default-URL upgrade failed: $(tail -5 "$work/last.out" | tr '\n' ' ')"
 fi
 
 test_summary "Self-upgrade tests" || exit 1
