@@ -118,21 +118,63 @@ the body when the *reason* is not obvious from the diff.
 - Update `CHANGELOG.md` under `## [Unreleased]` for anything user-visible,
   following the grouping already used there (`Fixed` / `Changed` / `Added`).
 
+## Release runbook
+
+Releases run in `.github/workflows/release.yml` via `workflow_dispatch`. The
+pipeline is strictly ordered — push tag → create **draft** release → download
+and verify the uploaded asset SHA256 → push `md5sum.txt`/`sha256sum.txt` to
+`main` → publish (`--draft=false --latest`) → verify the asset served by
+`releases/latest/download/`. Every failure path deletes what it had staged, so
+a failed run never leaves a half-published release behind on its own.
+
+When a run fails, decide **rerun vs `rebuild=true`** by where it failed:
+
+| Failure point | State left behind | What to do |
+|---|---|---|
+| tag push or draft creation | nothing (normal releases delete the staged tag first) | fix the cause, then rerun as a plain release |
+| asset upload / draft verification | draft release + remote tag | normal releases: rerun (failure paths delete release + tag). If the log shows the tag already exists and blocks the push, `git push origin --delete vX.Y.Z` first |
+| manifest push to `main` | draft release + tag | rerun; the failure path deletes the staged draft and tag |
+| **rebuild** (`rebuild=true`) failure | tag and draft are **kept on purpose** | rerun `rebuild=true` unchanged — the retry *requires* the existing tag; deleting it manually makes the next run fail at the "delete old release/tag" step |
+| public asset check fails after publish | release is live and wrong | treat as an incident: `gh release delete` + delete the tag, fix, re-release. Both the draft stage and the publish stage verify SHA256, so this means GitHub-side corruption or a wrong `--latest` target |
+
+Use `rebuild=true` only for re-packaging **the same version**. A new version
+always goes through `tools/prepare_release.sh <version> [date]` (promote
+`[Unreleased]`, preview with `--dry-run` first), which is also what
+`--check-rebuild` validates before a rebuild may run.
+
+Freeze gates before tagging a release — all must be green:
+
+1. `container-smoke.yml` and `container-upgrade.yml` (manual dispatch, includes
+   the `upgrade.sh --script` drill) — not just L0/L1.
+2. `tools/prepare_release.sh --check` passes.
+3. `git diff --check` is clean.
+
 ## Project layout
 
 ```
 install.sh / upgrade.sh / uninstall.sh   entry scripts (arg parsing, menus)
 include/common.sh                        shared abstraction layer (svc, download, escaping)
 include/download_core.sh                 shared download/transfer primitives
+include/download-verify.sh               fetch -> hash-verify -> atomic-replace primitives (dv_*)
 include/db-common.sh                     MySQL + MariaDB via one install_db_common
+include/mysql-config.sh                  my.cnf scenario/memory templates
 include/php-common.sh                    PHP build/ini/fpm/service
 include/web-build.sh                     shared LuaJIT/Lua/brotli build helpers
+include/web-common.sh                    web component compile_and_install helpers
+include/vhost-common.sh                  vhost/SSL shared helpers
+include/reverse_proxy-render.sh          reverse-proxy config rendering helpers
 include/init_common.sh                   shared Debian/Ubuntu system init
 include/phpmyadmin-common.sh             shared phpMyAdmin config/permissions
+include/components.sh                    declarative component catalog (dirs/binary/service/tags)
+include/options-validate.sh              options.conf validation shared by install/upgrade
+include/version-utils.sh                 version comparison / update classification
+include/upgrade_script.sh                self-upgrade fetch/verify/atomic-overlay chain
+include/verynginx_*.py                   VeryNginx hook helpers extracted from verynginx.sh
 include/upgrade_*.sh                     one upgrade chain per component
 tools/lint/static_checks.sh              project-specific anti-regression rules
 tools/lint/os_gate_checks.sh             supported-release policy gate
-tools/test_offline.sh                    offline logic tests (main entry point)
+tools/test_offline.sh                    offline logic tests (aggregator)
+tools/offline/                           offline test suites: download/deps/services/php/db/web/meta
 tools/test_lib.sh                        shared test assertion/summary helpers
 tools/test_web_build.sh                  web-build helper unit tests
 tools/test_verynginx.sh                  VeryNginx helper unit tests
@@ -141,13 +183,15 @@ tools/test_download_core.sh              download-core helper unit tests
 tools/test_db_install.sh                 DB install callback unit tests
 tools/test_db_upgrade.sh                 DB upgrade apply unit tests
 tools/test_hardening.sh                  CLI guard/secret/health/backup regression tests
+tools/test_reverse_proxy.sh              reverse-proxy rendering unit tests
 tools/prepare_release.sh                 release metadata promotion/verification helper
 tools/test_prepare_release.sh            release metadata helper unit tests
 tools/test_upgrade_script.sh             self-upgrade integrity unit tests
 tools/test_cacert_update.sh              CA bundle updater / Upgrade_Cacert tests
+tools/test_update_checksums.sh           component checksum refresh tests
 tools/test_options.sh                    component catalog / options.conf validation tests
 tools/test_version_utils.sh              version comparison/update classification tests
-tools/container/                         systemd image + smoke/upgrade harnesses
+tools/container/                         systemd image + preflight/smoke/upgrade/script-drill harnesses
 VeryNginx/                               in-tree VeryNginx WAF source, tests and Firewall Helper
 .github/workflows/verynginx-ci.yml       VeryNginx Lua/Node/Python/Go/container CI
 versions.txt                             single source of truth for component versions

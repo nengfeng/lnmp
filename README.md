@@ -569,7 +569,7 @@ VERYNGINX_FIREWALL_HELPER=off ./addons.sh --verynginx -i     # 同上（环境�
 | L0 静态/离线 | `lint.yml` | `bash -n` 全量语法检查、ShellCheck 静态分析（warning 级为门禁；info 级清单与核实结论见 `.shellcheckrc`）、33 项自定义静态护栏（`tools/lint/static_checks.sh`，含 README 与 `install.sh` 数据库菜单一致性检查、发布版本/日期/CHANGELOG 一致性检查、自升级 Release 资产校验检查、CA 根证书校验更新检查、组件目录/options 校验接线检查、版本比较共享模块检查）、离线逻辑测试（`tools/test_offline.sh`）与发行版门禁决策表 21 用例（`tools/lint/os_gate_checks.sh`）；另有 `verynginx-ci.yml` 覆盖 VeryNginx Lua/Python/Node/Go 测试 |
 | L1 发行版矩阵 | `container.yml` | 在 Debian 12/13、Ubuntu 24.04/26.04 四个容器内跑 `install.sh --preflight`，真装依赖、验证包名是否漂移；`push`/PR 触发 |
 | L2 全量冒烟 | `container-smoke.yml` | systemd 容器内跑 `tools/container/smoke.sh`：完整安装 → 安装树/服务/Type=simple 存活探针/vhost 生命周期/备份往返/Composer/VeryNginx 安装卸载校验 → 幂等复跑 → `uninstall --quiet --yes --all` 卸载；每周日定时 + 手动触发，按周轮换四个受支持发行版 |
-| L3 升级链 | `container-upgrade.yml` | systemd 容器内跑 `tools/container/upgrade_smoke.sh`：安装 Nginx/MariaDB/PHP/Redis → `upgrade.sh --db/--nginx/--php/--redis` → 幂等复跑 → 卸载。PHP 升级必然完整重编译，故超时放宽至 240 分钟，且可用 `UPGRADE_SMOKE_PHP=0` / `UPGRADE_SMOKE_REDIS=0` 关闭对应链路；每周日定时 + 手动触发 |
+| L3 升级链 | `container-upgrade.yml` | systemd 容器内跑 `tools/container/upgrade_smoke.sh`：安装 Nginx/MariaDB/PHP/Redis → `upgrade.sh --db/--nginx/--php/--redis` → 幂等复跑 → 卸载。PHP 升级必然完整重编译，故超时放宽至 240 分钟，且可用 `UPGRADE_SMOKE_PHP=0` / `UPGRADE_SMOKE_REDIS=0` 关闭对应链路；同 workflow 另有一个轻量 `script-upgrade` job，在普通容器内经本地 HTTP 对 `upgrade.sh --script` 做端到端演练（真实 curl/wget 取包 → 校验 → options.conf 合并 → 原子覆盖，含校验和不匹配拒绝负例）；每周日定时 + 手动触发 |
 
 **未来改进方向：**
 

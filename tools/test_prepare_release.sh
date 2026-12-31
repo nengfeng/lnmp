@@ -135,4 +135,36 @@ else
   ko "prepare_release did not preserve CRLF line endings"
 fi
 
+# 8b. --dry-run previews the same promotion without touching any file.
+fx="$work/dry-run"
+make_fixture "$fx"
+before_cl=$(cat "$fx/CHANGELOG.md")
+before_in=$(cat "$fx/install.sh")
+if out=$(LNMP_RELEASE_ROOT="$fx" bash "$ROOT/tools/prepare_release.sh" --dry-run 1.9.0 2027-01-01 2>&1); then
+  if printf '%s' "$out" | grep -q 'DRY RUN - no files were modified' \
+     && printf '%s' "$out" | grep -q '## \[1.9.0\] - 2027-01-01' \
+     && printf '%s' "$out" | grep -qF '[Unreleased]: https://github.com/nengfeng/lnmp/compare/v1.9.0...HEAD' \
+     && printf '%s' "$out" | grep -qF '[1.9.0]: https://github.com/nengfeng/lnmp/compare/v1.8.0...v1.9.0' \
+     && printf '%s' "$out" | grep -q 'version: 1.8.0 -> 1.9.0' \
+     && printf '%s' "$out" | grep -q 'updated date: 2026-12-29 -> 2027-01-01' \
+     && [ "$(cat "$fx/CHANGELOG.md")" = "$before_cl" ] \
+     && [ "$(cat "$fx/install.sh")" = "$before_in" ]; then
+    ok "prepare_release --dry-run previews headings/links/version without writing"
+  else
+    ko "prepare_release --dry-run output missed the planned changes: $(printf '%s' "$out" | head -3 | tr '\n' ' ')"
+  fi
+else
+  ko "prepare_release --dry-run failed on a promotable tree: $(printf '%s' "$out" | tail -1)"
+fi
+
+# 8c. --dry-run still refuses the invalid cases (no section duplication preview).
+fx="$work/dry-run-dup"
+make_fixture "$fx"
+sed -i 's@^## \[1.8.0\] - 2026-12-29@## [1.9.0] - 2026-12-29@' "$fx/CHANGELOG.md"
+if LNMP_RELEASE_ROOT="$fx" bash "$ROOT/tools/prepare_release.sh" --dry-run 1.9.0 >/dev/null 2>&1; then
+  ko "prepare_release --dry-run accepted an already-released version"
+else
+  ok "prepare_release --dry-run refuses to preview an already-released version"
+fi
+
 test_summary "Release metadata tests" || exit 1

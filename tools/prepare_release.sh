@@ -11,6 +11,8 @@
 #
 # Usage:
 #   tools/prepare_release.sh <version> [YYYY-MM-DD]   promote [Unreleased]
+#   tools/prepare_release.sh --dry-run <version> [YYYY-MM-DD]
+#                                       preview the promotion without writing
 #   tools/prepare_release.sh --check                  verify the tree
 #   tools/prepare_release.sh --check-rebuild          verify the tree and that
 #                                                     [Unreleased] is empty
@@ -153,6 +155,52 @@ check_rebuild_ready() {
   echo "Release rebuild metadata check: PASS"
 }
 
+# Same validations as prepare_release, then print the planned edits instead of
+# applying them. Lets a human review the promotion (headings, compare links,
+# install.sh version/date) before anything touches disk.
+dry_run_release() {
+  local ver=$1 date=${2:-$(date +%Y-%m-%d)}
+  local current old_link new_un new_ver pending
+  [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version must be X.Y.Z, got '${ver}'"
+  [[ "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "date must be YYYY-MM-DD, got '${date}'"
+  [ -f "$CHANGELOG" ] || die "CHANGELOG.md not found at ${CHANGELOG}"
+  [ -f "$INSTALL" ] || die "install.sh not found at ${INSTALL}"
+
+  current=$(install_version)
+  [ -n "$current" ] || die "install.sh version() not found"
+  [ "$current" != "$ver" ] || die "install.sh already reads ${ver}"
+
+  [ "$(sed 's/\r$//' "$CHANGELOG" | grep -c '^## \[Unreleased\]$')" -eq 1 ] \
+    || die "CHANGELOG.md must contain exactly one '## [Unreleased]' heading"
+  if sed 's/\r$//' "$CHANGELOG" | grep -qE "^## \[${ver//./\\.}\] "; then
+    die "CHANGELOG.md already has a section for [${ver}]"
+  fi
+  old_link="[Unreleased]: ${REPO_URL}/compare/v${current}...HEAD"
+  if ! sed 's/\r$//' "$CHANGELOG" | grep -qxF "$old_link"; then
+    die "CHANGELOG.md [Unreleased] link is not '${old_link}' (CHANGELOG and install.sh out of sync)"
+  fi
+  new_un="${REPO_URL}/compare/v${ver}...HEAD"
+  new_ver="${REPO_URL}/compare/v${current}...v${ver}"
+
+  pending=$(sed 's/\r$//' "$CHANGELOG" | awk '
+    /^## \[Unreleased\]$/ { in_unrel = 1; next }
+    /^## \[/ { in_unrel = 0 }
+    in_unrel && NF { n++ }
+    END { print n + 0 }
+  ')
+
+  echo "DRY RUN - no files were modified. Planned changes for ${ver} (${date}):"
+  echo "  CHANGELOG.md:"
+  echo "    '## [Unreleased]' is followed by a new '## [${ver}] - ${date}' heading"
+  echo "    (currently ${pending} non-empty [Unreleased] line(s) will fall under it)"
+  echo "    link '${old_link}' becomes:"
+  echo "      [Unreleased]: ${new_un}"
+  echo "      [${ver}]: ${new_ver}"
+  echo "  install.sh:"
+  echo "    version: ${current} -> ${ver}"
+  echo "    updated date: $(install_date) -> ${date}"
+}
+
 if [ "${1:-}" = "--check" ]; then
   check_consistency
   echo "Release metadata check: PASS"
@@ -162,11 +210,21 @@ if [ "${1:-}" = "--check-rebuild" ]; then
   check_rebuild_ready
   exit 0
 fi
+if [ "${1:-}" = "--dry-run" ]; then
+  shift
+  if [ "$#" -ge 1 ] && [ "$#" -le 2 ]; then
+    dry_run_release "$@"
+    exit 0
+  fi
+  echo "Usage: $0 --dry-run <version> [YYYY-MM-DD]" >&2
+  exit 2
+fi
 if [ "$#" -ge 1 ] && [ "$#" -le 2 ]; then
   prepare_release "$@"
   exit 0
 fi
 echo "Usage: $0 <version> [YYYY-MM-DD]" >&2
+echo "       $0 --dry-run <version> [YYYY-MM-DD]" >&2
 echo "       $0 --check" >&2
 echo "       $0 --check-rebuild" >&2
 exit 2

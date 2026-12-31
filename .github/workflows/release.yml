@@ -216,3 +216,38 @@ jobs:
             gh release edit "v${VERSION}" --draft=false --latest=false
           else
             gh release edit "v${VERSION}" --draft=false --latest
+          fi
+
+      - name: Verify the public latest asset after publishing
+        # The draft-stage download check proves what was uploaded; this one
+        # proves what the public endpoint actually serves once the release
+        # became latest (catches a mis-tagged latest, an upload that only
+        # exists on the draft, or an asset/manifest mix-up that passed the
+        # earlier stage). Skipped when this release deliberately did NOT
+        # become latest (rebuild of an older version).
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          latest_tag=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name 2>/dev/null || true)
+          if [ "${latest_tag}" != "v${VERSION}" ]; then
+            echo "v${VERSION} did not become latest (latest is ${latest_tag:-<none>}); skipping the public download check"
+            exit 0
+          fi
+          expected=$(cat "${RUNNER_TEMP}/lnmp.sha256")
+          mkdir -p "${RUNNER_TEMP}/public"
+          got=""
+          for _ in 1 2 3 4 5; do
+            if curl -fsSL -o "${RUNNER_TEMP}/public/lnmp.tar.gz" \
+                 "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/lnmp.tar.gz"; then
+              got=$(sha256sum "${RUNNER_TEMP}/public/lnmp.tar.gz" | awk '{print $1}')
+              [ "${got}" = "${expected}" ] && break
+            fi
+            sleep 10
+          done
+          if [ "${got}" != "${expected}" ]; then
+            echo "::error::public releases/latest/download/lnmp.tar.gz sha256 mismatch (${got:-<download failed>} != ${expected})"
+            exit 1
+          fi
+          echo "public latest asset verified: ${got}"
