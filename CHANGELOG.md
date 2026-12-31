@@ -14,6 +14,8 @@ fixes, they are grouped by area rather than listed one by one.
 
 ### 修复
 
+- **VeryNginx 内嵌 Python 抽为独立模块**：`include/verynginx.sh` 中 5 个 `python3 -` heredoc（admin 哈希探测、server 块粒度钩子验证、Firewall Helper enforce 需求判定、vhost 钩子模板渲染、nginx 配置文件枚举）抽为独立的 `include/verynginx_{admin_hash,verify_hooks,helper_required,render_hooks,list_configs}.py`，参数契约与退出码逐字保留；`verynginx.sh` 由 1581 行降至约 1370 行，Python 逻辑可单独 lint 与测试。静态护栏第 27 项补充 5 个新 .py 的存在性检查。
+
 - **离线测试单体拆分为按域套件**：`tools/test_offline.sh`（约 1700 行）拆为 `tools/offline/` 下 7 个独立套件（download/deps/services/php/db/web/meta）加共享的 `_lib.sh`（stub 环境）与 `_units.sh`（web/php/db 单元加载），`test_offline.sh` 退化为聚合器（逐套件子进程执行，任一失败即非零）。断言内容逐字保留、执行顺序近似保真；每个套件可本机单独运行，无需等 CI 才能定位失败。静态护栏中 5 处「测试覆盖」引用同步指向套件目录。
 
 - **抽取共享的下载→校验→原子落盘原语**：新增自包含的 `include/download-verify.sh`（`dv_hash`/`dv_hash_is_valid`/`dv_verify_file`/`dv_fetch`/`dv_github_fetch`/`dv_atomic_replace`），把此前分散在 `upgrade_script.sh`（自升级两份加速器回退逻辑）、`upgrade.sh` 的 `Upgrade_Cacert`、`update_cacert.sh` 各自手写的「来源追踪、哈希格式校验、摘要比对、原子替换」收敛到一处，行为逐项保持等价（含 direct/accelerator 差异化超时）；自升级的同源加速器包+哈希自证拒绝、错误消息与退出码不变。`update_cacert.sh` 现强制依赖该模块（缺失即报错退出）。

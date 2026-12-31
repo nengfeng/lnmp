@@ -12,6 +12,9 @@
 
 _verynginx_script_dir=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 verynginx_tool_py="${verynginx_tool_py:-${_verynginx_script_dir}/verynginx_tool.py}"
+# Extracted Python helpers (one file per embedded python3 heredoc they replace);
+# keep each one lintable and unit-testable on its own.
+_verynginx_py_dir="${_verynginx_script_dir}"
 # Development override: when set, use that VeryNginx source directory instead
 # of the bundled VeryNginx/ tree. Only the required source files are validated;
 # it does not need to be a git checkout.
@@ -299,18 +302,7 @@ _verynginx_random_password() {
 }
 
 _verynginx_config_has_hash() {
-  python3 - "$1" <<'PYEOF'
-import json
-import sys
-
-try:
-    with open(sys.argv[1], encoding='utf-8') as handle:
-        config = json.load(handle)
-except Exception:
-    sys.exit(1)
-admin = config.get('admin') or [{}]
-sys.exit(0 if admin[0].get('password_hash') else 1)
-PYEOF
+  python3 "${_verynginx_py_dir}/verynginx_admin_hash.py" "$1"
 }
 
 # Seed config.json before upstream runs. Upstream's setup_admin_password()
@@ -497,71 +489,7 @@ _verynginx_verify_vhost_hooks() {
     [ -n "${f}" ] && files+=("${f}")
   done < <(_verynginx_list_config_files "${nginx_conf}")
   if [ "${#files[@]}" -eq 0 ] || ! command -v python3 >/dev/null 2>&1 \
-    || ! python3 - "${vn_dir}" "${files[@]}" <<'PYEOF'
-import re
-import sys
-
-vn_dir = sys.argv[1].rstrip('/')
-
-
-def strip_comments(text):
-    out = []
-    for line in text.splitlines():
-        quote = None
-        for i, ch in enumerate(line):
-            if quote:
-                if ch == quote:
-                    quote = None
-            elif ch in '"\'':
-                quote = ch
-            elif ch == '#':
-                line = line[:i]
-                break
-        out.append(line)
-    return '\n'.join(out)
-
-
-def server_blocks(text):
-    for m in re.finditer(r'(?<![A-Za-z0-9_])server\s*\{', text):
-        start = text.index('{', m.start())
-        depth = 0
-        for i in range(start, len(text)):
-            if text[i] == '{':
-                depth += 1
-            elif text[i] == '}':
-                depth -= 1
-                if depth == 0:
-                    yield text[start + 1:i]
-                    break
-
-
-def hook_re(directive, lua):
-    return re.compile(
-        r'(?<![A-Za-z0-9_])' + directive + r'\s+"?'
-        + re.escape(vn_dir) + r'/' + re.escape(lua) + r'"?\s*;'
-    )
-
-
-r_re = hook_re('rewrite_by_lua_file', 'on_rewrite.lua')
-a_re = hook_re('access_by_lua_file', 'on_access.lua')
-l_re = hook_re('log_by_lua_file', 'on_log.lua')
-complete = 0
-incomplete = 0
-for path in sys.argv[2:]:
-    try:
-        with open(path, encoding='utf-8', errors='replace') as fh:
-            text = strip_comments(fh.read())
-    except OSError:
-        continue
-    for block in server_blocks(text):
-        flags = (bool(r_re.search(block)), bool(a_re.search(block)), bool(l_re.search(block)))
-        if any(flags):
-            if all(flags):
-                complete += 1
-            else:
-                incomplete += 1
-sys.exit(0 if complete > 0 and incomplete == 0 else 1)
-PYEOF
+    || ! python3 "${_verynginx_py_dir}/verynginx_verify_hooks.py" "${vn_dir}" "${files[@]}"
   then
     echo "${CFAILURE}VeryNginx vhost hooks are missing or incomplete in a server block.${CEND}"
     echo "${CWARNING}Every hooked server block needs rewrite/access/log *_by_lua_file hooks for ${vn_dir}.${CEND}"
@@ -650,20 +578,7 @@ _verynginx_helper_required_by_config() {
   cfg="${vn_dir}/configs/config.json"
   [ -f "${cfg}" ] || return 1
   command -v python3 >/dev/null 2>&1 || return 1
-  python3 - "${cfg}" <<'PYEOF'
-import json
-import sys
-
-try:
-    with open(sys.argv[1], encoding='utf-8') as handle:
-        cfg = json.load(handle)
-except Exception:
-    sys.exit(1)
-kb = cfg.get('kernel_ip_blocking') or {}
-if kb.get('enabled') is True and (kb.get('mode') or 'observe') == 'enforce':
-    sys.exit(0)
-sys.exit(1)
-PYEOF
+  python3 "${_verynginx_py_dir}/verynginx_helper_required.py" "${cfg}"
 }
 
 _verynginx_verify_firewall_helper() {
@@ -778,92 +693,7 @@ verynginx_vhost_hooks() {
       echo "${CFAILURE}python3 is required to render VeryNginx vhost hooks from ${template}.${CEND}" >&2
       return 1
     fi
-    hooks=$(python3 - "${template}" "${vn_dir}" <<'PYEOF'
-import re
-import sys
-
-template, vn_dir = sys.argv[1], sys.argv[2].rstrip('/')
-with open(template, encoding='utf-8') as handle:
-    text = handle.read()
-text = text.replace('/opt/verynginx', vn_dir)
-
-
-def drop_top_level_location_root(source):
-    lines = source.splitlines(keepends=True)
-    out = []
-    root_re = re.compile(r'^location[ \t]+/[ \t]*\{')
-    i = 0
-    while i < len(lines):
-        if not root_re.match(lines[i]):
-            out.append(lines[i])
-            i += 1
-            continue
-        depth = 0
-        started = False
-        quote = None
-        comment = False
-        j = i
-        closed = False
-        while j < len(lines):
-            line = lines[j]
-            k = 0
-            while k < len(line):
-                ch = line[k]
-                if comment:
-                    if ch == '\n':
-                        comment = False
-                    k += 1
-                    continue
-                if quote is not None:
-                    if ch == '\\':
-                        k += 2
-                        continue
-                    if ch == quote:
-                        quote = None
-                    k += 1
-                    continue
-                if ch == '#':
-                    comment = True
-                    k += 1
-                    continue
-                if ch in ('"', "'"):
-                    quote = ch
-                    k += 1
-                    continue
-                if ch == '{':
-                    depth += 1
-                    started = True
-                elif ch == '}':
-                    depth -= 1
-                    if started and depth == 0:
-                        closed = True
-                        break
-                k += 1
-            j += 1
-            if closed:
-                break
-        if not closed:
-            # Unbalanced input: keep it verbatim so the caller can fail
-            # validation instead of silently swallowing the rest of the file.
-            out.append(lines[i])
-            i += 1
-            continue
-        i = j
-    return ''.join(out)
-
-
-# Drop the top-level location / fallback (including any nested blocks) only;
-# the @vn_proxy / dashboard locations that follow stay.
-text = drop_top_level_location_root(text)
-lines = []
-for line in text.splitlines():
-    stripped = line.strip()
-    if not stripped or stripped.startswith('#'):
-        continue
-    lines.append('  ' + stripped)
-print('\n'.join(lines))
-PYEOF
-) || {
+    hooks=$(python3 "${_verynginx_py_dir}/verynginx_render_hooks.py" "${template}" "${vn_dir}") || {
       echo "${CFAILURE}Failed to render VeryNginx vhost hooks from ${template}.${CEND}" >&2
       return 1
     }
@@ -935,47 +765,7 @@ _verynginx_nginx_web_user() {
 # level): those are exactly the configuration files it can rewrite.
 _verynginx_list_config_files() {
   local nginx_conf=$1
-  python3 - "${nginx_conf}" <<'PYEOF'
-import glob
-import os
-import re
-import sys
-
-nginx_conf = sys.argv[1]
-seen = set()
-files = []
-
-
-def add(path):
-    if not os.path.isfile(path):
-        return
-    real = os.path.realpath(path)
-    if real in seen:
-        return
-    seen.add(real)
-    files.append(path)
-
-
-add(nginx_conf)
-try:
-    with open(nginx_conf, encoding='utf-8') as handle:
-        text = handle.read()
-except OSError:
-    print(nginx_conf)
-    sys.exit(0)
-text = re.sub(r'(?m)#.*$', '', text)
-base = os.path.dirname(nginx_conf) or '.'
-for match in re.finditer(r'^[ \t]*include[ \t]+([^;]+);', text, re.M):
-    inc = match.group(1).strip().strip('"\'')
-    if not inc:
-        continue
-    if not os.path.isabs(inc):
-        inc = os.path.join(base, inc)
-    for expanded in sorted(glob.glob(inc)):
-        add(expanded)
-for path in files:
-    print(path)
-PYEOF
+  python3 "${_verynginx_py_dir}/verynginx_list_configs.py" "${nginx_conf}"
 }
 
 _verynginx_snapshot_configs() {

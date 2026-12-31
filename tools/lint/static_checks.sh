@@ -273,7 +273,7 @@ while IFS= read -r f; do
         exit_ok=0
       fi ;;
   esac
-done < <(find . -name '*.sh' -not -path './src/*' -not -path './include/*' -not -path './.workbuddy/*' -not -path './VeryNginx/*' -not -path './tools/lint/static_checks.sh')
+done < <(find . -name '*.sh' -not -path './src/*' -not -path './include/*' -not -path './.workbuddy/*' -not -path './VeryNginx/*' -not -path './tools/offline/*' -not -path './tools/lint/static_checks.sh')
 [ "$exit_ok" -eq 1 ] && echo "  OK" || FAIL=1
 
 echo "== 12. README db facts must match the install.sh menu [HARD] =="
@@ -700,6 +700,15 @@ echo "== 27. VeryNginx replaces the old WAF entry [HARD] =="
 vn_ok=1
 [ -f include/verynginx.sh ] || { echo "  include/verynginx.sh is missing"; vn_ok=0; }
 [ -f include/verynginx_tool.py ] || { echo "  include/verynginx_tool.py is missing"; vn_ok=0; }
+for vn_py in verynginx_admin_hash.py verynginx_verify_hooks.py \
+             verynginx_helper_required.py verynginx_render_hooks.py \
+             verynginx_list_configs.py; do
+  [ -f "include/${vn_py}" ] || { echo "  include/${vn_py} is missing (extracted python3 helpers)"; vn_ok=0; }
+done
+grep -qF '_verynginx_py_dir' include/verynginx.sh || {
+  echo "  include/verynginx.sh no longer wires the extracted python3 helpers"
+  vn_ok=0
+}
 grep -q 'include/verynginx.sh' addons.sh || {
   echo "  addons.sh does not source include/verynginx.sh"
   vn_ok=0
@@ -1234,12 +1243,18 @@ echo "== 33. VeryNginx/vhost transactional and fail-closed guards [HARD] =="
 vn_guard_ok=1
 for token in '_verynginx_rollback_prefix_artifacts' \
   'verynginx_is_installed && verynginx_is_enabled' \
-  '_verynginx_apply_cleaned_config' 'incomplete == 0'; do
+  '_verynginx_apply_cleaned_config'; do
   grep -qF "${token}" include/verynginx.sh || {
     echo "  include/verynginx.sh is missing guard: ${token}"
     vn_guard_ok=0
   }
 done
+# The per-server-block hook verification moved into its extracted python3
+# helper; the fail-closed decision (incomplete blocks -> non-zero) stays there.
+grep -qF 'incomplete == 0' include/verynginx_verify_hooks.py || {
+  echo "  include/verynginx_verify_hooks.py is missing guard: incomplete == 0"
+  vn_guard_ok=0
+}
 sed -n '/^Uninstall_Web()/,/^}/p' uninstall.sh | grep -q 'verynginx_is_enabled' || {
   echo "  uninstall.sh Uninstall_Web must clean up VeryNginx even when only hooks remain"
   vn_guard_ok=0
