@@ -1318,10 +1318,15 @@ _verynginx_apply_cleaned_config() {
     # systemd unit/service name "nginx".
     local svc=nginx
     if command -v svc_reload >/dev/null 2>&1; then
-      svc_reload "${svc}" || echo "${CWARNING}${svc} reload failed; reload it manually.${CEND}"
+      svc_reload "${svc}" || {
+        echo "${CWARNING}${svc} reload failed; running workers still reference the VeryNginx prefix. Keep the prefix, reload manually, then retry the uninstall.${CEND}"
+        return 1
+      }
     else
-      "${web_install_dir}/sbin/nginx" -s reload 2>/dev/null \
-        || echo "${CWARNING}${svc} reload failed; reload it manually.${CEND}"
+      if ! "${web_install_dir}/sbin/nginx" -s reload 2>/dev/null; then
+        echo "${CWARNING}${svc} reload failed; running workers still reference the VeryNginx prefix. Keep the prefix, reload manually, then retry the uninstall.${CEND}"
+        return 1
+      fi
     fi
   fi
   return 0

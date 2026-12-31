@@ -1668,6 +1668,34 @@ fi
 cp "$work/nginx.before" "${web_install_dir}/conf/nginx.conf"
 verynginx_install_dir="$_old_vn_dir"
 
+echo "== uninstall aborts and keeps the prefix when the reload fails =="
+rm -rf "$work/vn-reload-fail"
+mkdir -p "$work/vn-reload-fail/configs"
+: > "$work/vn-reload-fail/on_rewrite.lua"
+: > "$work/vn-reload-fail/on_access.lua"
+: > "$work/vn-reload-fail/on_log.lua"
+printf '{}\n' > "$work/vn-reload-fail/configs/config.json"
+cat > "${web_install_dir}/conf/nginx.conf" <<EOF
+http {
+    lua_shared_dict vn_config 2m;
+    server {
+        rewrite_by_lua_file $work/vn-reload-fail/on_rewrite.lua;
+        access_by_lua_file $work/vn-reload-fail/on_access.lua;
+        log_by_lua_file $work/vn-reload-fail/on_log.lua;
+    }
+}
+EOF
+_old_vn_rlf="$verynginx_install_dir"
+verynginx_install_dir="$work/vn-reload-fail"
+if ( svc_reload() { return 1; }; uninstall_verynginx >/dev/null 2>&1 ); then
+  ko "uninstall_verynginx removed the prefix even though the reload failed"
+elif [ -d "$work/vn-reload-fail" ]; then
+  ok "uninstall_verynginx keeps the prefix and aborts when the reload fails"
+else
+  ko "uninstall_verynginx lost track of the prefix on reload failure"
+fi
+verynginx_install_dir="$_old_vn_rlf"
+
 echo ""
 echo "VeryNginx tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1
