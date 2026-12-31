@@ -64,6 +64,9 @@ make_site() {
   rm -rf "${site}"
   mkdir -p "${site}"
   cp -a /work/stage/lnmp/. "${site}/"
+  # The runner adds the package-only marker to stage/lnmp before packing it;
+  # remove it from the "installed" site so its presence can prove an overlay.
+  rm -f "${site}/upgrade_marker.txt"
   sed -i "s@^dbrootpwd=.*@dbrootpwd='p\&ss|word'@" "${site}/options.conf"
   sed -i "s@^script_md5=.*@script_md5=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@" "${site}/options.conf"
   sed -i "s@^script_sha256=.*@script_sha256=$(printf 'b%.0s' $(seq 64))@" "${site}/options.conf"
@@ -83,10 +86,13 @@ stage "1/2 upgrade.sh --script with a verified local package"
 site_ok="${DRIFT_DIR}/site-ok"
 make_site "${site_ok}"
 cd "${site_ok}" || exit 1
+# Run the site's OWN upgrade.sh: upgrade.sh derives current_dir from $0,
+# so invoking ${WORK}/upgrade.sh would overlay the checkout at /work instead
+# of the installed site under /opt/script-drift.
 env \
   LNMP_UPGRADE_RELEASE_URL="${BASE}/ok/lnmp.tar.gz" \
   LNMP_UPGRADE_MANIFEST_BASE="${BASE}/ok" \
-  bash "${WORK}/upgrade.sh" --script > "${WORK}/script-drift-ok.log" 2>&1
+  bash ./upgrade.sh --script > "${WORK}/script-drift-ok.log" 2>&1
 rc=$?
 if [ "${rc}" -eq 0 ]; then
   ok "upgrade.sh --script exited 0"
@@ -133,7 +139,7 @@ cd "${site_bad}" || exit 1
 env \
   LNMP_UPGRADE_RELEASE_URL="${BASE}/bad/lnmp.tar.gz" \
   LNMP_UPGRADE_MANIFEST_BASE="${BASE}/bad" \
-  bash "${WORK}/upgrade.sh" --script > "${WORK}/script-drift-bad.log" 2>&1
+  bash ./upgrade.sh --script > "${WORK}/script-drift-bad.log" 2>&1
 rc=$?
 if [ "${rc}" -ne 0 ]; then
   ok "upgrade.sh --script refused the tampered package (exit ${rc})"
