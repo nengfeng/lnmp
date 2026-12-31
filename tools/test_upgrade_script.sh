@@ -76,7 +76,17 @@ if [ -n "${FAKE_SIGTERM_ON_DST:-}" ] && [[ "$*" == *"${FAKE_SIGTERM_ON_DST}"* ]]
 fi
 exit 0
 EOF
-chmod +x "$FAKE_BIN/curl" "$FAKE_BIN/wget" "$FAKE_BIN/cp"
+cat > "$FAKE_BIN/grep" <<'EOF'
+#!/bin/bash
+# Simulate a hard grep failure (rc 2: read/IO error) on the staged
+# options.conf merge filter; everything else goes to the real grep.
+if [ "${FAKE_GREP_OPTS_RC2:-0}" = 1 ] && [ "$1" = "-v" ] && [ "$#" -ge 3 ] \
+   && [[ "$3" == */options.conf ]]; then
+  exit 2
+fi
+exec /usr/bin/grep "$@"
+EOF
+chmod +x "$FAKE_BIN/curl" "$FAKE_BIN/wget" "$FAKE_BIN/cp" "$FAKE_BIN/grep"
 
 # Build a release-shaped archive (top-level 'lnmp/', like git archive --prefix).
 make_release() {
@@ -397,6 +407,27 @@ if (
   ok "download-verify.sh sets load flag and repeat sourcing preserves fetch source"
 else
   ko "download-verify.sh load guard did not prevent state reset on re-source"
+fi
+
+# 13. A hard grep failure (rc >= 2) while filtering the staged options.conf
+# aborts the merge instead of promoting a truncated/empty file.
+site="$work/site-grep-rc2"; make_site "$site" "original"
+log="$work/grep-rc2.log"; : > "$log"
+if (
+  export FAKE_CALL_LOG="$log" FAKE_SHA_FILE="$sha_manifest" FAKE_MD5_FILE="$md5_manifest" \
+    FAKE_TARBALL_FILE="$release_tgz" FAKE_GREP_OPTS_RC2=1 FAKE_ACCEL_URL=""
+  run_upgrade "$site" "$log"
+); then
+  ko "merge continued despite a hard grep failure"
+else
+  if grep -q 'could not merge settings into options.conf' "$work/last.out" \
+     && grep -qx 'original' "$site/marker.txt" \
+     && [ ! -e "$site/released.txt" ] \
+     && grep -qx 'script_sha256=oldsha' "$site/options.conf"; then
+    ok "hard grep failure aborts the merge and keeps the old tree/pin intact"
+  else
+    ko "grep rc2 handling took the wrong branch: $(tail -3 "$work/last.out" | tr '\n' ' ')"
+  fi
 fi
 
 test_summary "Self-upgrade tests" || exit 1

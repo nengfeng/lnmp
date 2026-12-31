@@ -1084,7 +1084,8 @@ grep -q 'copy_failed=1' include/upgrade_script.sh \
 # from GITHUB_ACCELERATOR_URL.
 for token in "_upgrade_rollback_overlay" "trap 'exit 143' TERM" \
   'dv_atomic_replace' 'chmod 600 "${new_root}/options.conf"' \
-  'both fetched through GITHUB_ACCELERATOR_URL' '_UPGRADE_DOWNLOAD_SOURCE'; do
+  'both fetched through GITHUB_ACCELERATOR_URL' '_UPGRADE_DOWNLOAD_SOURCE' \
+  '[ "${grc}" -gt 1 ]'; do
   grep -qF "${token}" include/upgrade_script.sh || {
     echo "  include/upgrade_script.sh is missing atomic/rollback/source guard: ${token}"
     su_ok=0

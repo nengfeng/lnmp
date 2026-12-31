@@ -234,13 +234,21 @@ Upgrade_Script() {
   # corrupted. Read in the current shell (not a pipe subshell) and write each
   # filtered file atomically; options.conf holds passwords so keep it 0600.
   /bin/cp -a ./options.conf "./options.conf.bak.$(date +%Y%m%d%H%M%S)" 2>/dev/null || true
-  local Key Value line conf_tmp="${UPGRADE_TMP_DIR}/options.conf.merge" merge_failed=0
+  local Key Value line conf_tmp="${UPGRADE_TMP_DIR}/options.conf.merge" merge_failed=0 grc=0
   while IFS= read -r line || [ -n "${line}" ]; do
     case "${line}" in ''|\#*) continue ;; esac
     [[ "${line}" == *=* ]] || continue
     Key="${line%%=*}"; Value="${line#*=}"
     [[ "${Key}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
-    grep -v "^${Key}=" "${new_root}/options.conf" > "${conf_tmp}" 2>/dev/null || true
+    # rc=1 just means the key is absent from the release file; rc>=2 is a
+    # read/IO error and the (possibly empty or truncated) temp file must not
+    # be promoted over the release options.conf.
+    grc=0
+    grep -v "^${Key}=" "${new_root}/options.conf" > "${conf_tmp}" 2>/dev/null || grc=$?
+    if [ "${grc}" -gt 1 ]; then
+      merge_failed=1
+      break
+    fi
     if ! mv -f "${conf_tmp}" "${new_root}/options.conf" \
        || ! printf '%s=%s\n' "${Key}" "${Value}" >> "${new_root}/options.conf"; then
       merge_failed=1

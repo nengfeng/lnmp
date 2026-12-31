@@ -12,6 +12,7 @@ fixes, they are grouped by area rather than listed one by one.
 
 ## [Unreleased]
 
+- **自升级 options.conf 合并拒绝硬性 grep 失败**：合并循环此前用 `|| true` 吞掉 `grep -v` 的全部非零退出码——rc=1（键不存在）可忽略，但 rc≥2（暂存文件读取/IO 错误）也会被吞，可能把空的临时文件提升为新 `options.conf` 丢掉 release 默认配置。现在仅接受 0/1，rc≥2 视为 merge_failed 在替换前中止并回滚提示；新增注入 grep rc=2 的离线用例，护栏补对应 token。
 - **VeryNginx 卸载在 reload 失败时中止并保留前缀**：`_verynginx_apply_cleaned_config` 此前在 `svc_reload`/`nginx -s reload` 失败时只打印 warning 仍返回 0，卸载流程会继续 `rm -rf` 前缀，而旧 worker 仍引用即将删除的 Lua 文件；现在 reload 失败返回非零，`uninstall_verynginx` 保留前缀并提示手动 reload 后重试（与回滚路径的 keep-prefix 行为一致）。新增 reload 失败保留前缀的离线用例。
 - **下载校验模块加载与自升级下载失败返回码加固**：`_upgrade_fetch_manifest`/`_upgrade_download_asset` 显式保留 `dv_github_fetch` 非零返回码，发布包下载失败回到 `could not download the release package` 分支而非误报 SHA256 mismatch；`include/download-verify.sh` 补上真正生效的 `_DOWNLOAD_VERIFY_SH_LOADED` 幂等守卫（重复 source 不再清空 `_DV_FETCH_SOURCE`），模块缺失时明确报错并在 `Upgrade_Script` 入口安全拒绝升级。补充 tarball 下载失败与重复 source 离线用例。
 - **静态护栏 #27 覆盖 VeryNginx Python 调用接线与语法**：由仅 grep `_verynginx_py_dir` 变量名改为逐一核对 5 个调用脚本路径实际出现在 `verynginx.sh` 中，并对 5 个新抽出的 `verynginx_*.py` 一并执行 `ast.parse` 语法检查。
