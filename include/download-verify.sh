@@ -33,6 +33,7 @@ dv_hash() {
   local file=$1 algo=$2 sum=""
   case "${algo}" in
     sha256) sum=$(sha256sum "${file}" 2>/dev/null) ;;
+    sha1)   sum=$(sha1sum "${file}" 2>/dev/null) ;;
     md5)    sum=$(md5sum "${file}" 2>/dev/null) ;;
     *) return 2 ;;
   esac
@@ -46,6 +47,7 @@ dv_hash_is_valid() {
   local value=$1 algo=$2
   case "${algo}" in
     sha256) [[ "${value}" =~ ^[0-9a-fA-F]{64}$ ]] ;;
+    sha1)   [[ "${value}" =~ ^[0-9a-fA-F]{40}$ ]] ;;
     md5)    [[ "${value}" =~ ^[0-9a-fA-F]{32}$ ]] ;;
     *) return 1 ;;
   esac
@@ -61,6 +63,22 @@ dv_verify_file() {
   actual=$(dv_hash "${file}" "${algo}") || return 1
   [ "${actual}" = "${expected}" ] || return 3
   return 0
+}
+
+# dv_gpg_verify <sig_file> <file>
+# Run gpg --verify and relay its exit status unchanged: 0 ok, 1 BAD
+# signature, 2+ could not verify (e.g. signer key not in the keyring).
+# On failure the last three gpg diagnostic lines are left in _DV_GPG_DIAG
+# for the caller to route through its own logging; this primitive prints
+# nothing itself.
+dv_gpg_verify() {
+  local sig=$1 file=$2 out rc
+  _DV_GPG_DIAG=""
+  out=$(gpg --verify "${sig}" "${file}" 2>&1) && rc=0 || rc=$?
+  if [ "${rc}" -ne 0 ]; then
+    _DV_GPG_DIAG=$(printf '%s\n' "${out}" | tail -n 3)
+  fi
+  return "${rc}"
 }
 
 # dv_fetch <url> <out>

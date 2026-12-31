@@ -17,6 +17,7 @@ CMSG=""; CEND=""; CWARNING=""
 current_dir="$ROOT"
 . "$ROOT/include/gh_direct.sh"
 . "$ROOT/include/download_core.sh"
+. "$ROOT/include/download-verify.sh"
 
 WGET_LOG="$work/wget.log"
 PIN_LOG="$work/pin.log"
@@ -163,6 +164,53 @@ _urls=( "https://github.com/openresty/lua-resty-core/archive/v0.1.35rc3.tar.gz" 
 dc_github_accelerator_urls _urls
 [ "${#_urls[@]}" -eq 2 ] && [ "${_urls[1]}" = "https://accel.invalid/https://github.com/openresty/lua-resty-core/archive/v0.1.35rc3.tar.gz" ] \
   && ok "accelerator fallback is appended" || ko "accelerator list=[${_urls[*]}]"
+
+echo ""
+echo "== dv_* verify primitives (shared with the install/self-upgrade paths) =="
+
+printf 'payload-for-hashing\n' > "$work/hash-target.bin"
+expected_sha1=$(sha1sum "$work/hash-target.bin" | awk '{print $1}')
+[ "$(dv_hash "$work/hash-target.bin" sha1)" = "$expected_sha1" ] \
+  && ok "dv_hash computes sha1" || ko "dv_hash sha1 broken"
+[ "$(dv_hash "$work/hash-target.bin" sha256)" = "$(sha256sum "$work/hash-target.bin" | awk '{print $1}')" ] \
+  && ok "dv_hash computes sha256" || ko "dv_hash sha256 broken"
+dv_hash "$work/hash-target.bin" crc32 >/dev/null 2>&1 && ko "dv_hash accepted an unknown algorithm" \
+  || ok "dv_hash rejects an unknown algorithm"
+_sum=$(printf '%064d' 0 | tr '0' 'a')
+dv_hash_is_valid "$_sum" sha256 && dv_hash_is_valid "${_sum:0:40}" sha1 \
+  && dv_hash_is_valid "${_sum:0:32}" md5 && ! dv_hash_is_valid "${_sum:0:40}" sha256 \
+  && ok "dv_hash_is_valid length checks are per-algorithm" \
+  || ko "dv_hash_is_valid length checks broken"
+
+if command -v gpg >/dev/null 2>&1; then
+  _tgnup="$work/gnupg"; mkdir -p "$_tgnup"; chmod 700 "$_tgnup"
+  _tfile="$work/gpg-target.bin"; printf 'sign-me\n' > "$_tfile"
+  # The verify calls below run in this shell, so the keyring must be
+  # exported here, not only around the keygen/sign pair.
+  export GNUPGHOME="$_tgnup"
+  gpg --batch --pinentry-mode loopback --passphrase '' \
+      --quick-generate-key "Lnmp CI <ci@lnmp.invalid>" ed25519 sign never >/dev/null 2>&1
+  gpg --batch --pinentry-mode loopback --passphrase '' \
+      --detach-sign --output "$work/gpg-target.sig" "$_tfile" >/dev/null 2>&1
+  dv_gpg_verify "$work/gpg-target.sig" "$_tfile" \
+    && ok "dv_gpg_verify accepts a good signature" || ko "dv_gpg_verify rejected a good signature"
+  printf 'tampered\n' > "$_tfile"
+  _grc=0; dv_gpg_verify "$work/gpg-target.sig" "$_tfile" || _grc=$?
+  [ "$_grc" -eq 1 ] && [ -n "${_DV_GPG_DIAG}" ] \
+    && ok "dv_gpg_verify relays a BAD signature as rc 1 with diagnostics" \
+    || ko "dv_gpg_verify BAD-signature handling broken (rc=$_grc)"
+  # A fresh keyring without the signer's key: gpg exits 2+.
+  (
+    export GNUPGHOME="$work/gnupg2"
+    mkdir -p "$GNUPGHOME"; chmod 700 "$GNUPGHOME"
+    dv_gpg_verify "$work/gpg-target.sig" "$_tfile"
+  ) >/dev/null 2>&1
+  [ $? -ge 2 ] && ok "dv_gpg_verify relays an unverifiable signature as rc>=2" \
+    || ko "dv_gpg_verify unverifiable-signature rc broken"
+  unset GNUPGHOME
+else
+  ok "dv_gpg_verify cases skipped (gpg not available)"
+fi
 
 echo ""
 echo "Download core tests: $PASS passed, $FAIL failed"

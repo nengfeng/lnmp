@@ -12,6 +12,8 @@ fixes, they are grouped by area rather than listed one by one.
 
 ## [Unreleased]
 
+- **下载校验原语补齐 sha1 支持并抽出 PGP 验证核心**：`dv_hash`/`dv_hash_is_valid` 增加 sha1（40 位 hex），`download_sources.sh` 的 sha256/sha1/md5 摘要计算统一走 `dv_hash`，摘要提取后先经 `dv_hash_is_valid` 校验格式（单行垃圾校验文件现在报「格式不合法」而非令人困惑的 mismatch）；新增 `dv_gpg_verify`（gpg rc 原样透传 + 失败时把 gpg 末 3 行诊断留在 `_DV_GPG_DIAG` 供调用方按各自日志约定输出），`check_download.sh` 的 `verify_pgp_signature` 与 `download_sources.sh` 的 asc 分支共用该核心，两处逐字重复的「rc 分支 + 诊断打印」收敛为一处；`download_file` 中两处相同的「包与校验和同源加速器」拒绝条件收敛为 `_ds_accelerator_dupe_refusal`。行为等价，`test_download_core` 补 dv 原语用例（sha1/格式校验/gpg 三态）。
+- **VeryNginx 钩子校验的花括号解析改为引号/转义感知**：`server_blocks` 此前逐字符统计 `{`/`}`，`location ~ "^}{x"` 这类引号内花括号会提前截断 server 块（后续钩子被判缺失、误拒合法配置）或吞并后续块；现在扫描跳过引号与转义内的花括号（nginx 要求正则量词必须加引号，该场景真实存在）。新增「引号内花括号」离线用例（旧解析器实测误拒、新解析器通过）。
 - **发布流水线补齐 draft 创建失败的 tag 清理**：`gh release create` 失败此前无任何清理，留下孤立 tag（指向含未推送 manifest 提交的本地 commit），普通重跑会在推 tag 处被拒。现在创建失败时删除远端 tag 后退出；rebuild 失败路径继续保留新 tag——rebuild 重试开始时硬性要求该 tag 存在以删除重建，此处删掉反而卡死重试。
 - **自升级 options.conf 合并拒绝硬性 grep 失败**：合并循环此前用 `|| true` 吞掉 `grep -v` 的全部非零退出码——rc=1（键不存在）可忽略，但 rc≥2（暂存文件读取/IO 错误）也会被吞，可能把空的临时文件提升为新 `options.conf` 丢掉 release 默认配置。现在仅接受 0/1，rc≥2 视为 merge_failed 在替换前中止并回滚提示；新增注入 grep rc=2 的离线用例，护栏补对应 token。
 - **VeryNginx 卸载在 reload 失败时中止并保留前缀**：`_verynginx_apply_cleaned_config` 此前在 `svc_reload`/`nginx -s reload` 失败时只打印 warning 仍返回 0，卸载流程会继续 `rm -rf` 前缀，而旧 worker 仍引用即将删除的 Lua 文件；现在 reload 失败返回非零，`uninstall_verynginx` 保留前缀并提示手动 reload 后重试（与回滚路径的 keep-prefix 行为一致）。新增 reload 失败保留前缀的离线用例。

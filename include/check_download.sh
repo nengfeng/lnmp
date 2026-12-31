@@ -38,6 +38,18 @@ if [ -z "${_GH_DIRECT_SH_LOADED:-}" ]; then
   fi
 fi
 
+# dv_* 校验原语（摘要计算/格式校验/PGP 验证核心）在 download-verify.sh，
+# verify_pgp_signature 依赖 dv_gpg_verify。与 gh_direct 同理单独载入：
+# 不能假定 upgrade_script.sh 等其他引用方一定先载入它。
+if [ -z "${_DOWNLOAD_VERIFY_SH_LOADED:-}" ]; then
+  _dv_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+  if [ -n "$_dv_dir" ] && [ -f "${_dv_dir}/download-verify.sh" ]; then
+    . "${_dv_dir}/download-verify.sh"
+  else
+    echo "Warning: ${_dv_dir}/download-verify.sh not found; PGP verification will fail" >&2
+  fi
+fi
+
 # 仓库里钉死的校验和清单（include/pin_checksums.sh）。同样的理由单独载入：
 # 本文件被 install.sh 与 download_sources.sh 分别引用，不能假定别的文件
 # 先被载入。
@@ -280,33 +292,28 @@ verify_pgp_signature() {
   
   # Capture gpg's own diagnostic: on the failure paths below it names the
   # actual cause (unknown signer, missing key, bad signature) - without it a
-  # PGP failure in the install path is an unexplained die_hard. Mirrors the
-  # asc branch of download_sources.sh (pre-download path).
-  local gpg_out gpg_rc
-  # The status is captured in the same statement: under "set -e" a failing
-  # assignment would abort the install before gpg_rc was ever read, and the
-  # diagnostic below — the one that names the actual cause — would never be
-  # printed.
-  gpg_out=$(gpg --verify "${file_name}.asc" "$file_name" 2>&1) && gpg_rc=0 || gpg_rc=$?
+  # PGP failure in the install path is an unexplained die_hard. The verify
+  # core (rc relay + diagnostic capture) is shared with download_sources.sh
+  # via dv_gpg_verify; both paths verify exactly as strictly.
+  local gpg_rc=0
+  dv_gpg_verify "${file_name}.asc" "${file_name}" || gpg_rc=$?
   if [ "$gpg_rc" -eq 0 ]; then
     echo "${CGREEN}${component} PGP signature verified${CEND}"
     return 0
   elif [ "$gpg_rc" -eq 1 ]; then
     echo "${CFAILURE}${component} PGP signature is BAD (file may be tampered)${CEND}"
-    printf '%s\n' "$gpg_out" | tail -n 3 | while IFS= read -r gpg_line; do
-      echo "  gpg: ${gpg_line}"
-    done
-    return 1
   else
     # gpg exits 2 (and above) when it could not check at all - e.g. the
     # signer's public key is not in the keyring. The keys are imported before
     # checkDownload now, so this is abnormal: fail loudly instead of skipping.
     echo "${CFAILURE}${component} PGP signature could not be verified (gpg exit ${gpg_rc})${CEND}"
-    printf '%s\n' "$gpg_out" | tail -n 3 | while IFS= read -r gpg_line; do
+  fi
+  if [ -n "${_DV_GPG_DIAG}" ]; then
+    printf '%s\n' "${_DV_GPG_DIAG}" | while IFS= read -r gpg_line; do
       echo "  gpg: ${gpg_line}"
     done
-    return 1
   fi
+  return 1
 }
 
 download_openssl() {

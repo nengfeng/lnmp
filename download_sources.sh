@@ -109,6 +109,11 @@ if [ -f "${SCRIPT_DIR}/include/download_core.sh" ]; then
 else
   echo "Warning: ${SCRIPT_DIR}/include/download_core.sh not found; download helpers are unavailable" >&2
 fi
+if [ -f "${SCRIPT_DIR}/include/download-verify.sh" ]; then
+  . "${SCRIPT_DIR}/include/download-verify.sh"
+else
+  echo "Warning: ${SCRIPT_DIR}/include/download-verify.sh not found; digest/PGP helpers are unavailable" >&2
+fi
 
 # 日志函数
 log() {
@@ -419,17 +424,17 @@ verify_checksum() {
       # 按文件名精确匹配（GNU 双空格 / BSD 星号）。多文件 digest 必须命中
       # 当前文件名；禁止 head -1 猜第一个条目——那会拿错对象的校验和去比。
       expected_checksum=$(grep -E "  ${filename}$|\*${filename}$" "$checksum_file" | awk '{print $1}')
-      actual_checksum=$(sha256sum "$file" | awk '{print $1}')
+      actual_checksum=$(dv_hash "$file" "$checksum_type") || { log ERROR "Could not compute the ${checksum_type} digest of ${file}"; return 1; }
       ;;
     sha1)
       # 支持 GNU 格式 (双空格) 和 BSD 格式 (星号)；同样禁止 head -1 兜底
       expected_checksum=$(grep -E "  ${filename}$|\*${filename}$" "$checksum_file" | awk '{print $1}')
-      actual_checksum=$(sha1sum "$file" | awk '{print $1}')
+      actual_checksum=$(dv_hash "$file" "$checksum_type") || { log ERROR "Could not compute the ${checksum_type} digest of ${file}"; return 1; }
       ;;
     md5)
       # 支持 GNU 格式 (双空格) 和 BSD 格式 (星号)；同样禁止 head -1 兜底
       expected_checksum=$(grep -E "  ${filename}$|\*${filename}$" "$checksum_file" | awk '{print $1}')
-      actual_checksum=$(md5sum "$file" | awk '{print $1}')
+      actual_checksum=$(dv_hash "$file" "$checksum_type") || { log ERROR "Could not compute the ${checksum_type} digest of ${file}"; return 1; }
       ;;
     asc)
       # PGP signature verification - mirrors verify_pgp_signature in
@@ -448,10 +453,10 @@ verify_checksum() {
       fi
       import_pgp_keys "${PGP_KEYS_DIR}" || return 1
       log INFO "Verifying PGP signature..."
-      local gpg_out gpg_rc
-      # Same reason as in check_download.sh: under "set -e" the assignment
-      # would abort the script before the diagnostic could be printed.
-      gpg_out=$(gpg --verify "$checksum_file" "$file" 2>&1) && gpg_rc=0 || gpg_rc=$?
+      # 验证核心（rc 透传 + 诊断捕获）与 install 路径的 check_download.sh
+      # 共用 dv_gpg_verify：BAD 或无法验证都失败，绝不放行。
+      local gpg_rc=0
+      dv_gpg_verify "$checksum_file" "$file" || gpg_rc=$?
       if [ "$gpg_rc" -eq 0 ]; then
         log INFO "PGP signature verified successfully"
         return 0
@@ -463,7 +468,9 @@ verify_checksum() {
           # in the keyring) - the bundled keys make this abnormal: fail loud.
           log ERROR "PGP signature could not be verified for ${file} (gpg exit ${gpg_rc})"
         fi
-        printf '%s\n' "$gpg_out" | tail -n 3 | while IFS= read -r gpg_line; do log ERROR "  gpg: ${gpg_line}"; done
+        if [ -n "${_DV_GPG_DIAG}" ]; then
+          printf '%s\n' "${_DV_GPG_DIAG}" | while IFS= read -r gpg_line; do log ERROR "  gpg: ${gpg_line}"; done
+        fi
         return 1
       fi
       ;;
@@ -484,9 +491,14 @@ verify_checksum() {
     return 1
   fi
   
-  # 转换为小写比较
+  # 转换为小写比较，并提前拒绝格式不合法的摘要：单行垃圾内容应报
+  # "格式不合法"而不是一个令人困惑的 mismatch。
   expected_checksum=$(echo "$expected_checksum" | tr '[:upper:]' '[:lower:]')
   actual_checksum=$(echo "$actual_checksum" | tr '[:upper:]' '[:lower:]')
+  if ! dv_hash_is_valid "$expected_checksum" "$checksum_type"; then
+    log ERROR "Checksum file did not contain a well-formed ${checksum_type} digest for ${filename}"
+    return 1
+  fi
   
   if [[ "$expected_checksum" == "$actual_checksum" ]]; then
     log INFO "Checksum verified (${checksum_type}): ${actual_checksum}"
@@ -502,6 +514,14 @@ verify_checksum() {
 # ============================================
 # 下载文件
 # ============================================
+# 加速器同时提供包和它的校验和，那种组合什么都证明不了。download_file
+# 的前两处拒绝条件完全相同（同一对来源变量），收敛为一个判定；第三处
+# （显式加速器校验 URL）只看包来源，保持内联。
+_ds_accelerator_dupe_refusal() {
+  [ "${GH_TARBALL_SOURCE:-github}" = "accelerator" ] \
+    && [ "${GH_CHECKSUM_SOURCE:-github}" = "accelerator" ]
+}
+
 download_file() {
   local url=$1
   local filename=$2
@@ -624,8 +644,7 @@ download_file() {
       fi
     fi
     if [ "$checksum_ok" -eq 0 ] && download_checksum "$checksum_url" "$checksum_type" "$filename"; then
-      if [ "${GH_TARBALL_SOURCE:-github}" = "accelerator" ] \
-         && [ "${GH_CHECKSUM_SOURCE:-github}" = "accelerator" ]; then
+      if _ds_accelerator_dupe_refusal; then
         log ERROR "Refusing a checksum that came from the same accelerator as the tarball: it verifies nothing"
         rm -f "$filename" "${filename}.${checksum_type}"
         popd > /dev/null
@@ -641,8 +660,7 @@ download_file() {
       fi
     fi
 
-    if [ "$checksum_ok" -eq 0 ] && [ "${GH_TARBALL_SOURCE:-github}" = "accelerator" ] \
-       && [ "${GH_CHECKSUM_SOURCE:-github}" = "accelerator" ]; then
+    if [ "$checksum_ok" -eq 0 ] && _ds_accelerator_dupe_refusal; then
       log ERROR "Refusing a checksum that came from the same accelerator as the tarball: it verifies nothing"
       rm -f "$filename" "${filename}.${checksum_type}"
       popd > /dev/null
