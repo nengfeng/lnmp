@@ -101,4 +101,11 @@ else
   ko "version-utils tests failed"
 fi
 
+echo "== restore safety (restore.sh) =="
+if bash "$ROOT/tools/test_restore.sh"; then
+  ok "restore tests passed"
+else
+  ko "restore tests failed"
+fi
+
 offline_summary "release/CLI consistency, self-upgrade/checksum/version-utils delegates"

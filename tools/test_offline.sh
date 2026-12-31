@@ -17,7 +17,7 @@ rc=0
 # download suite to tools/test_download_core.sh, and the meta suite to
 # tools/test_hardening.sh / test_prepare_release.sh / test_upgrade_script.sh /
 # test_cacert_update.sh / test_update_checksums.sh / test_options.sh /
-# test_version_utils.sh.
+# test_version_utils.sh / test_restore.sh.
 for suite in download deps services php db web meta; do
   echo "== offline suite: ${suite} =="
   if bash "$ROOT/tools/offline/${suite}.sh"; then
