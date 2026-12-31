@@ -12,8 +12,6 @@ fixes, they are grouped by area rather than listed one by one.
 
 ## [Unreleased]
 
-## [1.8.2] - 2026-12-31
-
 ### 升级注意事项
 
 - **自升级更安全**：`upgrade.sh --script` 只接受 GitHub Release 发布资产，下载包必须与 `sha256sum.txt`/`md5sum.txt` 校验一致才会落盘；覆盖过程原子化，遇到复制失败或 INT/TERM/HUP 中断会自动回滚到旧文件与旧校验 pin，重跑不会误判「已是最新」。加速器下载的包不再允许用同一加速器的校验和自证（优先回退直连校验，无独立来源则拒绝升级并保持文件不变）。
@@ -723,8 +721,7 @@ board, and several paths reported success regardless of outcome.
 
 - Default memory allocator switched from tcmalloc to jemalloc.
 
-[Unreleased]: https://github.com/nengfeng/lnmp/compare/v1.8.2...HEAD
-[1.8.2]: https://github.com/nengfeng/lnmp/compare/v1.8.1...v1.8.2
+[Unreleased]: https://github.com/nengfeng/lnmp/compare/v1.8.1...HEAD
 [1.8.1]: https://github.com/nengfeng/lnmp/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/nengfeng/lnmp/compare/v1.7.12...v1.8.0
 [1.7.12]: https://github.com/nengfeng/lnmp/compare/v1.7.11...v1.7.12
