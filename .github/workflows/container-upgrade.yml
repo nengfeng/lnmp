@@ -153,6 +153,15 @@ jobs:
             echo "===== journal: ${unit} (tail) ====="
             docker exec "$CONTAINER" journalctl -u "${unit}" -n 25 --no-pager || true
           done
+          # Redis logs to its own file (logfile=...), so a failed redis start
+          # shows nothing in the journal beyond systemd's "protocol" result.
+          echo "===== redis-server status ====="
+          docker exec "$CONTAINER" systemctl status redis-server --no-pager -l || true
+          echo "===== redis log (tail) + effective config ====="
+          docker exec "$CONTAINER" sh -c '
+            tail -n 40 /usr/local/redis/var/redis.log 2>/dev/null
+            grep -E "^(daemonize|pidfile|supervised|dir|logfile|bind|port)" /usr/local/redis/etc/redis.conf 2>/dev/null
+          ' || true
 
       - name: Upload logs
         if: always()
