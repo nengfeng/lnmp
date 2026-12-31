@@ -160,7 +160,27 @@ jobs:
           echo "===== redis log (tail) + effective config ====="
           docker exec "$CONTAINER" sh -c '
             tail -n 40 /usr/local/redis/var/redis.log 2>/dev/null
-            grep -E "^(daemonize|pidfile|supervised|dir|logfile|bind|port)" /usr/local/redis/etc/redis.conf 2>/dev/null
+            grep -E "^(daemonize|pidfile|supervised|dir|logfile|bind|port|locale-collate)" /usr/local/redis/etc/redis.conf 2>/dev/null
+          ' || true
+          # Redis 8.12+ exits(1) when setlocale(LC_COLLATE, locale-collate="")
+          # fails, i.e. the effective locale env of the service env is invalid.
+          # Capture everything that decides it, then probe redis in the
+          # foreground: survives => locale env OK outside systemd's view.
+          echo "===== locale environment ====="
+          docker exec "$CONTAINER" sh -c '
+            echo "--- /etc/default/locale:"; cat /etc/default/locale 2>/dev/null || true
+            echo "--- /etc/locale.conf:"; cat /etc/locale.conf 2>/dev/null || true
+            echo "--- container env:"; env | grep -iE "^(LANG|LC_|LANGUAGE)" || echo "(none)"
+            echo "--- systemctl show-environment:"; systemctl show-environment --no-pager || true
+            echo "--- locale -a:"; locale -a 2>&1 | head -10
+          ' || true
+          echo "===== redis foreground probe (port 6390, 8s) ====="
+          docker exec "$CONTAINER" sh -c '
+            timeout 8 /usr/local/redis/bin/redis-server /usr/local/redis/etc/redis.conf \
+              --daemonize no --port 6390 --pidfile /tmp/probe.pid \
+              --dir /tmp --logfile /tmp/probe.log
+            echo "probe rc=$?"
+            tail -n 12 /tmp/probe.log 2>/dev/null
           ' || true
 
       - name: Upload logs
