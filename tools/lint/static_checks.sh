@@ -2,6 +2,21 @@
 # Static anti-regression checks for the LNMP installer (the exact bug classes
 # fixed in v1.7.1). Hard-fails on regressions; reports advisory findings.
 # Run: tools/lint/static_checks.sh   (exit 0 = clean)
+#
+# Admission policy for NEW checks (and for reworking existing ones):
+#   1. A check must map to a real incident (a bug that actually shipped) or to
+#      a cross-file contract that offline tests cannot express (e.g. "module X
+#      is sourced by entry script Y", "guard token Z appears in the function
+#      that is protected by lint item N").
+#   2. If the property CAN be asserted as behavior, write it as an offline test
+#      in tools/test_*.sh / tools/offline/ instead of a text pattern here.
+#      Behavioral tests survive refactors; token greps only survive renames.
+#   3. Prefer asserting a *contract* (does the file still wire A to B) over
+#      snapshotting *implementation* (exact wording, line order, exhaustive
+#      file enumerations) — every implementation snapshot becomes a recurring
+#      maintenance tax on unrelated changes.
+#   4. Classify HARD only when violating it shipped a user-visible break.
+#      Everything else is ADVISORY.
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
