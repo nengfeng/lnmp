@@ -1008,6 +1008,27 @@ else
   ok "post-install hook check requires all three hooks inside the same server block"
 fi
 
+# A quoted "}" (e.g. inside a regex) must not close the server block early
+# and hide the hooks that follow it; a quoted "{" must not swallow the next
+# block into this one either.
+cat > "$work/verify-quoted.conf" <<EOF
+http {
+    server {
+        listen 80;
+        rewrite_by_lua_file ${verynginx_install_dir}/on_rewrite.lua;
+        access_by_lua_file ${verynginx_install_dir}/on_access.lua;
+        location ~ "^}{x" { return 403; }
+        location ~ "^/a{2}/x" { return 404; }
+        log_by_lua_file ${verynginx_install_dir}/on_log.lua;
+    }
+}
+EOF
+if _verynginx_verify_vhost_hooks "$work/verify-quoted.conf" "$verynginx_install_dir" >/dev/null 2>&1; then
+  ok "hook check ignores braces inside quoted strings"
+else
+  ko "hook check truncated a server block at a brace inside quotes"
+fi
+
 lua_root="$work/lua-root"
 mkdir -p "$lua_root/resty"
 : > "$lua_root/resty/core.lua"

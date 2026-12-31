@@ -29,13 +29,29 @@ def strip_comments(text):
 
 
 def server_blocks(text):
+    # Quote/escape-aware brace matching: nginx requires regex braces
+    # (quantifiers, character classes) to be quoted, e.g. `location ~
+    # "^/a{2}$"`, and such a brace must not open or close a config block.
+    # Comments are already stripped by strip_comments.
     for m in re.finditer(r'(?<![A-Za-z0-9_])server\s*\{', text):
         start = text.index('{', m.start())
         depth = 0
+        quote = None
+        escape = False
         for i in range(start, len(text)):
-            if text[i] == '{':
+            ch = text[i]
+            if escape:
+                escape = False
+            elif quote is not None:
+                if ch == '\\':
+                    escape = True
+                elif ch == quote:
+                    quote = None
+            elif ch in '"\'':
+                quote = ch
+            elif ch == '{':
                 depth += 1
-            elif text[i] == '}':
+            elif ch == '}':
                 depth -= 1
                 if depth == 0:
                     yield text[start + 1:i]
