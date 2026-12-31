@@ -171,7 +171,18 @@ jobs:
           else
             args+=("--notes-from-tag")
           fi
-          gh release create "v${VERSION}" "${args[@]}"
+          # A failed draft creation must not strand the tag: a plain rerun
+          # pushes the tag again and would be rejected until it is removed.
+          # Rebuild keeps the new tag on purpose — its retry deletes the
+          # remote tag before re-staging, so removing it here would wedge
+          # the retry instead.
+          if ! gh release create "v${VERSION}" "${args[@]}"; then
+            echo "::error::failed to create the draft release; cleaning up the staged tag"
+            if [ "${REBUILD}" != "true" ]; then
+              git push origin --delete "v${VERSION}" || true
+            fi
+            exit 1
+          fi
 
           mkdir -p "${RUNNER_TEMP}/verify"
           gh release download "v${VERSION}" -p lnmp.tar.gz -D "${RUNNER_TEMP}/verify" --clobber
