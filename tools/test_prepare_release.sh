@@ -167,4 +167,40 @@ else
   ok "prepare_release --dry-run refuses to preview an already-released version"
 fi
 
+# 9. --notes prints the version section body without the heading and blanks.
+if notes=$(LNMP_RELEASE_ROOT="$work/consistent" bash "$ROOT/tools/prepare_release.sh" --notes 1.8.0 2>/dev/null) \
+  && [ "$notes" = "- Released item" ]; then
+  ok "prepare_release --notes prints the section body trimmed of heading and blanks"
+else
+  ko "prepare_release --notes output wrong: $(printf '%s' "$notes" | head -2 | tr '\n' ' ')"
+fi
+
+# 9b. --notes works on the just-promoted section (multi-line body) and on a CRLF tree.
+promoted="### 新增
+
+- Unreleased item"
+if notes=$(LNMP_RELEASE_ROOT="$work/prepare" bash "$ROOT/tools/prepare_release.sh" --notes 1.9.0 2>/dev/null) \
+  && [ "$notes" = "$promoted" ]; then
+  ok "prepare_release --notes reads a freshly promoted section"
+else
+  ko "prepare_release --notes missed the freshly promoted section: $(printf '%s' "$notes" | head -2 | tr '\n' ' ')"
+fi
+if notes=$(LNMP_RELEASE_ROOT="$work/crlf" bash "$ROOT/tools/prepare_release.sh" --notes 2.0.0 2>/dev/null) \
+  && [ "$notes" = "$promoted" ]; then
+  ok "prepare_release --notes strips CRLF line endings"
+else
+  ko "prepare_release --notes did not handle a CRLF CHANGELOG: $(printf '%s' "$notes" | head -2 | tr '\n' ' ')"
+fi
+
+# 9c. --notes refuses missing versions and empty sections.
+fx="$work/empty-section"
+make_fixture "$fx"
+sed -i '/^- Released item$/d' "$fx/CHANGELOG.md"
+if LNMP_RELEASE_ROOT="$fx" bash "$ROOT/tools/prepare_release.sh" --notes 1.8.0 >/dev/null 2>&1 \
+  || LNMP_RELEASE_ROOT="$work/consistent" bash "$ROOT/tools/prepare_release.sh" --notes 9.9.9 >/dev/null 2>&1; then
+  ko "prepare_release --notes accepted a missing/empty section"
+else
+  ok "prepare_release --notes refuses missing versions and empty sections"
+fi
+
 test_summary "Release metadata tests" || exit 1

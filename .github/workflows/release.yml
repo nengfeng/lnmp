@@ -13,7 +13,9 @@ name: Release
 #
 # inputs:
 #   version - required, X.Y.Z without the v prefix (validated below)
-#   notes   - optional release body; defaults to the annotated tag message
+#   notes   - optional release body; defaults to the CHANGELOG [X.Y.Z]
+#             section (falls back to the annotated tag message if the
+#             section is missing or empty)
 #   rebuild - optional, set to true to re-publish an EXISTING version
 #             (e.g. after pushing a fix that should be folded into the same
 #             release). The old tag and Release are deleted and rebuilt from
@@ -167,6 +169,12 @@ jobs:
           args=("--title" "LNMP v${VERSION}" --draft "${RUNNER_TEMP}/lnmp.tar.gz")
           if [ -n "${NOTES}" ]; then
             printf '%s\n' "${NOTES}" > "${RUNNER_TEMP}/notes.md"
+            args+=("--notes-file" "${RUNNER_TEMP}/notes.md")
+          elif bash tools/prepare_release.sh --notes "${VERSION}" > "${RUNNER_TEMP}/notes.md"; then
+            # Default to the user-facing CHANGELOG section instead of the
+            # bare annotated-tag message ("vX.Y.Z"). Works in both modes:
+            # promotion has already rewritten the tree, rebuild requires the
+            # section to exist.
             args+=("--notes-file" "${RUNNER_TEMP}/notes.md")
           else
             args+=("--notes-from-tag")

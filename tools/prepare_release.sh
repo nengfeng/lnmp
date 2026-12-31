@@ -16,6 +16,8 @@
 #   tools/prepare_release.sh --check                  verify the tree
 #   tools/prepare_release.sh --check-rebuild          verify the tree and that
 #                                                     [Unreleased] is empty
+#   tools/prepare_release.sh --notes <version>        print the CHANGELOG body
+#                                                     of [version] (release notes)
 #
 # LNMP_RELEASE_ROOT overrides the repository root (used by offline tests).
 
@@ -155,6 +157,27 @@ check_rebuild_ready() {
   echo "Release rebuild metadata check: PASS"
 }
 
+# Print the CHANGELOG body of the [version] section (without the heading),
+# trimmed of surrounding blank lines, for use as GitHub release notes.
+# rc 0 only when the section exists and has non-blank content, so callers
+# (the release workflow) can fall back to the annotated tag message.
+print_release_notes() {
+  local ver=$1 body
+  [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  [ -f "$CHANGELOG" ] || return 1
+  body=$(sed 's/\r$//' "$CHANGELOG" | awk -v ver="## [${ver}]" '
+    index($0, ver) == 1 { found = 1; next }
+    # End the section at the next heading - or at a link-reference line,
+    # which terminates the last section too (no further heading follows).
+    found && (/^## \[/ || /^\[[^]]*\]: /) { exit }
+    found { print }
+  ')
+  body=${body#"${body%%[![:space:]]*}"}
+  body=${body%"${body##*[![:space:]]}"}
+  [ -n "$body" ] || return 1
+  printf '%s\n' "$body"
+}
+
 # Same validations as prepare_release, then print the planned edits instead of
 # applying them. Lets a human review the promotion (headings, compare links,
 # install.sh version/date) before anything touches disk.
@@ -219,6 +242,11 @@ if [ "${1:-}" = "--dry-run" ]; then
   echo "Usage: $0 --dry-run <version> [YYYY-MM-DD]" >&2
   exit 2
 fi
+if [ "${1:-}" = "--notes" ]; then
+  [ -n "${2:-}" ] || die "--notes requires a version argument"
+  print_release_notes "$2" || die "no non-empty [${2}] section in CHANGELOG.md"
+  exit 0
+fi
 if [ "$#" -ge 1 ] && [ "$#" -le 2 ]; then
   prepare_release "$@"
   exit 0
@@ -227,4 +255,5 @@ echo "Usage: $0 <version> [YYYY-MM-DD]" >&2
 echo "       $0 --dry-run <version> [YYYY-MM-DD]" >&2
 echo "       $0 --check" >&2
 echo "       $0 --check-rebuild" >&2
+echo "       $0 --notes <version>" >&2
 exit 2
