@@ -12,62 +12,31 @@ fixes, they are grouped by area rather than listed one by one.
 
 ## [Unreleased]
 
-- **VeryNginx 钩子校验的花括号解析改为引号/转义感知**：`server_blocks` 此前逐字符统计 `{`/`}`，`location ~ "^}{x"` 这类引号内花括号会提前截断 server 块（后续钩子被判缺失、误拒合法配置）或吞并后续块；现在扫描跳过引号与转义内的花括号（nginx 要求正则量词必须加引号，该场景真实存在）。新增「引号内花括号」离线用例（旧解析器实测误拒、新解析器通过）。
-- **下载校验原语补齐 sha1 支持并抽出 PGP 验证核心**：`dv_hash`/`dv_hash_is_valid` 增加 sha1（40 位 hex），`download_sources.sh` 的 sha256/sha1/md5 摘要计算统一走 `dv_hash`，摘要提取后先经 `dv_hash_is_valid` 校验格式（单行垃圾校验文件现在报「格式不合法」而非令人困惑的 mismatch）；新增 `dv_gpg_verify`（gpg rc 原样透传 + 失败时把 gpg 末 3 行诊断留在 `_DV_GPG_DIAG` 供调用方按各自日志约定输出），`check_download.sh` 的 `verify_pgp_signature` 与 `download_sources.sh` 的 asc 分支共用该核心，两处逐字重复的「rc 分支 + 诊断打印」收敛为一处；`download_file` 中两处相同的「包与校验和同源加速器」拒绝条件收敛为 `_ds_accelerator_dupe_refusal`。行为等价，`test_download_core` 补 dv 原语用例（sha1/格式校验/gpg 三态）。
-- **VeryNginx 钩子校验的花括号解析改为引号/转义感知**：`server_blocks` 此前逐字符统计 `{`/`}`，`location ~ "^}{x"` 这类引号内花括号会提前截断 server 块（后续钩子被判缺失、误拒合法配置）或吞并后续块；现在扫描跳过引号与转义内的花括号（nginx 要求正则量词必须加引号，该场景真实存在）。新增「引号内花括号」离线用例（旧解析器实测误拒、新解析器通过）。
-- **发布流水线补齐 draft 创建失败的 tag 清理**：`gh release create` 失败此前无任何清理，留下孤立 tag（指向含未推送 manifest 提交的本地 commit），普通重跑会在推 tag 处被拒。现在创建失败时删除远端 tag 后退出；rebuild 失败路径继续保留新 tag——rebuild 重试开始时硬性要求该 tag 存在以删除重建，此处删掉反而卡死重试。
-- **自升级 options.conf 合并拒绝硬性 grep 失败**：合并循环此前用 `|| true` 吞掉 `grep -v` 的全部非零退出码——rc=1（键不存在）可忽略，但 rc≥2（暂存文件读取/IO 错误）也会被吞，可能把空的临时文件提升为新 `options.conf` 丢掉 release 默认配置。现在仅接受 0/1，rc≥2 视为 merge_failed 在替换前中止并回滚提示；新增注入 grep rc=2 的离线用例，护栏补对应 token。
-- **VeryNginx 卸载在 reload 失败时中止并保留前缀**：`_verynginx_apply_cleaned_config` 此前在 `svc_reload`/`nginx -s reload` 失败时只打印 warning 仍返回 0，卸载流程会继续 `rm -rf` 前缀，而旧 worker 仍引用即将删除的 Lua 文件；现在 reload 失败返回非零，`uninstall_verynginx` 保留前缀并提示手动 reload 后重试（与回滚路径的 keep-prefix 行为一致）。新增 reload 失败保留前缀的离线用例。
-- **下载校验模块加载与自升级下载失败返回码加固**：`_upgrade_fetch_manifest`/`_upgrade_download_asset` 显式保留 `dv_github_fetch` 非零返回码，发布包下载失败回到 `could not download the release package` 分支而非误报 SHA256 mismatch；`include/download-verify.sh` 补上真正生效的 `_DOWNLOAD_VERIFY_SH_LOADED` 幂等守卫（重复 source 不再清空 `_DV_FETCH_SOURCE`），模块缺失时明确报错并在 `Upgrade_Script` 入口安全拒绝升级。补充 tarball 下载失败与重复 source 离线用例。
-- **静态护栏 #27 覆盖 VeryNginx Python 调用接线与语法**：由仅 grep `_verynginx_py_dir` 变量名改为逐一核对 5 个调用脚本路径实际出现在 `verynginx.sh` 中，并对 5 个新抽出的 `verynginx_*.py` 一并执行 `ast.parse` 语法检查。
+### 升级注意事项
+
+- **自升级更安全**：`upgrade.sh --script` 只接受 GitHub Release 发布资产，下载包必须与 `sha256sum.txt`/`md5sum.txt` 校验一致才会落盘；覆盖过程原子化，遇到复制失败或 INT/TERM/HUP 中断会自动回滚到旧文件与旧校验 pin，重跑不会误判「已是最新」。加速器下载的包不再允许用同一加速器的校验和自证（优先回退直连校验，无独立来源则拒绝升级并保持文件不变）。
+- **历史口令放行**：`options.conf` 中**已存在**的 `dbrootpwd`/`dbpostgrespwd` 含 `+`、`|`、`&` 不再阻止进入升级菜单或自升级（该限制仅对安装/改密时**新设**的密码生效）；升级合并会原样保留这类口令，`options.conf` 在暂存与覆盖后均保持 `0600`。
+- **启动期配置校验**：`install.sh`/`upgrade.sh` 启动早期统一校验 `options.conf`（目录、用户/时区、分配器/场景、备份枚举、校验 pin 格式等），配置错误现在会明确报错退出，而不是进入流程深处才失败。
 
 ### 修复
 
-- **VeryNginx 内嵌 Python 抽为独立模块**：`include/verynginx.sh` 中 5 个 `python3 -` heredoc（admin 哈希探测、server 块粒度钩子验证、Firewall Helper enforce 需求判定、vhost 钩子模板渲染、nginx 配置文件枚举）抽为独立的 `include/verynginx_{admin_hash,verify_hooks,helper_required,render_hooks,list_configs}.py`，参数契约与退出码逐字保留；`verynginx.sh` 由 1581 行降至约 1370 行，Python 逻辑可单独 lint 与测试。静态护栏第 27 项补充 5 个新 .py 的存在性检查。
+- **VeryNginx 状态一致性**：安装回滚在 `nginx -t` 通过后重新 reload，仅回滚成功才清理前缀；「半装/未激活」自动重装修复；卸载在 reload 失败时中止并保留前缀（提示手动 reload 后重试），不再出现运行中 worker 引用已删除的 Lua 文件；卸载入口支持清理「仅残留 nginx 钩子」的残留状态。
+- **VeryNginx vhost 钩子验证改为按 server 块粒度**：引用 VN 钩子的每个 server 块必须同时具备 rewrite/access/log 三个钩子（此前跨文件累加会漏判一半缺失的站点）；钩子渲染失败时 `vhost.sh` 拒绝创建无 WAF 保护的站点。
+- **VeryNginx 钩子校验的括号解析感知引号**：`location ~ "^}{x"` 这类引号内花括号此前会提前截断 server 块（合法配置被误拒或吞并后续块）；扫描现在跳过引号与转义内的花括号。
+- **`health_check.sh` 不再误报 PostgreSQL**：集群停止后 oneshot 元单元仍显示 `active(exited)`，现在要求 `postgres` 进程存在才判定运行中，`--fix` 不会再漏拉起。
+- **版本显示修正**：MariaDB 的 `mysql -V` 与 PGDG 的 `psql --version` 提取逻辑修正（`upgrade.sh` 版本菜单与 `health_check.sh` 不再显示错误版本号）；lua-resty-core 组的 rc 版本边界比较修正，更新判定不再误报。
+- **自升级错误路径**：包下载失败/校验模块缺失时明确报错退出，不再误报「SHA256 不匹配」；`options.conf` 合并遇到硬性 IO 错误时在替换前中止，不再可能把空配置提升为新配置；校验模块重复加载不再清空下载来源状态。
 
-- **离线测试单体拆分为按域套件**：`tools/test_offline.sh`（约 1700 行）拆为 `tools/offline/` 下 7 个独立套件（download/deps/services/php/db/web/meta）加共享的 `_lib.sh`（stub 环境）与 `_units.sh`（web/php/db 单元加载），`test_offline.sh` 退化为聚合器（逐套件子进程执行，任一失败即非零）。断言内容逐字保留、执行顺序近似保真；每个套件可本机单独运行，无需等 CI 才能定位失败。静态护栏中 5 处「测试覆盖」引用同步指向套件目录。
+### 发布与供应链
 
-- **抽取共享的下载→校验→原子落盘原语**：新增自包含的 `include/download-verify.sh`（`dv_hash`/`dv_hash_is_valid`/`dv_verify_file`/`dv_fetch`/`dv_github_fetch`/`dv_atomic_replace`），把此前分散在 `upgrade_script.sh`（自升级两份加速器回退逻辑）、`upgrade.sh` 的 `Upgrade_Cacert`、`update_cacert.sh` 各自手写的「来源追踪、哈希格式校验、摘要比对、原子替换」收敛到一处，行为逐项保持等价（含 direct/accelerator 差异化超时）；自升级的同源加速器包+哈希自证拒绝、错误消息与退出码不变。`update_cacert.sh` 现强制依赖该模块（缺失即报错退出）。
+- 发布流水线串行化：推 tag → draft Release → 回读资产 SHA256 → 推 `main` 清单 → 公开 latest → 再从 `releases/latest/download` 下载复核一次；各失败路径自动清理已暂存的 tag/draft；重建（rebuild）非 latest 的旧版本不再抢占 latest 标识，且拒绝在仍有未折叠 `[Unreleased]` 条目时重建。新增 `tools/prepare_release.sh --dry-run`，发版前可预览标题/链接/版本变更。
 
-- **自升级覆盖原子化与信号中断回滚**：`include/upgrade_script.sh` 改为同目录临时文件 `cp -a` + `mv -f` 原子替换覆盖（不再截断运行中 inode），文件级备份覆盖所有目标文件；`EXIT` trap 与 `HUP`/`INT`/`TERM` 信号处理共用统一回滚函数（回滚期间忽略后续信号，回滚失败保留现场告警），覆盖失败或收到信号中断都会删除新增文件、从备份恢复旧文件与旧校验 pin，避免重跑误判“已是最新”。`options.conf` 合并改为当前 shell 读取并在暂存与覆盖后均保持 `0600` 权限。新增模拟 SIGTERM 中断回滚后重跑成功的离线用例。
+### 内部重构（贡献者）
 
-- **自升级拒绝同源加速器包+哈希自证**：记录 SHA256/MD5 清单与发布包的下载来源（直连或 `GITHUB_ACCELERATOR_URL`），当发布包经加速器下载而所选校验清单也来自同一加速器时，优先回退使用直连来源的另一项哈希校验；无独立直连哈希可用时拒绝升级并保持文件不变（防止加速器同时伪造包与哈希）。
-
-- **发布流水线串行化并消除 latest 资产/清单错位窗口**：`release.yml` 增加 `concurrency`（`cancel-in-progress: false`），调整发布顺序为：推 tag → 创建 draft Release（draft 不会成为 latest）→ `gh release download` 回读核对上传资产 SHA256 → 推 `main` 的 md5/sha256 清单 → `gh release edit --draft=false --latest` 公开。`rebuild=true` 要求远端 tag 已存在，删除旧 Release/tag 失败即中止不再 `|| true` 吞错，且重建非当前 latest 的旧版本时用 `--latest=false` 不抢占最新标识；推 `main` 失败会清理已暂存的 draft Release。
-
-- **`health_check.sh` 修复 PostgreSQL `active(exited)` 假运行**：APT 的 `postgresql.service` 是 `RemainAfterExit=yes` 的 oneshot 元单元，集群停止后 `systemctl is-active` 仍可能成功；现在 PostgreSQL 除 `svc_is_active` 外还要求 `pgrep -x postgres` 存在才判定运行中，避免误报健康、漏做 `--fix` 拉起。补充对应离线断言。
-
-- **`component_version` 修正 MariaDB 与 PGDG psql 版本提取**：MariaDB 的 `mysql -V`（`mysql Ver 15.1 Distrib 10.11.6-MariaDB, ...`）改取 `Distrib` 后字段并去尾逗号；`psql --version` 改取 `(PostgreSQL)` 后字段，不再误取 Debian 尾段或 `15.1`。`tools/test_options.sh` 补充两类 mock 断言。
-
-- **`update_versions.sh` lua-resty-core 组统一使用 `ver_lt_rc`**：core 与 lua-nginx-module 映射版本比较统一走支持 rc 语义的 `ver_lt_rc`，避免 `0.10.32` 与 `0.10.32rc4` 等 rc 边界比较错误；静态护栏第 32 项与 `test_version_utils.sh` 同步锁定。
-
-- **VeryNginx 安装/回滚/卸载状态一致性加固**：安装回滚在 `nginx -t` 通过后重新 `_verynginx_reload_nginx`（上游安装中途已 reload，避免运行中 worker 仍用失败配置却删掉前缀）；仅当回滚成功才清理前缀，且 `prefix_created=n` 时只删除本次新增的 prefix 文件；回滚 helper 状态时若快照中 runtime_dir 已存在则保留活跃 socket inode 不做 `rm+cp`。`install_verynginx` 的“已安装”短路条件改为 `verynginx_is_installed && verynginx_is_enabled`（半装/未激活自动重装修复）。`uninstall_verynginx` 与 `uninstall.sh` 入口支持清理“仅残留 nginx 钩子但文件缺失”的残留；清理 nginx.conf 后立即 `nginx -t` + reload（前缀尚在）再删文件，`_verynginx_keep_configs` 部分失败自动回移 configs。
-
-- **VeryNginx vhost 钩子验证改为按 server 块粒度**：`_verynginx_verify_vhost_hooks` 用 Python 解析每个 `server {}` 块（去注释后匹配大括号），凡引用任一 VN 钩子的 server 块必须同时具备 rewrite/access/log 三个钩子，且至少存在一个完整块（此前跨文件累加标志会漏判 A 站缺一半、B 站缺另一半）。`vhost.sh` 的 `Add_Vhost` 在 VN 钩子渲染失败时改为 `return 1` 拒绝创建无 WAF 保护的站点（与 TLS 片段失败一致）。
-
-- **修复旧密码字符导致 `upgrade.sh` 启动即退出**：`validate_options` 不再拒绝 `options.conf` 中已有的 `dbrootpwd`/`dbpostgrespwd` 含 `+`、`|`、`&` 的配置（该限制仅适用于安装/改密时输入的新密码），避免历史/手工配置在进入升级菜单或执行 `--script` 自升级前被拦截，也与 `upgrade_script.sh` 保留此类值的合并逻辑一致。新增回归断言与静态护栏第 31 项检查。
-
-- **拆分 MySQL/MariaDB 配置模板模块**：将 `include/db-common.sh` 的 my.cnf 配置/调优模板函数（`config_my_cnf_scenario`、`config_my_cnf_memory`、`generate_my_cnf` 及别名）拆到 `include/mysql-config.sh` 并由 `include/db-common.sh` source（主文件约 1184 → 727 行）；静态护栏第 16 项补充模块接线检查。
-
-- **拆分 vhost 共享 helper 模块**：将 `vhost.sh` 中的 `web_engine_supports_ssl_conf_command`、`nginx_supports_http2_on`、`cleanup_vhost_artifacts`、`_ssl_install_cert`、`_vhost_common_locations`、`_vhost_replace_marker_block`、`_vhost_apply_https_redirect`、`_vhost_test_and_reload`、`_vhost_print_summary` 抽到 `include/vhost-common.sh` 并由 `vhost.sh` source（主文件约 1170 行降至约 1000 行）；`tools/test_vhost.sh` 改为直接 source 新模块，静态护栏第 24 项同步更新。
-
-- **拆分反向代理渲染模块**：将 `include/reverse_proxy.sh` 的配置渲染 helper（`rp_proxy_set_lines`/`rp_ca_bundle_path`/`rp_render_proxy_location`/`rp_render_server80`/`rp_render_rewrite_sets`/`rp_render_server443`/`rp_render_conf`）拆分到 `include/reverse_proxy-render.sh` 并由前者 source，主文件由 1600+ 行降至约 1230 行；静态护栏第 26 项补充渲染模块接线与函数检查。
-
-- **组件目录扩展版本探测并接入 `upgrade.sh`/`health_check.sh`**：`include/components.sh` 新增 `component_version`（统一 nginx/tengine/openresty、PHP、MySQL/MariaDB、PostgreSQL、Redis、Memcached 的版本命令解析）；`upgrade.sh` 的 `show_versions` 与 `health_check.sh` 的版本检查改为通过组件目录获取，不再各自硬编码命令；`tools/test_options.sh` 新增版本解析断言并更新静态护栏第 31 项接线检查。
-
-- **测试脚手架抽公共库**：新增 `tools/test_lib.sh` 统一 `ok`/`ko`/`test_summary` 断言与汇总输出，新增的离线测试套件（`test_prepare_release.sh`、`test_update_checksums.sh`、`test_options.sh`、`test_upgrade_script.sh`、`test_cacert_update.sh`、`test_version_utils.sh`）改为引用公共库，后续新增套件无需复制断言样板。
-
-- **`update_versions.sh` 简单抓取项表格化**：将 OpenResty、MySQL 9.7/26.10/8.4/8.0、curl、freetype、libmemcached、nghttp2、libzip、phpMyAdmin、Pure-FTPd 的重复 `check_latest` 调用收敛为 `SIMPLE_VERSION_CHECKS` 声明表（label|version_var|url|regex）+ 统一循环，新增同类组件只需加一行；动态 URL/自定义解析（OpenSSL、Node.js、JSON API、Lua 组等）保留原逻辑。
-
-- **`update_versions.sh` 版本比较逻辑抽出为共享模块并补测试**：新增 `include/version-utils.sh`（`version_lt`/`classify_update`/`ver_lt_rc`），`update_versions.sh` 改为 source 该模块；新增 `tools/test_version_utils.sh` 覆盖补丁/大版本/回滚/降级与 rc 排序边界，并纳入 `tools/test_offline.sh` 与静态护栏第 32 项（[HARD]）。
-
-- **组件元数据目录与 `options.conf` 前置校验**：新增 `include/components.sh` 声明式组件目录（目录变量/二进制/服务/标签/类型及解析 helper），`health_check.sh` 的服务检查改为遍历目录，不再重复硬编码 web/PHP/MySQL/PostgreSQL/Redis/Memcached 分支；新增 `include/options-validate.sh` 的 `validate_options()` 并在 `install.sh`、`upgrade.sh` 启动早期调用，统一校验安装/数据目录（绝对路径、无 `..`/非法字符）、运行用户/时区、分配器/场景、过期天数/备份阈值、密码禁用字符、备份目标/内容枚举、镜像/校验开关及 `script_md5`/`script_sha256` 格式。新增 `tools/test_options.sh` 23 项离线断言与静态护栏第 31 项（[HARD]）。
-
-- **`update_checksums.sh` 抓取失败不再静默覆盖 pin**：任一组件取不到校验和时设置失败标记，`--check` 与写入模式均返回非零；写入模式在失败时保留现有 `component_checksums.txt` 不变（此前会删掉失败组件的旧 pin 并返回 0，与 `version-drift.yml` 的 Fatal 约定不符）。新增 `tools/test_update_checksums.sh` 离线测试（成功刷新、失败不覆盖）。静态护栏与测试同步纳入 `tools/test_offline.sh`。
-
-- **rebuild 模式阻止遗留 `[Unreleased]` 条目**：`tools/prepare_release.sh` 新增 `--check-rebuild`，`release.yml` 的 rebuild 步骤改用它；若待重建版本发布后又有 `[Unreleased]` 修复未折叠进该版本节，流程会直接失败并提示先合并或发新版本，避免重打包的 release 漏掉变更说明。补充对应离线用例。
-
-- **README 移除未实现的 `update_versions.sh --json` 示例**：脚本实际参数为 `--apply` / `--checksums`，文档改为真实可用的组合命令。
+- 新增共享原语 `include/download-verify.sh`（哈希/格式校验、direct/accelerator 取数、原子替换、gpg 验证），自升级、CA 更新、download_sources 的重复实现收敛到一处；补齐 sha1 支持。
+- VeryNginx 内嵌 5 个 Python heredoc 抽为 `include/verynginx_*.py`；离线测试单体拆为 `tools/offline/` 下 7 个套件并新增公共断言库 `tools/test_lib.sh`。
+- 大文件拆分：db-common（my.cnf 模板）、vhost（共享 helper）、reverse_proxy（渲染）；新增 `components.sh` 组件目录与 `version-utils.sh` 版本比较模块；`update_versions.sh` 简单抓取项表格化。
+- `update_checksums.sh` 抓取失败不再静默覆盖校验 pin（`version-drift.yml` 的 Fatal 约定现在真实成立）；静态护栏 33 项并写入新增准入政策；README 修正未实现的 `--json` 示例。
 
 ## [1.8.1] - 2026-12-30
 
